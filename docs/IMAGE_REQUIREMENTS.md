@@ -127,18 +127,34 @@ publication check's complete filesystem and target-load qualification.
 | Contract | Check key | Requirement | Documentation |
 | --- | --- | --- | --- |
 | `blockio` | `blockio.image-tools` | Keeper image tools and executable startup | [blockio image contract](EXTENSIONS.md#image-contract-2) |
-| `netem` | `image.netem-tools` | Network/zone helper tools, versions and JSON queries | [netem image contract](EXTENSIONS.md#image-contract) |
+| `netem` | `image.netem-tools` | Network fault helper tools, versions and JSON queries | [netem image contract](EXTENSIONS.md#image-contract) |
+| `zone-boundary` | `image.zone-tools` | Zone router/route-agent sleep, sh, cat, wc and ip tools | [zone boundary helper](IMAGE_REQUIREMENTS.md#zone-boundary-helper) |
 | `capture` | `image.capture` | Capture helper tools, non-root user, version and filter compilation | [capture image contract](EXTENSIONS.md#image-contract-1) |
 | `clock` | `image.clock-interposer` | Default-build manifest, matching file hash and ELF admission | [clock image contract](EXTENSIONS.md#image-contract-3) |
 | `native-command` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
 | `bootstrap` | `image.bootstrap-tools` | First MON's executable lookups | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `rgw-metadata` | `image.curl` | Multisite metadata transport's curl lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `immutable-object-cache` | `image.python3` | Python supervisor's Linux process primitives for cache commands | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
 | `immutable-object-cache` | `image.cache.renameat2` | Python ctypes and libc renameat2 binding | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `immutable-object-cache` | `image.cache.flock` | Cache lease flock executable | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `immutable-object-cache` | `image.cache.binary` | Immutable object cache executable | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `immutable-object-cache` | `image.cache.plugin` | librbd parent_cache plugin | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `dashboard` | `image.dashboard` | Native MGR's Dashboard module availability and CanRun | [optional MGR role](ROLES.md#the-mgr-modules-role) |
 <!-- END library-preflight -->
+
+### Zone boundary helper
+
+The caller-selected helper of `ceph.ZoneConfig.WithHelperImage` provides
+`sleep`, `sh`, `cat`, `wc` and `ip` for its routers and route agents. The zone
+image preflight shares the operation's tool probe and refusal classification;
+in particular, it checks `cat` and `wc` before zone setup uses them. Root,
+router sysctls and route-agent `NET_ADMIN` remain engine configuration checks.
+
+This consumer contract is separate from the five-tool netem image contract
+(`sh`, `sleep`, `tc`, `ip`, `python3`). A minimal zone helper can satisfy it
+without `tc` or `python3`; selecting the published netem helper is one way to
+supply the zone tools. It is a library operation requirement, not an additional
+role baseline or extension publication gate.
 
 ## Validation
 
