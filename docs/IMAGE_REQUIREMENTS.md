@@ -83,6 +83,7 @@ The table lists what a testcontainers module does with each component. Rows mark
 | Python `rados`/`rbd`, librbd encryption, `cryptsetup` | `client` | Userspace encrypted RBD creation/read and external LUKS passphrase changes on regular-file raw exports; RADOS compound class calls and locking |
 | Python `cephfs` | `client` | Userspace CephFS I/O helpers, such as directory pinning and clone identity checks |
 | `python3` | `essential/client` | RGW HTTP and TLS readiness probes, S3, RBD and CephFS client helpers |
+| `curl` | Optional metadata comparison in the zone's setup image (default `rgw`) | Supervised GET requests to the RGW multisite metadata master's admin log endpoint. This path requires curl; the role's baseline quick check does not qualify it, and the library retains its existing combined-status fallback when the tool is absent. A caller-selected setup image can supply it. |
 | `ceph-immutable-object-cache`, librbd `parent_cache` plugin | `rbd-aux` | The RBD immutable object cache: the daemon runs in a client container and caches parent-image objects of clones for librbd clients there that enable `rbd_parent_cache_enabled` |
 | util-linux `flock`, Python `ctypes` reaching libc `renameat2`, and `realpath`, `stat`, `sha256sum`, `readlink`, `ln`, `mv`, `dirname`, `cut`, `head`, `tail`, `touch`, `rmdir`, `ls`, `tr`, `find`, `grep` | `rbd-aux` | The Go library's immutable object cache lease, a shell state machine in that client container: `flock -E 75 -w 1 -x` on a read-only directory descriptor serializes its mutations, `RENAME_NOREPLACE` hands off names and directories, and it uses the GNU forms `realpath -m`, `stat -c %d:%i:%w:%f`, `find -printf`, `ln -T`/`ln -sT` (refusing an existing directory as well as a file), `mv -nT` and fractional `sleep`. The library itself probes `RENAME_NOREPLACE` on the cache filesystem at start |
 | `pgrep` | `essential/client` | Process inspection in the control container: `pgrep -f` finds a running command by its command line, for example to confirm that a canceled `ceph` command no longer runs |
@@ -104,6 +105,40 @@ The table lists what a testcontainers module does with each component. Rows mark
 | `cephfs-journal-tool` | `cephfs` | Offline MDS journal inspection, export and header backup, run from a cephfs container against a stopped or failed filesystem |
 
 Daemons that are not requested are not started. An image with `rbd-mirror` does not start a mirror daemon in a single cluster, and an `all` image used for OSDs does not start MGR or RGW processes.
+
+## Library preflight checks
+
+The Go library owns the operation requirement list in
+`ceph/preflight/images.go` and shares its probes with the operations. This table
+maps those stable check keys to the image requirements documented here. Its
+membership is compared by the library's
+`.github/scripts/check_image_requirements.py --images-root <images-checkout>`.
+Adding or removing a library check requires updating this table and the linked
+requirement. The table is a consumer contract index, not another image checker
+or a claim that preflight checks every requirement of a role.
+
+The Dashboard preflight reads actual native MGR metadata from a temporary
+MON/MGR fixture. The quick check's Python module dependency/load probe uses
+substitutes for MGR's embedded bindings; it does not establish native `CanRun`.
+Likewise, the clock operation's manifest/ELF admission is distinct from the
+publication check's complete filesystem and target-load qualification.
+
+<!-- BEGIN library-preflight -->
+| Contract | Check key | Requirement | Documentation |
+| --- | --- | --- | --- |
+| `blockio` | `blockio.image-tools` | Keeper image tools and executable startup | [blockio image contract](EXTENSIONS.md#image-contract-2) |
+| `netem` | `image.netem-tools` | Network/zone helper tools, versions and JSON queries | [netem image contract](EXTENSIONS.md#image-contract) |
+| `capture` | `image.capture` | Capture helper tools, non-root user, version and filter compilation | [capture image contract](EXTENSIONS.md#image-contract-1) |
+| `clock` | `image.clock-interposer` | Default-build manifest, matching file hash and ELF admission | [clock image contract](EXTENSIONS.md#image-contract-3) |
+| `native-command` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
+| `bootstrap` | `image.bootstrap-tools` | First MON's executable lookups | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `rgw-metadata` | `image.curl` | Multisite metadata transport's curl lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `immutable-object-cache` | `image.cache.renameat2` | Python ctypes and libc renameat2 binding | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `immutable-object-cache` | `image.cache.flock` | Cache lease flock executable | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `immutable-object-cache` | `image.cache.binary` | Immutable object cache executable | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `immutable-object-cache` | `image.cache.plugin` | librbd parent_cache plugin | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `dashboard` | `image.dashboard` | Native MGR's Dashboard module availability and CanRun | [optional MGR role](ROLES.md#the-mgr-modules-role) |
+<!-- END library-preflight -->
 
 ## Validation
 
