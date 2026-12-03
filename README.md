@@ -31,10 +31,6 @@ Cluster setup always belongs to the testcontainers module, which supplies config
 
 ## Layout
 
-The opt-in [Desktop kernel-module pilot](docs/DESKTOP_MODULES.md) supplies
-matching modules and an explicit loader for one macOS arm64 Desktop/VMM
-configuration, independently of Ceph role images.
-
 ```text
 docs/IMAGE_REQUIREMENTS.md   Runtime requirements by role
 docs/TEST_SCENARIOS.md       Checker usage and test pass criteria
