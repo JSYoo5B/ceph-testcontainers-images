@@ -14,7 +14,9 @@ ROLE_CHECK ?= quick
 ROLE_OUTPUT ?= artifacts/$(ROLE_TAG)-$(subst /,-,$(PLATFORM))
 
 check: base-check extension-test
-base-check: checker-test functional-test roles-test
+base-check: checker-test functional-test roles-test desktop-test
+desktop-test:
+	python3 -m unittest discover -s image/desktop/tests -v
 checker-test:
 	python3 -m unittest discover -s image/tests -v
 	python3 image/releases.py official $(CEPH_RELEASE) >/dev/null
