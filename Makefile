@@ -1,4 +1,4 @@
-.PHONY: check base-check checker-test functional-test roles-test extension-test extension-images extension-selectors extension-check capture-image capture-check capture-functional-check clock-probe-image clock-probe-check clock-image clock-check blockio-image blockio-check image-check official-check role-images role-images-full debian-images ubuntu-images alpine-images
+.PHONY: check base-check checker-test functional-test roles-test extension-test extension-images extension-selectors extension-check capture-image capture-check capture-functional-check clock-probe-image clock-probe-check clock-image clock-check blockio-image blockio-check insmoder-image insmoder-check image-check official-check role-images role-images-full debian-images ubuntu-images alpine-images
 CEPH_RELEASE ?= 20.2.4
 OFFICIAL_IMAGE ?= $(shell python3 image/releases.py official $(CEPH_RELEASE))
 # role-images extracts the catalogue's pinned native child of the official index.
@@ -137,6 +137,17 @@ blockio-image:
 
 blockio-check:
 	python3 image/extension_check.py --extension blockio --image "$(BLOCKIO_IMAGE)"
+
+# Kernel-module insertion tools only; operators supply the modules.
+INSMODER_IMAGE ?= $(IMAGE_REPOSITORY):extension-insmoder
+
+insmoder-image:
+	$(call registry_cache) \
+	docker buildx build --load --platform "$(PLATFORM)" --provenance=false $$cache_args \
+		-t "$(IMAGE_REPOSITORY):extension-insmoder" image/extensions/insmoder
+
+insmoder-check:
+	python3 image/extension_check.py --extension insmoder --image "$(INSMODER_IMAGE)"
 
 # The selector profiles of the netem contract, one per line; CI checks them all.
 EXTENSION_SELECTORS = python3 -c 'import sys; sys.path.insert(0, "image"); import extension_check; print("\n".join(extension_check.SELECTORS))'

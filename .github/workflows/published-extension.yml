@@ -9,7 +9,8 @@ name: published extension
 # every published release's official image. The blockio helper: its quick
 # check, which is its publication gate. The clock helper: its quick check, its
 # publication gate, with the interposer loaded in a container of every published
-# release's official image and published essential role image.
+# release's official image and published essential role image. The insmoder
+# helper: its quick check, which is its publication gate.
 on:
   workflow_call:
     inputs:
@@ -25,7 +26,7 @@ on:
         description: The published helper to check
         required: true
         type: choice
-        options: [netem, capture, blockio, clock]
+        options: [netem, capture, blockio, clock, insmoder]
       images:
         description: 'JSON digest map: extension -> architecture -> sha256 digest'
         required: true
@@ -229,6 +230,48 @@ jobs:
         if: always()
         with:
           name: published-clock-extension-${{ matrix.architecture }}-check
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/published-extension-digests.json
+            ${{ runner.temp }}/published-extension/
+          if-no-files-found: warn
+
+  published-insmoder-extension:
+    if: inputs.extension == 'insmoder'
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [amd64, arm64]
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - run: make extension-test
+      - name: Pull the published digest and check the insmoder contract
+        env:
+          PUBLISHED_IMAGES: ${{ inputs.images }}
+          IMAGE_EXTENSION: ${{ inputs.extension }}
+          IMAGE_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          reference="$(python3 image/publish.py published-reference --extension "$IMAGE_EXTENSION" \
+            --architecture "$IMAGE_ARCHITECTURE" --images "$PUBLISHED_IMAGES")"
+          platform="linux/$IMAGE_ARCHITECTURE"
+          docker pull --platform "$platform" "$reference"
+          echo "$PUBLISHED_IMAGES" > "$RUNNER_TEMP/published-extension-digests.json"
+          python3 image/extension_check.py --extension insmoder --image "$reference" --platform "$platform" \
+            --output-dir "$RUNNER_TEMP/published-extension"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-insmoder-extension-${{ matrix.architecture }}-check
           retention-days: 30
           path: |
             ${{ runner.temp }}/published-extension-digests.json
