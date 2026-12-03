@@ -263,6 +263,62 @@ class LoadTests(unittest.TestCase):
             record = work.journal()["modules"]["krb5enc"]
             self.assertEqual((record["phase"], record["outcome"]), ("resident", "uncertain"))
 
+    def failing_save(self, host, when):
+        """save() that raises ENOSPC once when(host) holds."""
+        real = insmoder.save
+
+        def save(path, value):
+            if when(host):
+                raise OSError(28, "No space left on device")
+            return real(path, value)
+        return mock.patch.object(insmoder, "save", side_effect=save)
+
+    def test_a_failure_after_insertion_began_is_uncertain_never_refused(self):
+        # The journal write after a successful insertion fails.
+        with tempfile.TemporaryDirectory() as directory:
+            work = Workspace(directory)
+            work.plan("dm_delay")
+            host = FakeHost()
+            with self.failing_save(host, lambda h: bool(h.inserted)):
+                code, output = work.run(host, "load", "--confirm-engine-kernel")
+            self.assertEqual((code, output["result"]), (4, "uncertain"), output)
+            self.assertIn("No space left", output["attempt"]["error"])
+            self.assertFalse(output["journal_persisted"])
+            self.assertEqual(output["report"]["added"], ["dm_delay"])
+            self.assertTrue(output["report"]["resident_now"]["dm_delay"])
+            # The durable record still holds the intent, so a later load reconciles it.
+            self.assertEqual(work.journal()["modules"]["dm_delay"]["phase"], "intent")
+        # Reading residency after insmod fails.
+        with tempfile.TemporaryDirectory() as directory:
+            work = Workspace(directory)
+            work.plan("dm_delay")
+            host = FakeHost()
+            resident = host.resident
+            host.resident = lambda name: (_ for _ in ()).throw(OSError(5, "I/O error")) if host.inserted else resident(name)
+            code, output = work.run(host, "load", "--confirm-engine-kernel")
+            self.assertEqual((code, output["result"]), (4, "uncertain"), output)
+            self.assertIn("report_error", output)
+        # A later module's intent cannot be written after an earlier insertion.
+        with tempfile.TemporaryDirectory() as directory:
+            work = Workspace(directory)
+            work.plan("krb5", "krb5enc")
+            host = FakeHost()
+            with self.failing_save(host, lambda h: "krb5" in h.present and not h.inserted[1:]
+                                   and work.journal()["modules"]["krb5"]["phase"] == "resident"):
+                code, output = work.run(host, "load", "--confirm-engine-kernel")
+            self.assertEqual((code, output["result"]), (4, "uncertain"), output)
+            self.assertEqual(host.inserted, ["krb5"])
+
+    def test_a_failure_before_any_insertion_is_still_a_refusal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Workspace(directory)
+            work.plan("dm_delay")
+            host = FakeHost()
+            with self.failing_save(host, lambda h: (work.state / "journal.json").exists()):
+                code, output = work.run(host, "load", "--confirm-engine-kernel")
+            self.assertEqual((code, output["result"], output["kind"]), (2, "refused", "helper_error"))
+            self.assertEqual(host.inserted, [])
+
     def test_a_different_file_for_an_inserted_module_needs_a_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Workspace(directory)

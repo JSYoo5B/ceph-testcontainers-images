@@ -263,59 +263,84 @@ def load(root, state, host):
                    "target": target, "started_at": time.time(), "modules": []}
         journal["attempts"].append(attempt)
         save(path, journal)
-        result = "complete"
-        for module in plan["modules"]:
-            name = module["name"]
-            record = journal["modules"].get(name)
-            entry = {"name": name, "sha256": module["sha256"]}
-            attempt["modules"].append(entry)
-            if host.resident(name):
-                if record and record["phase"] == "resident" and record.get("outcome") == "inserted":
-                    if record["sha256"] != module["sha256"]:
-                        entry["outcome"] = "refused"
-                        entry["error"] = "a different file was inserted earlier in this boot; replacement needs a restart"
-                        result = "partial" if inserted(attempt) else "failed"
-                        save(path, journal)
-                        break
-                    entry["outcome"] = "owned_resident"
-                elif record and record["phase"] == "resident":
-                    # An interrupted insertion of this setup left it resident.
-                    entry["outcome"] = "resident_after_interruption"
-                else:
-                    # Name presence alone: the binary, its origin and its
-                    # parameters are not established.
-                    entry["outcome"] = "already_resident"
+        entered = False
+        try:
+            result = "complete"
+            for module in plan["modules"]:
+                name = module["name"]
+                record = journal["modules"].get(name)
+                entry = {"name": name, "sha256": module["sha256"]}
+                attempt["modules"].append(entry)
+                if host.resident(name):
+                    if record and record["phase"] == "resident" and record.get("outcome") == "inserted":
+                        if record["sha256"] != module["sha256"]:
+                            entry["outcome"] = "refused"
+                            entry["error"] = "a different file was inserted earlier in this boot; replacement needs a restart"
+                            result = "partial" if inserted(attempt) else "failed"
+                            save(path, journal)
+                            break
+                        entry["outcome"] = "owned_resident"
+                    elif record and record["phase"] == "resident":
+                        # An interrupted insertion of this setup left it resident.
+                        entry["outcome"] = "resident_after_interruption"
+                    else:
+                        # Name presence alone: the binary, its origin and its
+                        # parameters are not established.
+                        entry["outcome"] = "already_resident"
+                    save(path, journal)
+                    continue
+                if host.boot() != boot:
+                    entry["outcome"] = "refused"
+                    entry["error"] = "the engine restarted during setup"
+                    result = "uncertain"
+                    save(path, journal)
+                    break
+                journal["modules"][name] = {"sha256": module["sha256"], "phase": "intent", "outcome": "uncertain",
+                                            "file": module["file"], "boot": boot}
+                entry["outcome"] = "uncertain"
                 save(path, journal)
-                continue
-            if host.boot() != boot:
-                entry["outcome"] = "refused"
-                entry["error"] = "the engine restarted during setup"
-                result = "uncertain"
+                entered = True
+                try:
+                    status, error = host.insert(Path(root) / module["file"])
+                except (OSError, subprocess.TimeoutExpired) as failure:
+                    entry["error"] = "insertion interrupted: " + str(failure)
+                    save(path, journal)
+                    result = "uncertain"
+                    break
+                resident = host.resident(name)
+                outcome = classify(status, error, resident)
+                journal["modules"][name].update(phase="resident" if resident else "absent", outcome=outcome,
+                                                status=status, error=error)
+                entry.update(outcome=outcome, status=status, error=error)
                 save(path, journal)
-                break
-            journal["modules"][name] = {"sha256": module["sha256"], "phase": "intent", "outcome": "uncertain",
-                                        "file": module["file"], "boot": boot}
-            entry["outcome"] = "uncertain"
+                if outcome != "inserted":
+                    result = "uncertain" if outcome == "uncertain" else ("partial" if inserted(attempt) else "failed")
+                    break
+            attempt.update(result=result, finished_at=time.time())
             save(path, journal)
-            try:
-                status, error = host.insert(Path(root) / module["file"])
-            except (OSError, subprocess.TimeoutExpired) as failure:
-                entry["error"] = "insertion interrupted: " + str(failure)
-                save(path, journal)
-                result = "uncertain"
-                break
-            resident = host.resident(name)
-            outcome = classify(status, error, resident)
-            journal["modules"][name].update(phase="resident" if resident else "absent", outcome=outcome,
-                                            status=status, error=error)
-            entry.update(outcome=outcome, status=status, error=error)
-            save(path, journal)
-            if outcome != "inserted":
-                result = "uncertain" if outcome == "uncertain" else ("partial" if inserted(attempt) else "failed")
-                break
-        attempt.update(result=result, finished_at=time.time())
+            return {"contract": CONTRACT, "result": result, "attempt": attempt, "report": report(journal, host)}
+        except (OSError, ValueError, subprocess.SubprocessError) as failure:
+            if not entered:
+                raise
+            return after_insertion_failure(path, journal, attempt, host, failure)
+
+
+def after_insertion_failure(path, journal, attempt, host, failure):
+    """A failure once an insertion has begun (writing the journal, reading
+    residency) is never a refusal: the kernel may already hold modules of this
+    attempt. Report it as uncertain with whatever is known."""
+    attempt.update(result="uncertain", error="failed after insertion began: " + str(failure),
+                   finished_at=time.time())
+    output = {"contract": CONTRACT, "result": "uncertain", "attempt": attempt, "journal_persisted": True}
+    try:
         save(path, journal)
-        return {"contract": CONTRACT, "result": result, "attempt": attempt, "report": report(journal, host)}
+    except OSError as error:
+        output.update(journal_persisted=False, journal_error=str(error))
+    try:
+        output["report"] = report(journal, host)
+    except (OSError, ValueError) as error:
+        output["report_error"] = str(error)
+    return output
 
 
 def inserted(attempt):

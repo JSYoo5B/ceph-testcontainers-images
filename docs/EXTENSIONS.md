@@ -486,9 +486,9 @@ The helper prints one JSON object and exits with:
 | Exit | Result | Meaning |
 | --- | --- | --- |
 | 0 | `checked`, `complete`, `observed`, `restart_verified`, `retired` | The command did what it reports. |
-| 2 | `refused` | Nothing was inserted. `kind` is `invalid_input`, `incompatible_input`, `missing_dependency`, `denied` (prerequisites), `not_confirmed`, `busy` (another helper holds the state lock), `state_conflict` or `helper_error`. |
+| 2 | `refused` | Nothing was inserted by this attempt. `kind` is `invalid_input`, `incompatible_input`, `missing_dependency`, `denied` (prerequisites), `not_confirmed`, `busy` (another helper holds the state lock), `state_conflict` or `helper_error`. |
 | 3 | `partial`, `failed`, `restart_not_verified` | An insertion failed: `partial` when this attempt inserted a module first, `failed` when it inserted none. |
-| 4 | `uncertain` | An insertion was interrupted (timeout or error) or the engine restarted during setup; its outcome is not known. |
+| 4 | `uncertain` | An insertion was interrupted (timeout or error), the engine restarted during setup, or an operation failed once an insertion had begun (writing the journal, reading residency). The kernel may hold modules of this attempt; `journal_persisted` is false when the last journal write failed, and `report` is replaced by `report_error` when it could not be read. |
 
 Each module of a `load` attempt gets one outcome:
 
