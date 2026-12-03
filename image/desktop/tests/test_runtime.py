@@ -98,6 +98,54 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(self.kernel.calls, [])
         self.assertFalse((self.state / "state.json").exists())
 
+    def test_later_provider_conflict_prevents_every_insertion(self):
+        self.kernel.modules.add("libceph")
+        with self.assertRaisesRegex(ValueError, "unverified provenance"):
+            self.load(["krb5", "krb5enc", "libceph", "rbd"])
+        self.assertEqual(self.kernel.calls, [])
+        self.assertFalse((self.state / "state.json").exists())
+
+    def test_other_set_interrupted_intent_prevents_every_insertion(self):
+        self.kernel.interrupted = True
+        with self.assertRaisesRegex(ValueError, "load interrupted"):
+            self.load(["dm_delay"])
+        before = (self.state / "state.json").read_bytes()
+        self.kernel.interrupted = False
+        self.kernel.calls.clear()
+        with self.assertRaisesRegex(ValueError, "unreconciled"):
+            self.load(["krb5", "krb5enc", "libceph", "rbd"])
+        self.assertEqual(self.kernel.calls, [])
+        self.assertEqual((self.state / "state.json").read_bytes(), before)
+
+    def test_status_exposes_denial_then_preserves_history_after_retry(self):
+        self.kernel.fail = "libceph"
+        with self.assertRaises(ValueError):
+            self.load(["krb5", "krb5enc", "libceph", "rbd"])
+        denied = runtime.state_report(self.state, self.kernel)
+        self.assertEqual(denied["journal"]["modules"]["libceph"]["error"], "denied")
+        self.assertEqual(denied["journal"]["modules"]["libceph"]["status"], 1)
+        self.assertEqual(denied["journal"]["modules"]["libceph"]["phase"], "absent")
+        self.assertEqual(denied["recorded_boot"], "boot-one")
+        self.assertEqual(denied["current_boot"], "boot-one")
+        self.assertEqual(denied["current_baseline"], self.kernel.baseline())
+        self.kernel.fail = None
+        self.load(["krb5", "krb5enc", "libceph", "rbd"])
+        retried = runtime.state_report(self.state, self.kernel)
+        self.assertEqual(retried["journal"]["attempts"][:3], denied["journal"]["attempts"])
+        self.assertEqual(retried["journal"]["baseline"], denied["journal"]["baseline"])
+
+    def test_status_distinguishes_interrupted_intent_and_a_new_boot(self):
+        self.kernel.interrupted = True
+        with self.assertRaises(ValueError):
+            self.load(["dm_delay"])
+        report = runtime.state_report(self.state, self.kernel)
+        self.assertEqual(report["journal"]["modules"]["dm_delay"]["phase"], "intent")
+        self.assertNotIn("status", report["journal"]["modules"]["dm_delay"])
+        self.kernel.boot_id = "boot-two"
+        report = runtime.state_report(self.state, self.kernel, True)
+        self.assertEqual(report["recorded_boot"], "boot-one")
+        self.assertEqual(report["current_boot"], "boot-two")
+
     def test_interrupted_intent_blocks_blind_retry(self):
         self.kernel.interrupted = True
         with self.assertRaisesRegex(ValueError, "load interrupted"):

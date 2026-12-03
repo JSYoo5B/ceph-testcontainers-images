@@ -89,11 +89,22 @@ Loading uses a privileged, host-PID, networkless helper with a read-only root
 and temporary `/tmp`. Only `/state` is durable and writable.
 
 `check` reads kernel inputs and loading prerequisites without insertion.
-`load` rechecks inputs, records the boot/module baseline and flushes each
+`load` rechecks inputs and reconciles the entire shared journal and all
+requested residents before any insertion. An unknown later provider or an
+unresolved intent in another set therefore prevents all new loads. It
+records the boot/module baseline and flushes each
 per-module intent before calling insmod. It preserves errors, partial provider
 residency and interrupted intent. A matching successful same-boot record can
 justify a resident provider's provenance; an unrelated resident name cannot.
 No module already resident without such evidence is claimed or silently reused.
+
+`status` returns the durable `journal` (baseline, per-module outcomes and
+complete attempt history), `recorded_boot`, `current_boot` and
+`current_baseline` alongside its residency/restart summary. The current
+observations do not replace denied or interrupted-load evidence. The consumer
+retains its engine reservation until every helper's exit is confirmed; an
+unreachable daemon or uncertain creation retains the reservation for explicit
+recovery rather than treating a local CLI timeout as helper termination.
 
 The consumer cleans owned mappings, mounts, devices and fixtures before
 restarting its disposable VM. On this kernel unloading is disabled, so

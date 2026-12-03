@@ -138,6 +138,21 @@ def save(path, value):
         os.close(descriptor)
 
 
+def reconcile(record, requested, kernel):
+    """Refuse unresolved shared obligations before the first insertion."""
+    for name, previous in record["modules"].items():
+        phase, resident = previous.get("phase"), kernel.resident(name)
+        if phase == "resident" and resident and previous.get("status") != 0:
+            raise ValueError("resident module has unverified provenance: " + name)
+        if phase not in ("absent", "resident") or (phase == "resident") != resident:
+            raise ValueError("unreconciled previous load: " + name)
+    for module in requested:
+        name = module["name"]
+        previous = record["modules"].get(name)
+        if kernel.resident(name) and (not previous or previous.get("sha256") != module["sha256"]):
+            raise ValueError("resident module has unverified provenance: " + name)
+
+
 def load_modules(root, manifest, state, kernel):
     """Load missing modules with same-boot, per-module ownership across sets."""
     boot = kernel.admit(manifest)
@@ -151,6 +166,7 @@ def load_modules(root, manifest, state, kernel):
             "schema_version": 1, "boot": boot, "baseline": kernel.baseline(), "modules": {}, "attempts": []}
         if record.get("schema_version") != 1 or record.get("boot") != boot:
             raise ValueError("old-boot or unknown setup record: verify restart before reloading")
+        reconcile(record, manifest["modules"], kernel)
         for module in manifest["modules"]:
             name = module["name"]
             previous = record["modules"].get(name)
@@ -191,9 +207,13 @@ def state_report(state, kernel, verify_restart=False):
         raise ValueError("no setup record")
     current = kernel.boot()
     modules = {name: kernel.resident(name) for name in record["modules"]}
-    report = {"same_boot": record["boot"] == current, "resident": modules,
+    report = {"journal": record, "recorded_boot": record["boot"], "current_boot": current,
+              "current_baseline": kernel.baseline(),
+              "same_boot": record["boot"] == current, "resident": modules,
               "restart_required": record["boot"] == current and any(
                   m.get("phase") in ("intent", "resident") for m in record["modules"].values())}
+    if kernel.boot() != current:
+        raise ValueError("engine restarted during status observation")
     if verify_restart:
         if report["same_boot"] or any(modules.values()):
             raise ValueError("restart has not cleared the introduced modules")
