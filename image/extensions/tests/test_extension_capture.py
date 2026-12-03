@@ -816,16 +816,18 @@ class CaptureScenarioTests(unittest.TestCase):
         self.output = Path(directory.name)
 
     def scenario(self, engine, clock=None):
+        # Every wait runs on a synthetic clock with the production budgets:
+        # time passes only through the scenario's sleeps and the engine's
+        # delays, so a deadline is crossed by the scenario, never by the
+        # host's scheduling between two reads.
+        clock = clock or Clock()
         target = {"reference": "quay.io/ceph/ceph:v20.2.4", "image_id": "sha256:" + "d" * 64,
                   "platform": "linux/amd64"}
         cleanup = {"status": "passed", "leftovers": [], "errors": []}
-        timing = (mock.patch.object(extension_check.time, "monotonic", side_effect=clock.monotonic),
-                  mock.patch.object(extension_check.time, "sleep", side_effect=clock.sleep)) if clock else \
-            (mock.patch.multiple(extension_check, CAPTURE_READY_TIMEOUT=1, CAPTURE_STOP_TIMEOUT=1),
-             mock.patch.object(extension_check.time, "sleep"))
         with mock.patch.object(extension_check, "docker", side_effect=engine), \
                 mock.patch.object(extension_check, "cleanup", return_value=cleanup) as removed, \
-                timing[0], timing[1]:
+                mock.patch.object(extension_check.time, "monotonic", side_effect=clock.monotonic), \
+                mock.patch.object(extension_check.time, "sleep", side_effect=clock.sleep):
             result = extension_check.capture_scenario(dict(HELPER), target, "abcdef012345", self.output / "run")
         removed.assert_called_once()
         return result
@@ -888,9 +890,10 @@ class CaptureScenarioTests(unittest.TestCase):
         self.assertEqual(result["captures"]["restart"]["summary"]["complete"], "partial")
         self.assertEqual(result["dual_stack"]["addresses"]["target"], {"ipv4": TARGET4, "ipv6": TARGET6})
 
-    def test_a_restart_that_keeps_running_passes_on_the_synthetic_clock(self):
-        clock = Clock()
-        result = self.scenario(FakeCaptureEngine(self, clock=clock, restart_end="kept running"), clock)
+    def test_a_restart_that_keeps_running_passes(self):
+        # tcpdump keeps running past the whole observation window; the last
+        # running state is kept and the SIGTERM branch ends it.
+        result = self.scenario(FakeCaptureEngine(self, restart_end="kept running"))
         self.assertEqual(result["status"], "passed", result.get("error"))
         self.assertEqual(result["captures"]["restart"]["summary"]["restart"]["end"], "kept running")
         self.assertEqual(result["captures"]["restart"]["exit_code"], 0)
@@ -946,6 +949,8 @@ class CaptureScenarioTests(unittest.TestCase):
         self.assertEqual(result["captures"]["abrupt"]["stop"], "SIGKILL")
         self.assertEqual(result["captures"]["target_loss"]["summary"]["loss"], {"end": "exited", "interfaces": []})
         shutil.rmtree(self.output / "run")
+        # tcpdump exits on the loss, or keeps running past the whole
+        # observation window and the SIGTERM branch ends it.
         for end in ("exited", "kept running"):
             with self.subTest(end=end):
                 self.addCleanup(shutil.rmtree, self.output / "run", ignore_errors=True)
@@ -953,14 +958,6 @@ class CaptureScenarioTests(unittest.TestCase):
                 shutil.rmtree(self.output / "run")
                 self.assertEqual(result["status"], "passed", result.get("error"))
                 self.assertEqual(result["captures"]["target_loss"]["summary"]["loss"]["end"], end)
-
-    def test_a_target_loss_that_keeps_running_passes_on_the_synthetic_clock(self):
-        # tcpdump keeps running past the whole observation window; the last
-        # running state is kept and the SIGTERM branch ends it.
-        clock = Clock()
-        result = self.scenario(FakeCaptureEngine(self, clock=clock, loss_end="kept running"), clock)
-        self.assertEqual(result["status"], "passed", result.get("error"))
-        self.assertEqual(result["captures"]["target_loss"]["summary"]["loss"]["end"], "kept running")
 
     def test_partial_capture_failures_keep_their_stage(self):
         for name, engine, stage in (
