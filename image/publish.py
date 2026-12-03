@@ -291,10 +291,11 @@ def extension_targets(extension):
     """The targets every published helper must pass. The netem helper: the
     official image and the published essential role image, by its tag, of
     every published release. The capture helper: the official image of every
-    published release, which is what its CI job checks. The blockio helper has
-    no target: its quick check is its whole gate. The clock helper: the same
-    images as netem, which its quick check loads the interposer in."""
-    if extension == "blockio":
+    published release, which is what its CI job checks. The blockio and
+    insmoder helpers have no target: the quick check is the whole gate. The
+    clock helper: the same images as netem, which its quick check loads the
+    interposer in."""
+    if extension in ("blockio", "insmoder"):
         return set()
     if extension == "capture":
         return {releases.official(release) for release in releases.published()}
@@ -329,7 +330,8 @@ def validate_extension_report(report, extension, architecture):
         require(result.get("status") == "passed" and result.get("cleanup", {}).get("status") == "passed"
                 and not result["cleanup"].get("leftovers"), "Every target scenario must pass and clean up")
     {"netem": validate_netem_report, "capture": validate_capture_report,
-     "blockio": validate_blockio_report, "clock": validate_clock_report}[extension](report, architecture)
+     "blockio": validate_blockio_report, "insmoder": validate_insmoder_report,
+     "clock": validate_clock_report}[extension](report, architecture)
 
 
 def validate_netem_report(report, architecture):
@@ -404,6 +406,15 @@ def validate_blockio_report(report, architecture):
     platform: every executable and option of its contract, checked by
     require_quick_checks, and no target scenario."""
     require(not report.get("targets"), "The blockio helper has no target scenario")
+
+
+def validate_insmoder_report(report, architecture):
+    """The insmoder helper publishes what its quick check showed on this
+    platform: its executables, its refusal without a plan and the absence of a
+    module payload or compiler, checked by require_quick_checks, and no target
+    scenario. Kernel insertion is the consumer's native qualification."""
+    require(not report.get("targets"), "The insmoder helper has no target scenario")
+    require((report["image"].get("versions") or {}).get("kmod"), "The insmoder report must record the kmod version")
 
 
 def validate_clock_report(report, architecture):

@@ -31,6 +31,11 @@ gate: root, no capabilities or network, and user-space help/version and Python
 supervision checks only. It never opens host devices or queries the kernel
 device-mapper targets.
 
+The insmoder helper also has only a quick check, its publication gate: root,
+no capabilities, network, module input or state, its executables and help, a
+refusal without a plan, and no module payload or compiler in the image. It
+never queries the kernel or inserts a module.
+
 The clock helper is a file source that never runs. Its quick check, which is
 also its publication gate, reads the image's filesystem through the engine
 without starting a container: exactly one interposer, the libfaketime default
@@ -72,12 +77,14 @@ HERE = Path(__file__).resolve().parent
 # gets in a container without a network: the netem helper runs as root with
 # none; the capture helper as the unprivileged user of its image with
 # NET_RAW, which its tcpdump needs to start at all; the clock-probe helper runs
-# as root with none; the blockio helper also runs as root with none. The clock
-# helper runs nothing: its probe is the load script that runs in each target.
+# as root with none; the blockio and insmoder helpers also run as root with
+# none. The clock helper runs nothing: its probe is the load script that runs
+# in each target.
 # A published helper names the check level that gates its publication: the
-# functional check for netem and capture, the quick check for blockio, whose
-# contract is the presence of the executables and options its consumer runs,
-# and for clock, whose contract is the files its consumer copies.
+# functional check for netem and capture, the quick check for blockio and
+# insmoder, whose contracts are the presence of the executables and options
+# their consumers run, and for clock, whose contract is the files its consumer
+# copies.
 # Each extension also names every check its quick probe must report: a probe
 # that reports COMPLETE without one of them is incomplete, and publication
 # requires each of them to pass.
@@ -94,6 +101,9 @@ QUICK_CHECKS = {
     "clock-probe": ("path:sh", "path:sleep", "path:python3", "path:gcc", "path:nm", "path:clock-probe-build-info",
                     "sleep-infinity", "version:gcc", "python-runtime", "writable:/tmp", "manifest",
                     "symbol:syscall", "load:shift"),
+    "insmoder": ("path:sh", "path:python3", "path:insmod", "path:modinfo", "path:insmoder", "version:kmod",
+                 "cli:modinfo", "cli:insmoder", "contract:refuses-missing-input", "user:root", "python-runtime",
+                 "payload:none", "builder:none"),
     "clock": ("file:manifest", "file:interposer", "interposer:single", "executables:none", "manifest",
               "manifest:default-build", "hash", "elf", "symbol:syscall", "glibc-bound"),
 }
@@ -103,6 +113,8 @@ EXTENSIONS = {"netem": {"contract": "1", "probe": HERE / "extensions" / "netem" 
                           "user": None, "caps": ("NET_RAW",), "published": True, "gate": "functional"},
               "blockio": {"contract": "1", "probe": HERE / "extensions" / "blockio" / "check-blockio.sh",
                           "user": "0:0", "caps": (), "published": True, "gate": "quick"},
+              "insmoder": {"contract": "1", "probe": HERE / "extensions" / "insmoder" / "check-insmoder.sh",
+                           "user": "0:0", "caps": (), "published": True, "gate": "quick"},
               "clock": {"contract": "1", "probe": HERE / "extensions" / "clock" / "check-clock-load.py",
                         "user": "0:0", "caps": (), "published": True, "gate": "quick"},
               "clock-probe": {"contract": "1", "probe": HERE / "extensions" / "clock-probe" / "check-clock-probe.sh",
@@ -554,7 +566,7 @@ def arguments(argv=None):
         parser.error("--functional requires at least one --target")
     if args.selector and not args.functional:
         parser.error("--selector requires --functional")
-    if args.extension in ("clock-probe", "blockio") and (args.functional or args.target):
+    if args.extension in ("clock-probe", "blockio", "insmoder") and (args.functional or args.target):
         parser.error("--extension " + args.extension + " has only the quick check; --functional and --target belong to "
                      "netem and capture")
     if args.extension != "netem" and any(getattr(args, option) for option in NETEM_ONLY):

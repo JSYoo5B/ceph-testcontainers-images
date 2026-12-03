@@ -9,7 +9,7 @@ Every baseline module feature works with the unmodified official Ceph image, and
 - A missing tool, a denied permission and an unsupported kernel are distinct errors. Nothing is installed at run time, and there is no fallback to another mechanism.
 - How an extension image is built is up to its owner. The contract names executables and behavior, not packages, labels or file paths. [image/extension_check.py](../image/extension_check.py) checks any local image against it.
 
-This repository defines the contracts, checks images against them and publishes a reference helper for each extension that a module feature selects: the netem, packet-capture, blockio and clock helpers (see [Published helpers](#published-helpers)). The clock-probe helper is a retained research helper and is not published, because no module feature selects it. The modules decide when an extension is used and own everything the feature does with it.
+This repository defines the contracts, checks images against them and publishes a reference helper for each extension that a module feature selects: the netem, packet-capture, blockio, clock and insmoder helpers (see [Published helpers](#published-helpers)). The clock-probe helper is a retained research helper and is not published, because no module feature selects it. The modules decide when an extension is used and own everything the feature does with it.
 
 ## netem helper (contract 1)
 
@@ -377,6 +377,215 @@ The load check uses a static file. It does not update a file while a process run
 - A functional check and engine support.
 - The interposer is built for glibc on Debian. A different libc can need its own helper or a changed build, and a build on another base can change the ABI that the module sees.
 
+## insmoder helper (contract 1)
+
+The insmoder helper inserts kernel modules that an operator supplies and
+reports what stays resident. It is common to every module set (dm-delay,
+the kernel RBD client, the kernel CephFS client and others) and knows none of
+them. It contains no module, kernel source, compiler or build manifest, and it
+never downloads or builds a module. Contract 1 has a quick check only, and that
+check is its publication gate: the reference helper is published as
+`extension-insmoder-v1` (see [Published helpers](#insmoder-helper)). Passing it
+establishes neither kernel acceptance of any module nor functional support.
+
+### Responsibilities
+
+| Party | Owns |
+| --- | --- |
+| Operator | Source selection, configuration, toolchain and build of every module; custody of the `.ko` files; their compatibility with the target kernel, reassessed after every engine or Desktop update; the dependency order; the decision to restart the engine's VM. |
+| Consumer (the setup tool that runs the helper) | The selected engine, the helper image reference, the transfer of the operator's files, the engine reservation, every helper container and staging resource it creates, the state volume, and the report it gives the operator. |
+| Helper | The input and target checks below, insertion in the plan's order, the durable journal and the outcome of each module. |
+
+A module's provenance is the operator's statement. The plan may carry it, and
+the helper records it unchanged without verifying it. No build receipt, fixed
+source revision, artifact catalogue or full source, configuration or BTF
+provenance is required. Kernel acceptance and residency prove neither
+functional compatibility nor a trusted origin.
+
+### Image contract
+
+| Requirement | Detail |
+| --- | --- |
+| Platform and user | Linux `amd64` or `arm64`; runs as root. |
+| Executables on `PATH` | `sh`, `python3`, `insmod` and `modinfo` (kmod), and `insmoder`, the entrypoint. |
+| Commands | `insmoder check`, `load --confirm-engine-kernel`, `status`, `verify-restart` and `retire`; `insmoder --help` lists them. |
+| Refusal without input | `insmoder check` without a plan exits 2 and prints a result with `"result": "refused"` and `"kind": "invalid_input"`, before any kernel query. |
+| Contents | No file named `*.ko` or `*.ko.*`, and no `gcc`, `cc`, `make` or `ld` on `PATH`. |
+
+The reference image declares `io.ceph-testcontainers.extension=insmoder` and
+`io.ceph-testcontainers.extension.contract=1`. Labels do not establish
+compatibility; the checker accepts any image that passes the checks.
+
+### Invocation
+
+The consumer selects the engine, passes the image reference it was given
+unchanged and never pulls or selects one implicitly. It runs the helper with
+`--privileged --pid=host --network=none --read-only --tmpfs /tmp` and two
+volumes on that engine:
+
+| Mount | Commands | Content |
+| --- | --- | --- |
+| `/input`, read-only | `check`, `load` | The plan `modules.json` and exactly the files it names. |
+| `/state`, writable | `load`, `status`, `verify-restart`, `retire` | `journal.json`, a lock file and retired journals. |
+
+The engine may be remote, so a path on the client is never a bind-mount path
+on the daemon. The consumer creates the input volume on the selected engine,
+copies the files into it through a stopped staging container that mounts it
+writable (`docker cp` works through the engine API), removes that container,
+and only then mounts the volume read-only into the helper. The consumer owns
+the staging container and the input volume and removes both after the run.
+
+The plan:
+
+```json
+{
+  "contract": 1,
+  "modules": [
+    {"name": "krb5", "file": "krb5.ko", "sha256": "<64 hex>"},
+    {"name": "krb5enc", "file": "krb5enc.ko", "sha256": "<64 hex>"},
+    {"name": "libceph", "file": "libceph.ko", "sha256": "<64 hex>"},
+    {"name": "rbd", "file": "rbd.ko", "sha256": "<64 hex>"}
+  ],
+  "provenance": {"note": "operator statement, recorded as given"}
+}
+```
+
+`modules` is the insertion order, 1 to 32 entries. It must also list
+dependencies that ELF metadata does not show, such as the `krb5enc` crypto
+template that the kernel RBD and CephFS clients load on demand. Names use
+`[A-Za-z0-9_]`, files are plain `.ko` names in the volume's top directory,
+and each file is at most 64 MiB. `provenance` is optional and free-form.
+The consumer computes each `sha256` from the operator's file, so the helper's
+recomputation shows that the transferred file is the one the operator chose.
+
+### Checks before insertion
+
+`check` and `load` refuse the whole request, before any insertion, when:
+
+- the plan is missing, unreadable, of another contract or has unknown fields;
+- the volume holds a file the plan does not name, or lacks one it names;
+- a file is not a regular file, is too large or differs from its `sha256`;
+- a file is not a relocatable 64-bit little-endian ELF object for the running
+  machine;
+- `modinfo` names another module, or its vermagic release is not the running
+  kernel release;
+- a dependency that `modinfo` lists is neither earlier in the plan nor
+  resident.
+
+These checks only reject requests that cannot work. The kernel's own
+admission (symbol versions, signature policy, BTF) decides each insertion,
+and the helper never bypasses it or changes a kernel or security setting.
+`check` also reports the loading prerequisites (initial user namespace,
+`CAP_SYS_MODULE`, `kernel.modules_disabled=0`) and the running kernel's
+`CONFIG_MODULE_UNLOAD`, and inserts nothing.
+
+### Outcomes
+
+The helper prints one JSON object and exits with:
+
+| Exit | Result | Meaning |
+| --- | --- | --- |
+| 0 | `checked`, `complete`, `observed`, `restart_verified`, `retired` | The command did what it reports. |
+| 2 | `refused` | Nothing was inserted by this attempt. `kind` is `invalid_input`, `incompatible_input`, `missing_dependency`, `denied` (prerequisites), `not_confirmed`, `busy` (another helper holds the state lock), `state_conflict` or `helper_error`. |
+| 3 | `partial`, `failed`, `restart_not_verified` | An insertion failed: `partial` when this attempt inserted a module first, `failed` when it inserted none. |
+| 4 | `uncertain` | An insertion was interrupted (timeout or error), the engine restarted during setup, or an operation failed once an insertion had begun (writing the journal, reading residency). The kernel may hold modules of this attempt; `journal_persisted` is false when the last journal write failed, and `report` is replaced by `report_error` when it could not be read. |
+
+Each module of a `load` attempt gets one outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| `inserted` | `insmod` succeeded and the module is resident. |
+| `already_resident` | Resident before this setup inserted it. Only the name is known; the binary, its origin and its parameters are not established, and it is not counted as an addition. |
+| `owned_resident` | Inserted by this setup earlier in the same boot from the same file; not inserted again. |
+| `resident_after_interruption` | An interrupted insertion of this setup left it resident. Which binary the kernel holds is not established. |
+| `denied` | `insmod` failed with a permission or key error; the module is absent. |
+| `failed` | `insmod` failed otherwise (format, unknown symbol, ...); the module is absent. |
+| `refused` | A different file was inserted under this name earlier in the boot; replacing it needs a restart. |
+| `uncertain` | The insertion was interrupted; the journal keeps its intent. |
+
+Loading stops at the first module that is not resident. Modules inserted
+before it stay resident: a failed load is not a transaction and nothing is
+rolled back. Before each insertion the helper writes the intent to the
+journal and flushes it, so an interruption leaves a record. The next `load`
+resolves such an intent by observing residency and keeps its outcome
+`uncertain`. Repeating a `load` with the same plan inserts only the modules
+that are still absent.
+
+`status` reports the journal (the boot it belongs to, the baseline module
+list and taint at its creation, every attempt with its provenance and
+per-module results), `added` (modules this setup inserted or left after an
+interruption), `resident_now`, `unresolved`, `restart_required` and the
+current module list. It establishes what this setup did and what is resident
+now. It cannot establish which binary a resident module came from, or
+whether a module this setup did not insert is compatible.
+
+### Module lifetime and restart
+
+The helper inserts and observes. It provides no unloading and no live
+replacement of a loaded module.
+
+On the investigated target, Docker Desktop 4.101.0 (247714) with Engine
+29.10.1 on macOS arm64 (Linux `7.0.14-linuxkit`), the kernel is built without
+`CONFIG_MODULE_UNLOAD`: `insmod` can succeed, while `rmmod` cannot remove the
+module. Every inserted module, including dependencies left by a failed
+attempt, stays resident until the Desktop Linux VM restarts. This is an
+observation of that target, not a property of every kernel, Desktop version
+or backend; `check` and `status` report `module_unload` for the running
+kernel.
+
+Three operations stay distinct:
+
+1. Consumer cleanup: unmapping RBD devices, unmounting CephFS, removing
+   device-mapper tables and fixtures. It removes no module.
+2. Helper cleanup: removing the helper and staging containers and the input
+   volume. Deleting the helper or its input does not undo an insertion, and
+   restarting a helper or fixture container does not restart the kernel.
+3. Module removal: on the investigated target only a restart of the Desktop
+   Linux VM, which the operator arranges because it stops every other
+   workload of that VM. The helper never restarts the engine.
+
+After the restart, `verify-restart` succeeds only on a different boot in
+which no module that this setup added is resident. `retire` performs the
+same verification, archives the journal as `retired-<boot>.json` and lets a
+new `load` start. A journal of an earlier boot refuses a new `load` until it
+is retired.
+
+A Ceph or ceph-testcontainers release change does not by itself require new
+modules or a restart. Replacing a module that is already loaded does: clean
+up its users, have the operator restart the VM, verify the restart, then load
+the replacement and qualify its use again.
+
+### Quick check
+
+```sh
+make insmoder-image
+make insmoder-check
+python3 image/extension_check.py --extension insmoder --image my-registry/insmoder-helper:dev
+```
+
+The [probe](../image/extensions/insmoder/check-insmoder.sh) runs as root with
+`--network=none` and `--cap-drop=ALL`, without the input or state volume. It
+checks the executables, their help and the kmod version, the refusal without a
+plan, the Python modules the helper imports, and that the image holds no
+module and no compiler. It never queries the kernel or inserts a module.
+`--functional`, `--target` and netem-specific options are rejected. The
+[unit tests](../image/extensions/tests/test_extension_insmoder.py) cover the
+plan checks, ordered loading, pre-existing modules, denied and failed
+insertions, partial success, interruption and restart verification with a
+substituted kernel; they are not native insertion evidence.
+
+### Reference helper
+
+[image/extensions/insmoder](../image/extensions/insmoder) uses the pinned
+`debian:bookworm-slim` base with Debian's `python3` and `kmod`, and the
+[helper](../image/extensions/insmoder/insmoder.py) as its entrypoint. Package
+licenses and corresponding-source pointers remain in the image with
+`/usr/share/ceph-testcontainers/SOURCES.txt`. CI builds and checks the image on
+native amd64 and arm64 runners independently of the other helpers, and
+publishes exactly the image that passed (see [Published helpers](#insmoder-helper)).
+Native insertion with operator modules is qualified by the consumer on its
+own engine.
+
 ## Checking an extension image
 
 Requires Python 3.9 or later and a Docker engine with API 1.49 or later. The checker never builds or pulls images.
@@ -558,8 +767,9 @@ Each helper tag lists `linux/amd64` and `linux/arm64`; `<tag>-linux-<architectur
 | packet-capture | `extension-capture-v1` | Functional check with every capture and negative control |
 | blockio | `extension-blockio-v1` | Quick check of contract 1 |
 | clock | `extension-clock-v1` | Quick check of contract 1, with the interposer loaded in every release target |
+| insmoder | `extension-insmoder-v1` | Quick check of contract 1 |
 
-Publication runs only from a manual run of the [checker workflow](../.github/workflows/test.yml) with `publish`; the capture, blockio and clock helpers stage candidates only on the default branch. For each architecture, the job that built the helper and passed its publication gate uploads that exact image under a `ci-<run>-<attempt>-` candidate tag. Every gate includes the helper's quick check: each check that its contract names (`QUICK_CHECKS` in [image/extension_check.py](../image/extension_check.py)) must be recorded exactly once and pass. A probe that reports completion without one of them is incomplete, and a report without one is refused before any upload. The clock helper runs no probe; the checker records its file checks under the same rule. Promotion requires the candidates of both architectures from the same run and revision, verifies their configuration, platform, layers and extension label, points the platform tags and then the index at those digests, and checks that the index lists exactly the two tested digests. A platform whose check failed uploads no candidate, so nothing is promoted. [published-extension.yml](../.github/workflows/published-extension.yml) then pulls each platform by the digest that the promotion recorded in the same run and runs the same gate check again. The weekly published image health workflow runs `python3 image/publish.py extension-health`, which fails when a helper tag no longer lists both platform images.
+Publication runs only from a manual run of the [checker workflow](../.github/workflows/test.yml) with `publish`; the capture, blockio, clock and insmoder helpers stage candidates only on the default branch. For each architecture, the job that built the helper and passed its publication gate uploads that exact image under a `ci-<run>-<attempt>-` candidate tag. Every gate includes the helper's quick check: each check that its contract names (`QUICK_CHECKS` in [image/extension_check.py](../image/extension_check.py)) must be recorded exactly once and pass. A probe that reports completion without one of them is incomplete, and a report without one is refused before any upload. The clock helper runs no probe; the checker records its file checks under the same rule. Promotion requires the candidates of both architectures from the same run and revision, verifies their configuration, platform, layers and extension label, points the platform tags and then the index at those digests, and checks that the index lists exactly the two tested digests. A platform whose check failed uploads no candidate, so nothing is promoted. [published-extension.yml](../.github/workflows/published-extension.yml) then pulls each platform by the digest that the promotion recorded in the same run and runs the same gate check again. The weekly published image health workflow runs `python3 image/publish.py extension-health`, which fails when a helper tag no longer lists both platform images.
 
 ### Selecting a helper
 
@@ -664,6 +874,25 @@ What it does not claim:
 - Any Ceph daemon behavior: no daemon is started, and `MON_CLOCK_SKEW`, timecheck, restoration and disposal are qualified natively by the consumer.
 - The vDSO and raw syscall routes, which always bypass the interposer, and the libc `syscall()` route, which the `default` build does not divert.
 - Any other engine, and Ceph images other than the targets above, beyond the stated glibc bound.
+
+### insmoder helper
+
+```text
+ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1
+```
+
+The tag exists once a manual run with `publish` on the default branch has passed; its insmoder jobs stage candidates only on that branch.
+
+- Built from [image/extensions/insmoder](../image/extensions/insmoder) as described under [Reference helper](#reference-helper-3), with Debian's `python3` and `kmod`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the kmod version that the quick check read.
+- Publication requires, on each architecture, a passing quick report from the current checker and probe in which every check that contract 1 names is recorded exactly once and passed, and the reference labels. The published digests are checked again the same way.
+
+What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image carried the executables and commands of contract 1, refused a request without a plan before any kernel query, and held no kernel module and no compiler, as root without a capability or a network.
+
+What it does not claim:
+
+- That any module can be inserted on any engine: kernel acceptance depends on the operator's modules and the target kernel.
+- A privileged runtime, the input transfer, the engine reservation or cleanup. These belong to the consumer.
+- Any functional behavior of an inserted module. The consumer qualifies it natively.
 
 ## Not in contract 1
 

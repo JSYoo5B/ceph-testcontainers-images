@@ -267,7 +267,7 @@ class BlockioPublicationTests(unittest.TestCase):
         self.assertIn("if: inputs.extension == 'blockio'", recheck)
         self.assertIn("image/publish.py published-reference", recheck)
         self.assertIn("--extension blockio --image \"$reference\"", recheck)
-        self.assertIn("options: [netem, capture, blockio, clock]", published)
+        self.assertIn("options: [netem, capture, blockio, clock, insmoder]", published)
 
 
 class ClockPublicationTests(unittest.TestCase):
@@ -514,7 +514,7 @@ class ExtensionPublicationTests(unittest.TestCase):
                 mock.patch("sys.stderr") as stderr, self.assertRaises(publish.PublishError):
             publish.extension_health(SimpleNamespace())
         reported = "".join(str(call) for call in stderr.write.call_args_list)
-        for extension in ("netem", "capture", "blockio", "clock"):
+        for extension in ("netem", "capture", "blockio", "clock", "insmoder"):
             self.assertIn("extension-" + extension + "-v1", reported)
 
     def test_extension_promotion_takes_one_extension_and_rejects_another_ones_candidates(self):
@@ -668,6 +668,66 @@ print("extension_check" in sys.modules)
                                  "print('extension_check' in sys.modules)", str(Path(publish.__file__).parent)],
                                 capture_output=True, text=True, check=True)
         self.assertEqual(loaded.stdout.strip(), "False")
+
+
+def insmoder_report(architecture="arm64"):
+    value = copy.deepcopy(blockio_report(architecture))
+    value["extension"] = "insmoder"
+    value["image"].update(checks=quick_checks("insmoder"), versions={"kmod": "kmod version 30"})
+    value["image"]["labels"]["io.ceph-testcontainers.extension"] = "insmoder"
+    return value
+
+
+class InsmoderPublicationTests(unittest.TestCase):
+
+    def test_a_passing_quick_report_with_the_kmod_version_is_the_insmoder_gate(self):
+        good = insmoder_report()
+        publish.validate_extension_report(good, "insmoder", "arm64")
+        self.assertEqual(publish.extension_targets("insmoder"), set())
+        bad = []
+        value = copy.deepcopy(good); value["level"] = "functional"; bad.append(value)
+        value = copy.deepcopy(good); value["image"]["versions"] = {}; bad.append(value)
+        value = copy.deepcopy(good)
+        value["image"]["checks"] = [c for c in value["image"]["checks"] if c["name"] != "payload:none"]; bad.append(value)
+        value = copy.deepcopy(good)
+        value["targets"] = {"quay.io/ceph/ceph:v20.2.4": {"status": "passed", "cleanup": {"status": "passed"}}}
+        bad.append(value)
+        for value in bad:
+            with self.subTest(value=value), self.assertRaises(publish.PublishError):
+                publish.validate_extension_report(value, "insmoder", "arm64")
+        self.assertEqual(publish.extension_tag("insmoder", "arm64"),
+                         publish.REGISTRY + ":extension-insmoder-v1-linux-arm64")
+
+    def test_insmoder_publication_is_its_own_workflow_route(self):
+        root = Path(publish.__file__).resolve().parents[1] / ".github" / "workflows"
+        workflow = (root / "test.yml").read_text()
+        gate = "inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+        job = workflow[workflow.index("  insmoder-extension:"):workflow.index("  promote-insmoder-extension:")]
+        self.assertIn("make insmoder-image", job)
+        self.assertIn("--extension insmoder --image ceph-check:extension-insmoder", job)
+        self.assertNotIn("--functional", job)
+        self.assertNotIn("--privileged", job)
+        stage = job[job.index("image/publish.py stage-extension"):]
+        self.assertIn('--report "$RUNNER_TEMP/insmoder/extension-report.json"', stage)
+        self.assertIn("if: " + gate + "\n", job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        promote = workflow[workflow.index("  promote-insmoder-extension:"):
+                           workflow.index("  verify-published-insmoder-extension:")]
+        self.assertIn("if: " + gate + "\n", promote)
+        self.assertIn("needs: insmoder-extension\n", promote)
+        self.assertIn("pattern: extension-candidate-insmoder-*\n", promote)
+        self.assertIn("--extension insmoder --candidates", promote)
+        for other in ("promote-extension:", "promote-capture-extension:", "promote-blockio-extension:",
+                      "promote-clock-extension:", "blockio-extension:", "clock-extension:"):
+            section = workflow[workflow.index("\n  " + other) + 1:]
+            section = section[:section.index("\n  ", 3)]
+            self.assertNotIn("insmoder", section)
+        verify = workflow[workflow.index("  verify-published-insmoder-extension:"):]
+        self.assertIn("extension: insmoder\n", verify)
+        self.assertIn("images: ${{ needs.promote-insmoder-extension.outputs.images }}", verify)
+        published = (root / "published-extension.yml").read_text()
+        recheck = published[published.index("  published-insmoder-extension:"):]
+        self.assertIn("if: inputs.extension == 'insmoder'", recheck)
+        self.assertIn("--extension insmoder --image \"$reference\"", recheck)
 
 
 if __name__ == "__main__":
