@@ -239,10 +239,11 @@ def probe(extension, image, args, output):
 
 
 # The local sources whose code determines an extension check's result, in a
-# fixed order: this command line, its shared services and each extension's
-# checks. The probes of EXTENSIONS follow them in the fingerprint.
+# fixed order: this command line, its shared services, each extension's
+# checks and check.py, whose image inspection admits the helper and every
+# target. The probes of EXTENSIONS follow them in the fingerprint.
 CHECKER_SOURCES = tuple(HERE / name for name in ("extension_check.py", "extension_runtime.py", "extension_netem.py",
-                                                 "extension_capture.py", "extension_clock.py"))
+                                                 "extension_capture.py", "extension_clock.py", "check.py"))
 
 
 def checker_sha256():

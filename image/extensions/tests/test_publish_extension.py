@@ -2,6 +2,7 @@ import copy
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -692,6 +693,50 @@ class ExtensionPublicationTests(unittest.TestCase):
         for extension, value in bad:
             with self.subTest(extension=extension, value=value), self.assertRaises(publish.PublishError):
                 publish.published_reference(extension, "amd64", json.dumps(value))
+
+    def test_a_change_to_the_shared_image_admission_changes_the_checker_fingerprint(self):
+        # The extension checker admits the helper and every target through
+        # check.inspect_image. A report from before a change to it must not
+        # pass for the changed checker; the same sources still accept it.
+        script = """import json, sys
+sys.path.insert(0, sys.argv[1])
+import check
+import publish
+try:
+    check.inspect_image("helper", None)
+    admitted = True
+except check.CheckError:
+    admitted = False
+try:
+    publish.validate_extension_report(json.load(open(sys.argv[2])), "blockio", "amd64")
+    accepted = True
+except publish.PublishError:
+    accepted = False
+print(json.dumps({"admitted": admitted, "accepted": accepted,
+                  "fingerprint": publish.extensions().checker_sha256()}))
+"""
+        source = Path(publish.__file__).resolve().parent
+        report = blockio_report()
+        for changed in (False, True):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                copy_root = root / "image"
+                shutil.copytree(source, copy_root, ignore=shutil.ignore_patterns("__pycache__"))
+                if changed:
+                    checker = copy_root / "check.py"
+                    text = checker.read_text()
+                    signature = "def inspect_image(reference, platform):\n"
+                    self.assertIn(signature, text)
+                    checker.write_text(text.replace(signature, signature + "    raise CheckError("
+                                                    "'audit: changed image admission refuses all images')\n", 1))
+                (root / "report.json").write_text(json.dumps(report))
+                result = subprocess.run([sys.executable, "-c", script, str(copy_root), str(root / "report.json")],
+                                        capture_output=True, text=True, check=True)
+                observed = json.loads(result.stdout)
+                if changed:
+                    self.assertFalse(observed["admitted"])
+                self.assertEqual(observed["fingerprint"] == report["checker_sha256"], not changed)
+                self.assertEqual(observed["accepted"], not changed)
 
     def test_release_health_does_not_import_the_extension_checker(self):
         script = """import sys
