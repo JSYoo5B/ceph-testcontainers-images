@@ -3,11 +3,14 @@ import io
 import json
 from pathlib import Path
 import sys
+import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import extension_check
+import extension_netem
+import extension_runtime
 
 # Saved from the helper (iproute2 6.1.0): `tc -j filter show dev eth0` in the namespace of a target
 # whose peer B had 172.19.0.3 and fd62:93fe:2c9e::3, after the owned root,
@@ -75,14 +78,14 @@ class DrainTests(unittest.TestCase):
             seconds, output = reads.pop(0)
             if output is None:
                 clock.now += timeout
-                raise extension_check.CheckError("Docker command timed out", "timeout")
+                raise extension_runtime.CheckError("Docker command timed out", "timeout")
             clock.now += seconds
             return 0, output
 
-        with mock.patch.object(extension_check, "docker", docker), \
-                mock.patch.object(extension_check.time, "monotonic", clock.monotonic), \
-                mock.patch.object(extension_check.time, "sleep", clock.sleep):
-            return extension_check.drained("shaper", "eth0"), timeouts
+        with mock.patch.object(extension_runtime, "docker", docker), \
+                mock.patch.object(time, "monotonic", clock.monotonic), \
+                mock.patch.object(time, "sleep", clock.sleep):
+            return extension_netem.drained("shaper", "eth0"), timeouts
 
     def test_an_empty_queue_within_the_budget_is_drained(self):
         drain, timeouts = self.run_drain([(0.1, BUSY), (0.1, QDISCS)])
@@ -115,13 +118,13 @@ class DrainTests(unittest.TestCase):
 
     def test_loss_follows_only_a_drained_queue(self):
         calls = []
-        with mock.patch.object(extension_check, "tc", lambda *command, **_: calls.append(command)):
+        with mock.patch.object(extension_netem, "tc", lambda *command, **_: calls.append(command)):
             for drain in ({"status": "drain_pending", "reason": "read_timeout"},
                           {"status": "drain_pending", "reason": "observed_after_deadline"}):
-                with self.subTest(drain["reason"]), self.assertRaises(extension_check.CheckError):
-                    extension_check.apply_loss("shaper", "eth0", drain)
+                with self.subTest(drain["reason"]), self.assertRaises(extension_runtime.CheckError):
+                    extension_netem.apply_loss("shaper", "eth0", drain)
             self.assertEqual(calls, [])
-            extension_check.apply_loss("shaper", "eth0", {"status": "drained"})
+            extension_netem.apply_loss("shaper", "eth0", {"status": "drained"})
         self.assertEqual(calls, [("shaper", "qdisc", "change", "dev", "eth0", "parent", "7e00:3", "handle", "7e10:",
                                   "netem", "loss", "100%")])
 
@@ -130,7 +133,7 @@ def leaves(profile, **peers):
     """The layout of a profile with the peers' addresses filled in."""
     addresses = {("peer-b", 4): "172.19.0.3", ("peer-b", 6): "fd62:93fe:2c9e::3", ("peer-c", 4): "172.19.0.4"}
     addresses.update(peers)
-    layout = extension_check.layout(profile)
+    layout = extension_netem.layout(profile)
     for leaf in layout:
         leaf["peer"] = addresses[(leaf["role"], leaf["family"])]
     return layout
@@ -153,22 +156,22 @@ class SelectorTests(unittest.TestCase):
         # The reason for Pairs: plain decoding sees the port key alone.
         options = json.loads(IPV6_LEAF)["options"]
         self.assertEqual(options["match"]["off"], 40)
-        pairs = json.loads(IPV6_LEAF, object_pairs_hook=extension_check.Pairs).get("options")
+        pairs = json.loads(IPV6_LEAF, object_pairs_hook=extension_netem.Pairs).get("options")
         self.assertEqual([match.get("off") for match in pairs.every("match")], [24, 28, 32, 36, 4, 40])
 
     def test_requested_keys_are_word_aligned(self):
         self.assertEqual([(key["off"], key["value"], key["mask"]) for key in
-                          extension_check.u32_keys(6, "fd62:93fe:2c9e::3", 7000)],
+                          extension_netem.u32_keys(6, "fd62:93fe:2c9e::3", 7000)],
                          [(24, "fd6293fe", "ffffffff"), (28, "2c9e0000", "ffffffff"), (32, "00000000", "ffffffff"),
                           (36, "00000003", "ffffffff"), (4, "00000600", "0000ff00"), (40, "00001b58", "0000ffff")])
         self.assertEqual([(key["off"], key["value"], key["mask"]) for key in
-                          extension_check.u32_keys(4, "172.19.0.3", 7000)],
+                          extension_netem.u32_keys(4, "172.19.0.3", 7000)],
                          [(16, "ac130003", "ffffffff"), (8, "00060000", "00ff0000"), (20, "00001b58", "0000ffff")])
 
     def test_layouts_put_each_family_in_its_own_preference_and_table(self):
         def summary(profile):
             return [(leaf["protocol"], leaf["pref"], leaf["table"], leaf["handle"], leaf["role"], leaf["port"])
-                    for leaf in extension_check.layout(profile)]
+                    for leaf in extension_netem.layout(profile)]
         self.assertEqual(summary("ipv4-tcp-u32"), [("ip", 10, "800:", "800::1", "peer-b", 7000)])
         # A family alone starts at preference 10 and table 800:.
         self.assertEqual(summary("ipv6-tcp-u32"), [("ipv6", 10, "800:", "800::1", "peer-b", 7000)])
@@ -180,11 +183,11 @@ class SelectorTests(unittest.TestCase):
         for profile, raw in (("ipv4-tcp-u32", IPV4_DUMP), ("ipv6-tcp-u32", IPV6_DUMP), ("multi-peer-u32", MULTI_DUMP)):
             with self.subTest(profile):
                 requested = leaves(profile)
-                found = extension_check.selector_leaves(raw, requested)
+                found = extension_netem.selector_leaves(raw, requested)
                 self.assertEqual([(leaf["handle"], leaf["flowid"]) for leaf in found],
                                  [(leaf["handle"], "7e00:3") for leaf in requested])
                 for leaf, receipt in zip(requested, found):
-                    self.assertEqual(receipt["keys"], extension_check.u32_keys(leaf["family"], leaf["peer"], leaf["port"]))
+                    self.assertEqual(receipt["keys"], extension_netem.u32_keys(leaf["family"], leaf["peer"], leaf["port"]))
 
     def test_a_selector_that_differs_anywhere_is_refused(self):
         changes = {
@@ -202,8 +205,8 @@ class SelectorTests(unittest.TestCase):
             "unreadable value": IPV6_LEAF.replace('"value":"3"', '"value":"x3"'),
         }
         for name, leaf in changes.items():
-            with self.subTest(name), self.assertRaises(extension_check.CheckError) as raised:
-                extension_check.selector_leaves(dump("ipv6", leaf), leaves("ipv6-tcp-u32"))
+            with self.subTest(name), self.assertRaises(extension_runtime.CheckError) as raised:
+                extension_netem.selector_leaves(dump("ipv6", leaf), leaves("ipv6-tcp-u32"))
             self.assertEqual(raised.exception.kind, "runtime_failure")
 
     def test_foreign_or_missing_filter_state_is_refused(self):
@@ -223,26 +226,26 @@ class SelectorTests(unittest.TestCase):
                  "the IPv6 leaf in table 800:": (MULTI_DUMP.replace('"fh":"801::1"', '"fh":"800::3"'), "multi-peer-u32"),
                  "swapped IPv4 leaves": (MULTI_DUMP.replace('"value":"1b59"', '"value":"1b58"'), "multi-peer-u32")}
         for name, (raw, profile) in cases.items():
-            with self.subTest(name), self.assertRaises(extension_check.CheckError):
-                extension_check.selector_leaves(raw, leaves(profile))
+            with self.subTest(name), self.assertRaises(extension_runtime.CheckError):
+                extension_netem.selector_leaves(raw, leaves(profile))
 
     def test_only_the_owned_tables_may_outlive_their_leaves(self):
         def entries(raw):
-            return json.loads(raw, object_pairs_hook=extension_check.Pairs)
+            return json.loads(raw, object_pairs_hook=extension_netem.Pairs)
 
         single, multi = leaves("ipv4-tcp-u32"), leaves("multi-peer-u32")
-        self.assertEqual(extension_check.remaining_filters(entries("[]"), single), [])
+        self.assertEqual(extension_netem.remaining_filters(entries("[]"), single), [])
         table = dump("ip", "")[:-2] + "]"
-        self.assertEqual(extension_check.remaining_filters(entries(table), single), [("ip", 10)])
+        self.assertEqual(extension_netem.remaining_filters(entries(table), single), [("ip", 10)])
         tables = table[:-1] + "," + table[1:].replace('"protocol":"ip","pref":10', '"protocol":"ipv6","pref":11')
-        self.assertEqual(extension_check.remaining_filters(entries(tables), multi), [("ip", 10), ("ipv6", 11)])
+        self.assertEqual(extension_netem.remaining_filters(entries(tables), multi), [("ip", 10), ("ipv6", 11)])
         for name, raw in {"the leaf": IPV4_DUMP, "another family": dump("ipv6", "")[:-2] + "]",
                           "another preference": table.replace('"pref":10', '"pref":20')}.items():
-            with self.subTest(name), self.assertRaises(extension_check.CheckError):
-                extension_check.remaining_filters(entries(raw), single)
+            with self.subTest(name), self.assertRaises(extension_runtime.CheckError):
+                extension_netem.remaining_filters(entries(raw), single)
 
     def test_qdiscs_must_be_the_owned_prio_root_and_netem_child(self):
-        state = extension_check.selector_qdiscs(QDISCS)
+        state = extension_netem.selector_qdiscs(QDISCS)
         self.assertEqual(state["delay_ms"], 120)
         self.assertEqual(state["counters"], {"packets": 0, "bytes": 0, "drops": 0, "backlog": 0, "qlen": 0})
         for name, raw in {"noqueue root": '[{"kind":"noqueue","handle":"0:","root":true,"options":{}}]',
@@ -250,8 +253,8 @@ class SelectorTests(unittest.TestCase):
                           "other priomap": QDISCS.replace('"priomap":[0,0', '"priomap":[1,0'),
                           "no child": QDISCS.replace('"handle":"7e10:"', '"handle":"7e11:"'),
                           "child elsewhere": QDISCS.replace('"parent":"7e00:3"', '"parent":"7e00:1"')}.items():
-            with self.subTest(name), self.assertRaises(extension_check.CheckError):
-                extension_check.selector_qdiscs(raw)
+            with self.subTest(name), self.assertRaises(extension_runtime.CheckError):
+                extension_netem.selector_qdiscs(raw)
 
     def test_hierarchy_commands_add_leaves_last_and_remove_them_first(self):
         calls = []
@@ -261,10 +264,10 @@ class SelectorTests(unittest.TestCase):
             return "[]"
 
         layout = leaves("multi-peer-u32")
-        with mock.patch.object(extension_check, "tc", tc):
-            extension_check.install_hierarchy("shaper", "eth0", layout, 120)
+        with mock.patch.object(extension_netem, "tc", tc):
+            extension_netem.install_hierarchy("shaper", "eth0", layout, 120)
             installed, calls[:] = list(calls), []
-            self.assertEqual(extension_check.remove_hierarchy("shaper", "eth0", layout), [])
+            self.assertEqual(extension_netem.remove_hierarchy("shaper", "eth0", layout), [])
         self.assertEqual([command[:2] for command in installed], [("qdisc", "add"), ("qdisc", "add")] + [("filter", "add")] * 3)
         self.assertEqual([command[command.index("handle") + 1] for command in installed[2:]], ["800::1", "800::2", "801::1"])
         self.assertEqual(installed[4][installed[4].index("protocol") + 1], "ipv6")
@@ -275,12 +278,12 @@ class SelectorTests(unittest.TestCase):
     def passing(self, delay=120, profile="multi-peer-u32"):
         fast = {"count": 3, "answered": 3, "outcomes": ["answered"], "median_ms": 0.07}
         layout = leaves(profile)
-        selected = [(extension_check.reverse_name if leaf["match"] == "sport" else extension_check.path_name)(
+        selected = [(extension_netem.reverse_name if leaf["match"] == "sport" else extension_netem.path_name)(
             leaf["role"], leaf["family"], leaf["port"]) for leaf in layout]
-        setup = [extension_check.path_name(leaf["role"], leaf["family"], leaf["port"])
+        setup = [extension_netem.path_name(leaf["role"], leaf["family"], leaf["port"])
                  for leaf in layout if leaf["match"] == "setup"]
         controls = {name: dict(fast) for name in ("peer-d ipv4 7000", "peer-c ipv6 7001",
-                                                  extension_check.reverse_name("peer-b", 4, extension_check.REVERSE_PORT))}
+                                                  extension_netem.reverse_name("peer-b", 4, extension_netem.REVERSE_PORT))}
         state = {"delay_ms": delay, "counters": {"packets": 0, "drops": 0}}
         return {"selected": [dict(handle="800::%d" % n, match=leaf["match"], role=leaf["role"], family=leaf["family"],
                                   port=leaf["port"]) for n, leaf in enumerate(layout)], "sandbox_id": "a",
@@ -303,7 +306,7 @@ class SelectorTests(unittest.TestCase):
                 "restart": {"sandbox_id": "b", "old_namespace_interfaces": [], "new_root": "noqueue", "new_filters": []}}
 
     def test_selector_receipts_need_every_observation(self):
-        self.assertEqual(extension_check.selector_problems(self.passing(), 120), [])
+        self.assertEqual(extension_netem.selector_problems(self.passing(), 120), [])
         changes = {
             "a slow control": lambda r: r["controls_delayed"]["peer-d ipv4 7000"].update(median_ms=125.0),
             "a control that failed under loss": lambda r: r["controls_lost"]["peer-b to target ipv4 6999"].update(answered=2),
@@ -332,12 +335,12 @@ class SelectorTests(unittest.TestCase):
             result = self.passing()
             change(result)
             with self.subTest(name):
-                self.assertTrue(extension_check.selector_problems(result, 120))
+                self.assertTrue(extension_netem.selector_problems(result, 120))
 
     def test_setup_receipts_need_established_connections_that_stay_fast(self):
         for profile in ("multi-peer-u32", "tcp-sport-u32", "tcp-setup-u32"):
             with self.subTest(profile):
-                self.assertEqual(extension_check.selector_problems(self.passing(profile=profile), 120), [])
+                self.assertEqual(extension_netem.selector_problems(self.passing(profile=profile), 120), [])
         path = "peer-b ipv6 7000"
         changes = {
             "an established connection delayed with the setup": lambda r: r["established_delayed"][path].update(median_ms=125.0),
@@ -354,25 +357,25 @@ class SelectorTests(unittest.TestCase):
             result = self.passing(profile="tcp-setup-u32")
             change(result)
             with self.subTest(name):
-                self.assertTrue(extension_check.selector_problems(result, 120))
+                self.assertTrue(extension_netem.selector_problems(result, 120))
         # A profile without setup leaves needs no established connection.
         result = self.passing(profile="tcp-sport-u32")
         for phase in ("established_baseline", "established_delayed", "established_lost"):
             result.pop(phase)
-        self.assertEqual(extension_check.selector_problems(result, 120), [])
+        self.assertEqual(extension_netem.selector_problems(result, 120), [])
 
     def test_source_and_setup_keys_are_the_words_tc_prints(self):
-        sport = extension_check.u32_keys(4, "172.19.0.3", 7000, "sport")
+        sport = extension_netem.u32_keys(4, "172.19.0.3", 7000, "sport")
         self.assertEqual(sport[-1], {"off": 20, "value": "1b580000", "mask": "ffff0000", "offmask": ""})
-        sport6 = extension_check.u32_keys(6, "fd62:93fe:2c9e::3", 7000, "sport")
+        sport6 = extension_netem.u32_keys(6, "fd62:93fe:2c9e::3", 7000, "sport")
         self.assertEqual(sport6[-1], {"off": 40, "value": "1b580000", "mask": "ffff0000", "offmask": ""})
-        setup = extension_check.u32_keys(4, "172.19.0.3", 7000, "setup")
+        setup = extension_netem.u32_keys(4, "172.19.0.3", 7000, "setup")
         self.assertEqual(setup[-2:], [{"off": 20, "value": "00001b58", "mask": "0000ffff", "offmask": ""},
                                       {"off": 32, "value": "00020000", "mask": "00020000", "offmask": ""}])
-        setup6 = extension_check.u32_keys(6, "fd62:93fe:2c9e::3", 7000, "setup")
+        setup6 = extension_netem.u32_keys(6, "fd62:93fe:2c9e::3", 7000, "setup")
         self.assertEqual(setup6[-1], {"off": 52, "value": "00020000", "mask": "00020000", "offmask": ""})
         with self.assertRaises(ValueError):
-            extension_check.layout([(4, "peer-b", 7000, "flags")])
+            extension_netem.layout([(4, "peer-b", 7000, "flags")])
 
     def test_selectors_require_functional_checks(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -382,9 +385,9 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(args.selector, ["ipv4-tcp-u32", "multi-peer-u32"])
 
     def test_classifier_failures_are_classified(self):
-        self.assertEqual(extension_check.classify("Error: TC classifier not found.\nWe have an error talking to the kernel"),
+        self.assertEqual(extension_netem.classify("Error: TC classifier not found.\nWe have an error talking to the kernel"),
                          "kernel_unsupported")
-        self.assertEqual(extension_check.classify('Unknown filter "u32", hence option "match" is unparsable'),
+        self.assertEqual(extension_netem.classify('Unknown filter "u32", hence option "match" is unparsable'),
                          "image_unsupported")
 
 

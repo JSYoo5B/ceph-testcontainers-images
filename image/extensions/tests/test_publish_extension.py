@@ -32,7 +32,7 @@ def extension_report(architecture="arm64"):
                                  "io.ceph-testcontainers.extension.contract": "1"}},
             "kernel": {"status": "passed", "kernel": "6.8.0", "cleanup": {"status": "passed"}},
             "environment": {"OperatingSystem": "Ubuntu 24.04"}, "targets": targets,
-            "selectors": {profile: copy.deepcopy(targets) for profile in publish.extensions().SELECTORS},
+            "selectors": {profile: copy.deepcopy(targets) for profile in publish.extensions().netem.SELECTORS},
             "rate": {"status": "passed", "scope": "functional", "targets": copy.deepcopy(targets)},
             "packet_faults": {"status": "passed", "scope": "functional", "targets": copy.deepcopy(targets)}}
 

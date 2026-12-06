@@ -18,6 +18,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import extension_check
+import extension_clock
+import extension_runtime
 
 DIRECTORY = Path(extension_check.HERE) / "extensions" / "clock"
 LOAD = Path(extension_check.EXTENSIONS["clock"]["probe"])
@@ -62,7 +64,7 @@ def manifest(data, **interposer):
                         "commit": "3ccdd344aadf1e317156fa5fb7c881f2c4404778", "tree": "a" * 40},
              "toolchain": {"compiler": "gcc (Debian 12.2.0-14) 12.2.0", "libc": "ldd (Debian GLIBC 2.36-9) 2.36"},
              "architecture": "x86_64",
-             "interposer": {"build": "default", "path": extension_check.CLOCK_INTERPOSER,
+             "interposer": {"build": "default", "path": extension_clock.CLOCK_INTERPOSER,
                             "sha256": hashlib.sha256(data).hexdigest(), "intercept_syscall": False,
                             "compile_flags": ""}}
     value["interposer"].update(interposer)
@@ -75,8 +77,8 @@ def filesystem(data=None, value=None, extra=()):
     value = manifest(data) if value is None else value
     members = {"/opt": {"type": "directory", "mode": 0o755},
                "/opt/ceph-testcontainers/clock": {"type": "directory", "mode": 0o755},
-               extension_check.CLOCK_MANIFEST: {"type": "file", "mode": 0o644, "data": json.dumps(value).encode()},
-               extension_check.CLOCK_INTERPOSER: {"type": "file", "mode": 0o644, "data": data},
+               extension_clock.CLOCK_MANIFEST: {"type": "file", "mode": 0o644, "data": json.dumps(value).encode()},
+               extension_clock.CLOCK_INTERPOSER: {"type": "file", "mode": 0o644, "data": data},
                "/usr/share/doc/libfaketime/copyright": {"type": "file", "mode": 0o644},
                "/usr/share/ceph-testcontainers/SOURCES.txt": {"type": "file", "mode": 0o644},
                # The engine's own files of every container.
@@ -89,7 +91,7 @@ def filesystem(data=None, value=None, extra=()):
 
 
 def failed(members, platform="linux/amd64"):
-    checks, _, interposer = extension_check.clock_checks(members, platform)
+    checks, _, interposer = extension_clock.clock_checks(members, platform)
     return sorted(entry["name"] for entry in checks if entry["status"] != "passed"), interposer
 
 
@@ -111,7 +113,7 @@ class ClockContractTests(unittest.TestCase):
             extension_check.arguments(["--extension", "blockio", "--image", "x", "--target", "t"])
 
     def test_the_checks_are_exactly_the_contract_checks(self):
-        checks, versions, interposer = extension_check.clock_checks(filesystem(), "linux/amd64")
+        checks, versions, interposer = extension_clock.clock_checks(filesystem(), "linux/amd64")
         self.assertEqual([entry["name"] for entry in checks], list(extension_check.QUICK_CHECKS["clock"]))
         self.assertTrue(all(entry["status"] == "passed" for entry in checks), checks)
         self.assertEqual(interposer, elf())
@@ -119,7 +121,7 @@ class ClockContractTests(unittest.TestCase):
                                     "interposer_sha256": hashlib.sha256(elf()).hexdigest(),
                                     "glibc_required": "GLIBC_2.34"})
         # Every failure also fails the same named checks, never fewer names.
-        checks, _, _ = extension_check.clock_checks({}, "linux/amd64")
+        checks, _, _ = extension_clock.clock_checks({}, "linux/amd64")
         self.assertEqual([entry["name"] for entry in checks], list(extension_check.QUICK_CHECKS["clock"]))
 
     def test_the_arm64_interposer_is_judged_by_its_own_machine(self):
@@ -140,8 +142,8 @@ class ClockContractTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertEqual(failed(filesystem(value=manifest(elf(), **change)))[0], ["manifest:default-build"])
         # The intercept-syscall build carried next to the default build.
-        for path in (extension_check.CLOCK_ROOT + "/intercept-syscall/libfaketime.so.1",
-                     "/usr/lib/libfaketime.so.1", extension_check.CLOCK_ROOT + "/libfaketimeMT.so.1"):
+        for path in (extension_clock.CLOCK_ROOT + "/intercept-syscall/libfaketime.so.1",
+                     "/usr/lib/libfaketime.so.1", extension_clock.CLOCK_ROOT + "/libfaketimeMT.so.1"):
             with self.subTest(path=path):
                 extra = ((path, {"type": "file", "mode": 0o644}),)
                 self.assertEqual(failed(filesystem(extra=extra))[0], ["interposer:single"])
@@ -161,7 +163,7 @@ class ClockContractTests(unittest.TestCase):
                                  (("GLIBC_2.34", "GLIBC_3.0"), "GLIBC_3.0")):
             with self.subTest(versions=versions):
                 data = elf(needs=(("libc.so.6", versions),))
-                checks, recorded, interposer = extension_check.clock_checks(filesystem(data), "linux/amd64")
+                checks, recorded, interposer = extension_clock.clock_checks(filesystem(data), "linux/amd64")
                 self.assertEqual([entry["name"] for entry in checks if entry["status"] != "passed"], ["glibc-bound"])
                 self.assertIsNone(interposer)
                 self.assertEqual(recorded["glibc_required"], newest)
@@ -171,23 +173,23 @@ class ClockContractTests(unittest.TestCase):
                       (("libstdc++.so.6", ("GLIBCXX_3.4",)),)):
             with self.subTest(needs=needs):
                 self.assertEqual(failed(filesystem(elf(needs=needs)))[0], ["glibc-bound"])
-        self.assertEqual(extension_check.glibc_problem([("libc.so.6", "GLIBC_2.34")]), (None, "GLIBC_2.34"))
-        self.assertEqual(extension_check.glibc_problem([("libc.so.6", "GLIBC_2.2.5")]), (None, "GLIBC_2.2.5"))
-        self.assertEqual(extension_check.glibc_problem([]), (None, None))
+        self.assertEqual(extension_clock.glibc_problem([("libc.so.6", "GLIBC_2.34")]), (None, "GLIBC_2.34"))
+        self.assertEqual(extension_clock.glibc_problem([("libc.so.6", "GLIBC_2.2.5")]), (None, "GLIBC_2.2.5"))
+        self.assertEqual(extension_clock.glibc_problem([]), (None, None))
 
     def test_files_manifest_and_object_defects_fail(self):
         cases = {
-            "no manifest": (filesystem(extra=((extension_check.CLOCK_MANIFEST, {"type": "directory", "mode": 0o755}),)),
+            "no manifest": (filesystem(extra=((extension_clock.CLOCK_MANIFEST, {"type": "directory", "mode": 0o755}),)),
                             {"file:manifest", "manifest", "manifest:default-build", "hash"}),
-            "symlinked interposer": (filesystem(extra=((extension_check.CLOCK_INTERPOSER,
+            "symlinked interposer": (filesystem(extra=((extension_clock.CLOCK_INTERPOSER,
                                                         {"type": "symlink", "mode": 0o777}),)),
                                      {"file:interposer", "hash", "elf", "symbol:syscall", "glibc-bound"}),
             "an executable file": (filesystem(extra=(("/bin/sh", {"type": "file", "mode": 0o755}),)),
                                    {"executables:none"}),
-            "an executable interposer": (filesystem(extra=((extension_check.CLOCK_INTERPOSER,
+            "an executable interposer": (filesystem(extra=((extension_clock.CLOCK_INTERPOSER,
                                                             {"type": "file", "mode": 0o755, "data": elf()}),)),
                                          {"executables:none"}),
-            "a manifest that is not JSON": (filesystem(extra=((extension_check.CLOCK_MANIFEST,
+            "a manifest that is not JSON": (filesystem(extra=((extension_clock.CLOCK_MANIFEST,
                                                               {"type": "file", "mode": 0o644, "data": b"{"}),)),
                                             {"manifest", "manifest:default-build", "hash"}),
             "not an ELF object": (filesystem(b"text", manifest(b"text")), {"elf", "symbol:syscall", "glibc-bound"}),
@@ -208,7 +210,7 @@ class ClockContractTests(unittest.TestCase):
             mutation(value)
             cases["manifest " + json.dumps(value, sort_keys=True)[:80]] = (
                 filesystem(value=value), {"manifest", "manifest:default-build", "hash"})
-        cases["json null"] = (filesystem(extra=((extension_check.CLOCK_MANIFEST,
+        cases["json null"] = (filesystem(extra=((extension_clock.CLOCK_MANIFEST,
                                                  {"type": "file", "mode": 0o644, "data": b"null"}),)),
                               {"manifest", "manifest:default-build", "hash"})
         for name, (members, expected) in cases.items():
@@ -223,7 +225,7 @@ class ClockContractTests(unittest.TestCase):
         paths = {line.split()[-1] for line in Path("/proc/self/maps").read_text().splitlines()
                  if re.search(r"/libc[.-][^/]*so", line.split()[-1])}
         self.assertTrue(paths)
-        parsed = extension_check.elf_dynamic(Path(sorted(paths)[0]).read_bytes())
+        parsed = extension_clock.elf_dynamic(Path(sorted(paths)[0]).read_bytes())
         self.assertEqual(parsed["type"], 3)
         self.assertIn("clock_gettime", parsed["symbols"])
         self.assertIn("syscall", parsed["symbols"])
@@ -241,9 +243,9 @@ class ClockContractTests(unittest.TestCase):
                 link = tarfile.TarInfo("lib")
                 link.type, link.linkname = tarfile.SYMTYPE, "usr/lib"
                 tar.addfile(link)
-            members = extension_check.clock_members(archive)
-        self.assertEqual(members[extension_check.CLOCK_MANIFEST]["data"], b"{}")
-        self.assertEqual(members[extension_check.CLOCK_INTERPOSER]["data"], b"\x7fELF")
+            members = extension_clock.clock_members(archive)
+        self.assertEqual(members[extension_clock.CLOCK_MANIFEST]["data"], b"{}")
+        self.assertEqual(members[extension_clock.CLOCK_INTERPOSER]["data"], b"\x7fELF")
         self.assertEqual(members["/usr/bin/env"], {"type": "file", "mode": 0o755})
         self.assertEqual(members["/lib"]["type"], "symlink")
         self.assertEqual(members["/.dockerenv"], {"type": "file", "mode": 0o755})
@@ -253,8 +255,8 @@ def samples(**changes):
     """Samples of check-clock-load.py from a working interposer."""
     def clocks(realtime, monotonic):
         return {"realtime": realtime, "monotonic": monotonic}
-    measured = {"interposer": extension_check.CLOCK_LOAD_PATH, "python": "3.9.21", "samples": []}
-    for number, (name, stamp, offset) in enumerate(extension_check.CLOCK_SAMPLES):
+    measured = {"interposer": extension_clock.CLOCK_LOAD_PATH, "python": "3.9.21", "samples": []}
+    for number, (name, stamp, offset) in enumerate(extension_clock.CLOCK_SAMPLES):
         start = 1000.0 + number
         measured["samples"].append({"name": name, "stamp": stamp, "exit_code": 0, "stderr": "",
                                     "before": clocks(1.7e9 + start, start), "after": clocks(1.7e9 + start + 0.2, start + 0.2),
@@ -269,7 +271,7 @@ def samples(**changes):
 class LoadJudgementTests(unittest.TestCase):
 
     def test_samples_of_a_working_interposer_pass(self):
-        self.assertEqual(extension_check.clock_load_problems(samples()), [])
+        self.assertEqual(extension_clock.clock_load_problems(samples()), [])
 
     def test_load_defects_fail(self):
         cases = {
@@ -296,7 +298,7 @@ class LoadJudgementTests(unittest.TestCase):
         cases["no measurement"] = None
         for name, measured in cases.items():
             with self.subTest(name):
-                self.assertTrue(extension_check.clock_load_problems(measured))
+                self.assertTrue(extension_clock.clock_load_problems(measured))
 
     def test_the_load_script_measures_a_child_with_and_without_the_file(self):
         # Without any interposer, the script still measures: the reference
@@ -310,7 +312,7 @@ class LoadJudgementTests(unittest.TestCase):
                                                                  "FAKETIME": "+1d", "LD_PRELOAD": ""})
         self.assertEqual(result.returncode, 0, result.stderr)
         measured = json.loads(result.stdout.splitlines()[-1])
-        problems = extension_check.clock_load_problems(measured, missing)
+        problems = extension_clock.clock_load_problems(measured, missing)
         self.assertEqual([problem for problem in problems if problem.startswith("reference")], [])
         self.assertIn("+3600: the interposer is not mapped", problems)
 
@@ -335,11 +337,11 @@ class OrchestrationTests(unittest.TestCase):
 
         image = dict(HELPER)
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.object(extension_check, "docker", side_effect=docker), \
-                mock.patch.object(extension_check, "clock_members", return_value=filesystem()), \
-                mock.patch.object(extension_check, "remove_container",
+                mock.patch.object(extension_runtime, "docker", side_effect=docker), \
+                mock.patch.object(extension_clock, "clock_members", return_value=filesystem()), \
+                mock.patch.object(extension_runtime, "remove_container",
                                   return_value={"status": "passed", "errors": []}) as remove:
-            interposer = extension_check.clock_quick(image, mock.Mock(probe_timeout=10), Path(directory))
+            interposer = extension_clock.clock_quick(image, mock.Mock(probe_timeout=10), Path(directory))
             log = (Path(directory) / "quick.log").read_text()
         self.assertEqual(interposer, elf())
         self.assertEqual([command[0] for command in commands], ["create", "export"])
@@ -350,12 +352,12 @@ class OrchestrationTests(unittest.TestCase):
 
     def test_a_failed_quick_check_returns_no_interposer(self):
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.object(extension_check, "docker", return_value=(0, "")), \
-                mock.patch.object(extension_check, "clock_members",
+                mock.patch.object(extension_runtime, "docker", return_value=(0, "")), \
+                mock.patch.object(extension_clock, "clock_members",
                                   return_value=filesystem(elf(symbols=(("syscall", True),)))), \
-                mock.patch.object(extension_check, "remove_container", return_value={"status": "passed", "errors": []}):
+                mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed", "errors": []}):
             image = dict(HELPER)
-            self.assertIsNone(extension_check.clock_quick(image, mock.Mock(probe_timeout=10), Path(directory)))
+            self.assertIsNone(extension_clock.clock_quick(image, mock.Mock(probe_timeout=10), Path(directory)))
             self.assertEqual(image["status"], "failed")
             self.assertIn("CHECK\tfailed\tsymbol:syscall\texports syscall\n", (Path(directory) / "quick.log").read_text())
 
@@ -373,14 +375,14 @@ class OrchestrationTests(unittest.TestCase):
             return mock.Mock(returncode=returncode, stdout=stdout, stderr="")
 
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.object(extension_check, "docker", side_effect=docker), \
-                mock.patch.object(extension_check.subprocess, "run", side_effect=run), \
-                mock.patch.object(extension_check, "cleanup",
+                mock.patch.object(extension_runtime, "docker", side_effect=docker), \
+                mock.patch.object(subprocess, "run", side_effect=run), \
+                mock.patch.object(extension_runtime, "cleanup",
                                   return_value={"status": "passed", "leftovers": [], "errors": []}) as cleanup:
-            result = extension_check.clock_load(HELPER, TARGET, "abc123", elf(), 10, Path(directory) / "load")
+            result = extension_clock.clock_load(HELPER, TARGET, "abc123", elf(), 10, Path(directory) / "load")
             left = sorted(path.name for path in (Path(directory) / "load").iterdir())
         cleanup.assert_called_once()
-        self.assertEqual(cleanup.call_args.args[0], extension_check.LABEL + "=abc123")
+        self.assertEqual(cleanup.call_args.args[0], extension_runtime.LABEL + "=abc123")
         return result, commands, started, left
 
     def test_the_load_check_copies_the_interposer_into_an_isolated_target_container(self):
@@ -390,8 +392,8 @@ class OrchestrationTests(unittest.TestCase):
         for option in ("--network=none", "--cap-drop=ALL", "--user=0:0", "--pull=never", "--entrypoint=python3"):
             self.assertIn(option, create)
         self.assertFalse(any(arg.startswith(("--cap-add", "--privileged", "--volume", "--mount")) for arg in create))
-        self.assertEqual(create[create.index(TARGET["image_id"]) + 1:], ("-I", "-", extension_check.CLOCK_LOAD_PATH))
-        self.assertEqual(commands[1][2], "ceph-extension-check-abc123:" + extension_check.CLOCK_LOAD_PATH)
+        self.assertEqual(create[create.index(TARGET["image_id"]) + 1:], ("-I", "-", extension_clock.CLOCK_LOAD_PATH))
+        self.assertEqual(commands[1][2], "ceph-extension-check-abc123:" + extension_clock.CLOCK_LOAD_PATH)
         self.assertEqual(started[0][1]["input"], LOAD.read_text())
         self.assertEqual(result["status"], "passed")
         self.assertEqual(result["interposer_sha256"], hashlib.sha256(elf()).hexdigest())
@@ -411,10 +413,10 @@ class OrchestrationTests(unittest.TestCase):
         report = {"targets": {}}
         args = mock.Mock(target=[TARGET["reference"]], platform="linux/amd64", probe_timeout=10)
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.object(extension_check, "clock_quick", return_value=None), \
-                mock.patch.object(extension_check, "clock_load") as load, self.assertRaises(extension_check.CheckError):
+                mock.patch.object(extension_clock, "clock_quick", return_value=None), \
+                mock.patch.object(extension_clock, "clock_load") as load, self.assertRaises(extension_runtime.CheckError):
             image = dict(HELPER, cleanup={"status": "passed", "errors": []})
-            extension_check.clock_contract(args, image, report, Path(directory))
+            extension_clock.clock_contract(args, image, report, Path(directory))
         load.assert_not_called()
 
 
@@ -438,8 +440,8 @@ class ImageDefinitionTests(unittest.TestCase):
         self.assertIn("make -C src FAKETIME_COMPILE_CFLAGS='' libfaketime.so.1", code)
         self.assertEqual(code.count("make -C src"), 1)
         self.assertIn('install -D -m 0644 src/libfaketime.so.1 "$root/libfaketime.so.1"', code)
-        self.assertIn('path = "%s"' % extension_check.CLOCK_INTERPOSER, code)
-        self.assertIn("root=$OUTPUT" + extension_check.CLOCK_ROOT + "\n", code)
+        self.assertIn('path = "%s"' % extension_clock.CLOCK_INTERPOSER, code)
+        self.assertIn("root=$OUTPUT" + extension_clock.CLOCK_ROOT + "\n", code)
 
     def test_the_published_stage_has_no_base_and_no_entry(self):
         dockerfile = (DIRECTORY / "Dockerfile").read_text()

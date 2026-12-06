@@ -9,8 +9,11 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import check
 import extension_check
-from test_extension_check import HELPER, TARGET
+import extension_netem
+import extension_runtime
+from test_extension_netem import HELPER, TARGET
 from test_extension_rate import RateEngine
 
 # Saved from the helper (iproute2 6.1.0):
@@ -66,14 +69,14 @@ class FaultEngine(RateEngine):
 
     def exec(self, name, command):
         links = self.namespaces[self.containers[name]["namespace"]]
-        if command == ["python3", "-c", extension_check.COUNTERS]:
+        if command == ["python3", "-c", extension_netem.COUNTERS]:
             if self.counters == "garbage":
                 return 0, "Traceback (most recent call last):\n"
             tables = json.loads(json.dumps(links["eth0"]["counters"]))
             if self.counters == "missing":
                 del tables["TcpExt"]["TCPOFOQueue"]
             return 0, json.dumps(tables) + "\n"
-        if command[:3] == ["python3", "-c", extension_check.OFFLOADS]:
+        if command[:3] == ["python3", "-c", extension_netem.OFFLOADS]:
             return 0, json.dumps({"rx_checksum": True, "tx_checksum": True, "tso": True, "gso": True, "gro": False})
         return super().exec(name, command)
 
@@ -82,7 +85,7 @@ class FaultEngine(RateEngine):
         if self.sent == self.interrupt_at:
             raise KeyboardInterrupt
         if self.sent == self.timeout_at:
-            raise extension_check.CheckError("Docker command timed out: docker exec", "timeout")
+            raise extension_runtime.CheckError("Docker command timed out: docker exec", "timeout")
         source = links["eth0"]
         paths = [arguments[index:index + 3] for index in range(3, len(arguments), 3)]
         for host, port, _ in paths:
@@ -96,7 +99,7 @@ class FaultEngine(RateEngine):
         return super().send(links, arguments)
 
     def tc(self, container, links, command):
-        faults = [word for word in command if word in extension_check.FAULTS]
+        faults = [word for word in command if word in extension_netem.FAULTS]
         if faults and not self.tc_faults:
             return 255, 'What is "%s"?\n%s' % (faults[0], USAGE)
         if "reorder" in command and "delay" not in command:
@@ -121,7 +124,7 @@ class FaultEngine(RateEngine):
                     index += 1
                 times = [float(value[:-2]) / (1000 if value.endswith("us") else 1) for value in values[:2]]
                 state["delay"], state["jitter"] = times[0], times[1] if len(times) > 1 else 0
-            elif word in extension_check.FAULTS:
+            elif word in extension_netem.FAULTS:
                 fault = [float(options[index + 1][:-1]), 0.0]
                 index += 1
                 if index + 1 < len(options) and options[index + 1].endswith("%"):
@@ -165,13 +168,13 @@ class FaultTests(unittest.TestCase):
 
     def engine(self, **kwargs):
         engine = FaultEngine(**kwargs)
-        patch = mock.patch.object(extension_check, "docker", engine)
+        patch = mock.patch.object(extension_runtime, "docker", engine)
         patch.start()
         self.addCleanup(patch.stop)
         return engine
 
     def scenario(self, engine, run="faults1", empty=True):
-        result = extension_check.fault_scenario(HELPER, TARGET, run, self.output / run)
+        result = extension_netem.fault_scenario(HELPER, TARGET, run, self.output / run)
         if empty:
             self.assertEqual((engine.containers, engine.networks), ({}, {}))
         return result
@@ -180,7 +183,7 @@ class FaultTests(unittest.TestCase):
 
     def test_a_tc_that_parses_every_fault_is_refused_by_the_kernel_without_net_admin(self):
         engine = self.engine()
-        result = extension_check.faults_parser(HELPER, self.output)
+        result = extension_netem.faults_parser(HELPER, self.output)
         self.assertEqual(result["status"], "passed", result)
         self.assertEqual(sorted(result["probes"]), ["every-fault", "zero-delay-duplicate"])
         for probe in result["probes"].values():
@@ -196,7 +199,7 @@ class FaultTests(unittest.TestCase):
 
     def test_a_tc_without_the_fault_grammar_is_image_unsupported(self):
         engine = self.engine(tc_faults=False)
-        result = extension_check.faults_parser(HELPER, self.output)
+        result = extension_netem.faults_parser(HELPER, self.output)
         self.assertEqual((result["status"], result["failure_kind"]), ("failed", "image_unsupported"))
         self.assertIn('What is "reorder"?', result["error"])
         self.assertEqual(engine.containers, {})
@@ -204,14 +207,14 @@ class FaultTests(unittest.TestCase):
     def test_a_parser_container_that_cannot_be_removed_fails_the_stage(self):
         engine = self.engine()
         engine.rm_fails = True
-        result = extension_check.faults_parser(HELPER, self.output)
+        result = extension_netem.faults_parser(HELPER, self.output)
         self.assertEqual((result["status"], result["cleanup"]["status"]), ("failed", "failed"))
 
     # The kernel: a disposable namespace with NET_ADMIN.
 
     def test_the_kernel_keeps_every_fault_correlation_and_gap_and_the_handle_goes(self):
         engine = self.engine()
-        result = extension_check.faults_kernel(HELPER, self.output)
+        result = extension_netem.faults_kernel(HELPER, self.output)
         self.assertEqual(result["status"], "passed", result)
         every = result["probes"]["every-fault"]["installed"]
         self.assertEqual(every["faults"], {"reorder": {"percent": 25, "correlation": 50},
@@ -231,7 +234,7 @@ class FaultTests(unittest.TestCase):
         for kwargs, words in (({"keeps_faults": False}, "correlation"), ({"keeps_gap": False}, "gap 0")):
             with self.subTest(**kwargs):
                 engine = self.engine(**kwargs)
-                result = extension_check.faults_kernel(HELPER, self.output)
+                result = extension_netem.faults_kernel(HELPER, self.output)
                 self.assertEqual((result["status"], result["failure_kind"]), ("failed", "kernel_unsupported"))
                 self.assertIn(words, result["error"])
                 self.assertEqual(engine.containers, {})
@@ -241,34 +244,34 @@ class FaultTests(unittest.TestCase):
                              ({"grants_net_admin": False}, "permission_denied")):
             with self.subTest(kind=kind):
                 engine = self.engine(**kwargs)
-                result = extension_check.faults_kernel(HELPER, self.output)
+                result = extension_netem.faults_kernel(HELPER, self.output)
                 self.assertEqual((result["status"], result["failure_kind"]), ("failed", kind))
                 self.assertEqual(engine.containers, {})
 
     def test_an_unreadable_kernel_report_is_a_runtime_failure(self):
         engine = self.engine()
         engine.garbage_qdisc = True
-        result = extension_check.faults_kernel(HELPER, self.output)
+        result = extension_netem.faults_kernel(HELPER, self.output)
         self.assertEqual((result["status"], result["failure_kind"]), ("failed", "runtime_failure"))
         self.assertEqual(engine.containers, {})
 
     def test_a_kernel_container_that_cannot_be_removed_fails_the_stage(self):
         engine = self.engine()
         engine.rm_fails = True
-        result = extension_check.faults_kernel(HELPER, self.output)
+        result = extension_netem.faults_kernel(HELPER, self.output)
         self.assertEqual((result["status"], result["cleanup"]["status"]), ("failed", "failed"))
 
     def test_native_fault_json_is_read_in_percent(self):
-        state = extension_check.fault_root_state(json.loads(NATIVE_FAULTS)[0])
-        self.assertEqual(extension_check.fault_mismatches(extension_check.FAULT_PROBES["every-fault"], state), [])
-        plain = extension_check.fault_root_state(json.loads(NATIVE_PLAIN_DUPLICATE)[0])
+        state = extension_netem.fault_root_state(json.loads(NATIVE_FAULTS)[0])
+        self.assertEqual(extension_netem.fault_mismatches(extension_netem.FAULT_PROBES["every-fault"], state), [])
+        plain = extension_netem.fault_root_state(json.loads(NATIVE_PLAIN_DUPLICATE)[0])
         self.assertEqual(plain["faults"]["duplicate"], {"percent": 3, "correlation": 0})
-        self.assertTrue(extension_check.fault_mismatches(extension_check.FAULT_PROBES["zero-delay-duplicate"], plain))
-        with self.assertRaises(extension_check.CheckError):
-            extension_check.fault_root_state(dict(json.loads(NATIVE_FAULTS)[0], handle="8001:"))
+        self.assertTrue(extension_netem.fault_mismatches(extension_netem.FAULT_PROBES["zero-delay-duplicate"], plain))
+        with self.assertRaises(extension_runtime.CheckError):
+            extension_netem.fault_root_state(dict(json.loads(NATIVE_FAULTS)[0], handle="8001:"))
 
     def test_a_missing_or_malformed_fault_member_never_matches(self):
-        spec = extension_check.FAULT_PROBES["every-fault"]
+        spec = extension_netem.FAULT_PROBES["every-fault"]
         base = json.loads(NATIVE_FAULTS)[0]
         changes = {
             "no correlation": lambda o: o["reorder"].pop("correlation"),
@@ -284,9 +287,9 @@ class FaultTests(unittest.TestCase):
             qdisc = json.loads(json.dumps(base))
             change(qdisc["options"])
             with self.subTest(name):
-                self.assertTrue(extension_check.fault_mismatches(spec, extension_check.fault_root_state(qdisc)))
-        extra = extension_check.fault_root_state(base)
-        self.assertTrue(extension_check.fault_mismatches(extension_check.FAULT_PROBES["zero-delay-duplicate"], extra))
+                self.assertTrue(extension_netem.fault_mismatches(spec, extension_netem.fault_root_state(qdisc)))
+        extra = extension_netem.fault_root_state(base)
+        self.assertTrue(extension_netem.fault_mismatches(extension_netem.FAULT_PROBES["zero-delay-duplicate"], extra))
 
     # The target scenario.
 
@@ -309,13 +312,13 @@ class FaultTests(unittest.TestCase):
             with self.subTest(effect):
                 self.assertEqual(phase["after_controls"]["counters"]["packets"], 0)
                 self.assertEqual((phase["root_after"]["kind"], phase["filters_after"]), ("noqueue", []))
-                for counter in extension_check.FAULT_EFFECTS[effect]["counters"]:
+                for counter in extension_netem.FAULT_EFFECTS[effect]["counters"]:
                     for observation in phase["selected"].values():
                         self.assertGreaterEqual(observation["counters"][counter], 60)
                     for observation in phase["controls"].values():
                         self.assertEqual(observation["counters"][counter], 0)
         for observation in result["restored"].values():
-            self.assertEqual({key: observation["counters"][key] for key in extension_check.EFFECT_COUNTERS},
+            self.assertEqual({key: observation["counters"][key] for key in extension_netem.EFFECT_COUNTERS},
                              {"ofo_queue": 0, "dsack_sent": 0, "csum_errors": 0})
         self.assertEqual((result["observed_root"]["kind"], result["observed_filters"], result["shaper_left"]),
                          ("noqueue", [], []))
@@ -360,7 +363,7 @@ class FaultTests(unittest.TestCase):
         engine = self.engine()
         engine.interrupt_at = 6
         with self.assertRaises(KeyboardInterrupt):
-            extension_check.fault_scenario(HELPER, TARGET, "faults-cancel", self.output / "faults-cancel")
+            extension_netem.fault_scenario(HELPER, TARGET, "faults-cancel", self.output / "faults-cancel")
         self.assertEqual((engine.containers, engine.networks), ({}, {}))
         saved = json.loads((self.output / "faults-cancel" / "result.json").read_text())
         self.assertEqual((saved["status"], saved["cancelled"], saved["cleanup"]["status"]), ("failed", True, "passed"))
@@ -388,7 +391,7 @@ class FaultTests(unittest.TestCase):
     def test_fault_receipts_need_every_observation(self):
         base = self.scenario(self.engine())
         self.assertEqual(base["status"], "passed", base.get("error"))
-        self.assertEqual(extension_check.fault_problems(receipts(base)), [])
+        self.assertEqual(extension_netem.fault_problems(receipts(base)), [])
         v4, v6, c4 = "peer-b ipv4 7000", "peer-b ipv6 7000", "peer-c ipv4 7000"
         changes = {
             "a short transfer": lambda r: r["effects"]["corrupt"]["selected"][v4]["transfer"].update(received=3999999),
@@ -426,16 +429,16 @@ class FaultTests(unittest.TestCase):
             result = receipts(base)
             change(result)
             with self.subTest(name):
-                self.assertTrue(extension_check.fault_problems(result))
+                self.assertTrue(extension_netem.fault_problems(result))
 
     def test_counter_deltas_are_effects_of_raw_counters(self):
         before = {"TcpExt.TCPOFOQueue": 1, "TcpExt.TCPDSACKOldSent": 2, "TcpExt.TCPDSACKOfoSent": 3,
                   "IpExt.InCsumErrors": 4, "Tcp.InCsumErrors": 5, "Tcp.InErrs": 6, "Tcp.InSegs": 7}
         after = dict(before, **{"TcpExt.TCPDSACKOfoSent": 5, "IpExt.InCsumErrors": 5, "Tcp.InCsumErrors": 8})
-        delta = extension_check.counter_delta(before, after)
+        delta = extension_netem.counter_delta(before, after)
         self.assertEqual((delta["ofo_queue"], delta["dsack_sent"], delta["csum_errors"]), (0, 2, 4))
-        with self.assertRaises(extension_check.CheckError):
-            extension_check.counter_delta(after, before)
+        with self.assertRaises(extension_runtime.CheckError):
+            extension_netem.counter_delta(after, before)
 
     # The command line and the report.
 
@@ -460,10 +463,10 @@ class FaultTests(unittest.TestCase):
             return original(command)
 
         engine.handle = handle
-        with mock.patch.object(extension_check.check, "inspect_image", side_effect=lambda reference, _: dict(
+        with mock.patch.object(check, "inspect_image", side_effect=lambda reference, _: dict(
                 image if reference == "helper" else TARGET, reference=reference)), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
-                mock.patch.object(extension_check, "delay_scenario", return_value={"status": "passed"}), \
+                mock.patch.object(extension_netem, "delay_scenario", return_value={"status": "passed"}), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             code = extension_check.main(["--extension", "netem", "--image", "helper", "--output-dir", str(output),
                                          *extra])

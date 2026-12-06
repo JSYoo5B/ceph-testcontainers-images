@@ -148,7 +148,7 @@ insmoder-check:
 	python3 image/extension_check.py --extension insmoder --image "$(INSMODER_IMAGE)"
 
 # The selector profiles of the netem contract, one per line; CI checks them all.
-EXTENSION_SELECTORS = python3 -c 'import sys; sys.path.insert(0, "image"); import extension_check; print("\n".join(extension_check.SELECTORS))'
+EXTENSION_SELECTORS = python3 -c 'import sys; sys.path.insert(0, "image"); import extension_netem; print("\n".join(extension_netem.SELECTORS))'
 
 extension-selectors:
 	@$(EXTENSION_SELECTORS)

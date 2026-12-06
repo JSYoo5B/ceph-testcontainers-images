@@ -15,9 +15,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import capture_experiment as experiment
+import extension_capture
 import extension_check
+import extension_runtime
 
-HEADER = struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, extension_check.CAPTURE_SNAPLEN, 1)
+HEADER = struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, extension_capture.CAPTURE_SNAPLEN, 1)
 RECORD = struct.pack("<IIII", 1, 2, 60, 60) + bytes(range(60))
 PREFIX = HEADER + RECORD * 2
 
@@ -59,7 +61,7 @@ class ChannelTests(unittest.TestCase):
             processes.append(PipeProcess(argv, **options))
             return processes[-1]
 
-        channel = extension_check.SupervisorChannel("capturer", {"argv": ["tcpdump"], "pcap": "/tmp/x.pcap",
+        channel = extension_capture.SupervisorChannel("capturer", {"argv": ["tcpdump"], "pcap": "/tmp/x.pcap",
                                                                  "sigxfsz": "default"}, popen=popen)
         self.addCleanup(lambda: processes[0].stdout.close())
         return channel, processes[0]
@@ -74,7 +76,7 @@ class ChannelTests(unittest.TestCase):
     def test_an_event_counts_only_once_its_newline_arrived(self):
         channel, process = self.channel()
         process.emit(b'{"op": "limit", "status": "app')
-        with self.assertRaises(extension_check.CheckError):
+        with self.assertRaises(extension_runtime.CheckError):
             channel.event(0.2)
         process.emit(b'lied"}\n')
         self.assertEqual(channel.event(1), {"op": "limit", "status": "applied"})
@@ -91,14 +93,14 @@ class ChannelTests(unittest.TestCase):
                 process.emit(data)
                 if hang_up:
                     process.hang_up()
-                with self.assertRaises(extension_check.CheckError):
+                with self.assertRaises(extension_runtime.CheckError):
                     channel.event(1)
 
     def test_an_overlong_line_is_refused(self):
         channel, process = self.channel()
-        writer = threading.Thread(target=lambda: process.emit(b"x" * (extension_check.CHANNEL_LINE_LIMIT + 10)))
+        writer = threading.Thread(target=lambda: process.emit(b"x" * (extension_capture.CHANNEL_LINE_LIMIT + 10)))
         writer.start()
-        with self.assertRaises(extension_check.CheckError):
+        with self.assertRaises(extension_runtime.CheckError):
             channel.event(5)
         writer.join()
 
@@ -164,17 +166,17 @@ class LimitExperimentTests(unittest.TestCase):
             return [{"port": port} for port in ports]
 
         assessment = {"verdict": "observed", "termination": "killed_by_SIGXFSZ", "cut_record": cut}
-        with mock.patch.object(extension_check, "exchange", exchange), \
-                mock.patch.object(extension_check, "stable_prefix", lambda *a: log.append(("prefix",)) or prefix), \
-                mock.patch.object(extension_check, "retrieve", lambda *a: prefix + b"\x00" * 8), \
+        with mock.patch.object(extension_capture, "exchange", exchange), \
+                mock.patch.object(extension_capture, "stable_prefix", lambda *a: log.append(("prefix",)) or prefix), \
+                mock.patch.object(extension_capture, "retrieve", lambda *a: prefix + b"\x00" * 8), \
                 mock.patch.object(experiment, "read_receipt", lambda text: {"schema": experiment.SCHEMA}), \
                 mock.patch.object(experiment, "assess", lambda receipt, data: assessment):
-            record = extension_check.limit_experiment({"capturer": "c", "peer": "p"}, "eth0", "10.0.0.3", "10.0.0.2",
+            record = extension_capture.limit_experiment({"capturer": "c", "peer": "p"}, "eth0", "10.0.0.3", "10.0.0.2",
                                                       directory.name, Path(directory.name), cut, channel=channel)
         return record, log, channel
 
     def test_later_traffic_follows_only_an_applied_limit(self):
-        spec = extension_check.LIMIT_EXPERIMENTS["header"]
+        spec = extension_capture.LIMIT_EXPERIMENTS["header"]
         record, log, channel = self.run_experiment(applied(len(PREFIX), spec["extra"]))
         self.assertEqual(record["status"], "observed", record.get("error"))
         self.assertEqual(log, [("start", "default"), ("send", "wait_stderr"), ("exchange", 1), ("prefix",),
@@ -183,7 +185,7 @@ class LimitExperimentTests(unittest.TestCase):
         self.assertFalse(record["gating"])
 
     def test_an_ambiguous_acknowledgement_releases_nothing_and_sends_no_second_limit(self):
-        extra = extension_check.LIMIT_EXPERIMENTS["header"]["extra"]
+        extra = extension_capture.LIMIT_EXPERIMENTS["header"]["extra"]
         for name, ack in (("refused", {"op": "limit", "status": "refused", "error": "the file is not exactly the prefix"}),
                           ("readback mismatch", dict(applied(len(PREFIX), extra), after=[-1, -1])),
                           ("wrong disposition", dict(applied(len(PREFIX), extra), sigxfsz="ignored")),
@@ -193,7 +195,7 @@ class LimitExperimentTests(unittest.TestCase):
                           ("another extra", applied(len(PREFIX), extra + 1)),
                           ("another digest", applied(len(PREFIX), extra, digest="1" * 64)),
                           ("a shorter prefix", applied(len(PREFIX) - 76, extra)),
-                          ("disconnected", extension_check.CheckError("The supervisor disconnected", "channel"))):
+                          ("disconnected", extension_runtime.CheckError("The supervisor disconnected", "channel"))):
             with self.subTest(name=name):
                 record, log, channel = self.run_experiment(ack)
                 self.assertEqual(record["status"], "inconclusive")
@@ -209,11 +211,11 @@ class LimitExperimentTests(unittest.TestCase):
         self.assertNotIn(("send", "limit"), log)
 
     def test_the_two_cuts_use_their_own_limits_and_dispositions(self):
-        self.assertEqual(extension_check.LIMIT_EXPERIMENTS,
+        self.assertEqual(extension_capture.LIMIT_EXPERIMENTS,
                          {"header": {"extra": 8, "sigxfsz": "default"},
-                          "body": {"extra": extension_check.PCAP_RECORD + 20, "sigxfsz": "ignore"}})
-        self.assertLess(extension_check.LIMIT_EXPERIMENTS["header"]["extra"], extension_check.PCAP_RECORD)
-        self.assertGreater(extension_check.LIMIT_EXPERIMENTS["body"]["extra"], extension_check.PCAP_RECORD)
+                          "body": {"extra": extension_capture.PCAP_RECORD + 20, "sigxfsz": "ignore"}})
+        self.assertLess(extension_capture.LIMIT_EXPERIMENTS["header"]["extra"], extension_capture.PCAP_RECORD)
+        self.assertGreater(extension_capture.LIMIT_EXPERIMENTS["body"]["extra"], extension_capture.PCAP_RECORD)
 
 
 def sample(**changes):
@@ -224,7 +226,7 @@ def sample(**changes):
 
 class LoopbackJudgeTests(unittest.TestCase):
     def judge(self, samples, status=0, problems=()):
-        return extension_check.loopback_judge("net:[1]", samples, {"status": status}, {}, list(problems))
+        return extension_capture.loopback_judge("net:[1]", samples, {"status": status}, {}, list(problems))
 
     def test_kept_running_needs_every_sample_and_a_clean_sigterm(self):
         self.assertEqual(self.judge([sample()] * 3), ("kept_running", []))
@@ -253,8 +255,8 @@ class WiringTests(unittest.TestCase):
         args = extension_check.arguments(["--extension", "capture", "--image", "helper", "--functional",
                                           "--target", "t", "--capture-experiments"])
         self.assertTrue(args.capture_experiments)
-        self.assertNotIn("limit", extension_check.CAPTURE_STOPS)
-        self.assertNotIn("kept_running_loopback", extension_check.CAPTURE_STOPS)
+        self.assertNotIn("limit", extension_capture.CAPTURE_STOPS)
+        self.assertNotIn("kept_running_loopback", extension_capture.CAPTURE_STOPS)
 
 
 if __name__ == "__main__":

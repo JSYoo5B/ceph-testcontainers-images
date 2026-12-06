@@ -341,8 +341,9 @@ def validate_netem_report(report, architecture):
             "The kernel check must pass and clean up")
     targets = extension_targets("netem")
     selectors = report.get("selectors", {})
-    require(set(extension_check.SELECTORS) <= set(selectors), "Every selector profile of the contract must be checked")
-    for profile in extension_check.SELECTORS:
+    require(set(extension_check.netem.SELECTORS) <= set(selectors),
+            "Every selector profile of the contract must be checked")
+    for profile in extension_check.netem.SELECTORS:
         results = selectors[profile]
         require(targets <= set(results), "Each selector profile must be checked in every release target")
         for result in results.values():
@@ -376,15 +377,15 @@ def validate_capture_report(report, architecture):
                 and result.get("platform") == "linux/" + architecture,
                 "Every capture scenario must use the checked helper on the requested platform: " + reference)
         captures = result.get("captures", {})
-        require(set(captures) == set(extension_check.CAPTURE_STOPS)
+        require(set(captures) == set(extension_check.capture.CAPTURE_STOPS)
                 and all(capture.get("status") == "passed" and not capture.get("problems")
                         for capture in captures.values()),
                 "Every capture must be recorded and pass: " + reference)
         controls = result.get("refusals", {})
-        require(set(controls) == set(extension_check.CAPTURE_REFUSALS)
+        require(set(controls) == set(extension_check.capture.CAPTURE_REFUSALS)
                 and all(control.get("status") == "passed" and control.get("expected") == expected
                         and control.get("kind") == expected
-                        for name, expected in extension_check.CAPTURE_REFUSALS.items()
+                        for name, expected in extension_check.capture.CAPTURE_REFUSALS.items()
                         for control in (controls[name],)),
                 "Every negative control must be recorded and fail as required: " + reference)
 

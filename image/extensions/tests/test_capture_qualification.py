@@ -96,9 +96,9 @@ class CaptureQualificationTests(unittest.TestCase):
             targets[reference] = {"status": "passed", "image_id": digest(200 + number), "helper_image_id": image_id,
                                   "platform": "linux/" + arch, "cleanup": {"status": "passed", "leftovers": []},
                                   "captures": {kind: {"status": "passed", "problems": [], "end": "exited", "cut_tail": False}
-                                               for kind in q.publish.extensions().CAPTURE_STOPS},
+                                               for kind in q.publish.extensions().capture.CAPTURE_STOPS},
                                   "refusals": {name: {"status": "passed", "kind": value, "expected": value}
-                                               for name, value in q.publish.extensions().CAPTURE_REFUSALS.items()}}
+                                               for name, value in q.publish.extensions().capture.CAPTURE_REFUSALS.items()}}
         return {"schema": 1, "extension": "capture", "contract": "1", "status": "passed", "level": "functional",
                 "started_at": time(minute, 2), "finished_at": time(minute, 20),
                 "checker_sha256": q.publish.extensions().checker_sha256(), "targets": targets,
