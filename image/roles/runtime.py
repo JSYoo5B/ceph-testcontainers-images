@@ -82,7 +82,9 @@ def configure(kind):
     if release:
         version = subprocess.check_output(['ceph', '--version'], text=True).strip()
         supplement = ceph_license.restore(release, version, Path(__file__).resolve().parent)
-        notices['license-supplement.json'] = (json.dumps(supplement, indent=2, sort_keys=True) + '\n').encode()
+        # A source that kept its COPYING needs no restore and no supplement.
+        if supplement is not None:
+            notices['license-supplement.json'] = (json.dumps(supplement, indent=2, sort_keys=True) + '\n').encode()
     inventory, closure, base = backend.load(kind, analyze)
     root_packages = backend.roots(kind, inventory)
     # An optional role is built only when its backend selected roots for it.

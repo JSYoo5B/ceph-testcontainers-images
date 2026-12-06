@@ -1,6 +1,7 @@
 """Preserve real generated source links; no native daemon execution is claimed."""
 from pathlib import Path
 from contextlib import ExitStack
+import json
 import os
 import sys
 import tempfile
@@ -122,6 +123,25 @@ class EntrypointAliasTests(unittest.TestCase):
         self.assertTrue(materializer.destination(str(self.entry)).is_file())
         self.assertTrue(materializer.destination(str(self.middle)).is_symlink())
         self.assertEqual(materializer.destination(str(self.target)).read_bytes(), self.target.read_bytes())
+
+    def test_a_license_restore_that_restores_nothing_adds_no_supplement(self):
+        copying = self.source / 'COPYING'
+        copying.write_text('license fixture')
+        for supplement in (None, {'schema': 1}):
+            with self.subTest(supplement=supplement), ExitStack() as stack:
+                for module, name, value in ((backend, 'load', lambda *_: ({}, set, ())),
+                        (backend, 'roots', lambda *_: {'essential': ()}), (contract, 'ROLES', ('essential',)),
+                        (runtime.ceph_license, 'CANDIDATES', (str(copying),)),
+                        (runtime.ceph_license, 'restore', lambda *_: supplement),
+                        (runtime.subprocess, 'check_output', lambda *_, **__: 'ceph version 20.2.4'),
+                        (runtime.shutil, 'which', lambda name: None)):
+                    stack.enter_context(mock.patch.object(module, name, value))
+                stack.enter_context(mock.patch.dict(os.environ, {'RESTORE_CEPH_LICENSE': '20.2.4'}))
+                notices = runtime.configure('rpm').notices
+                if supplement is None:
+                    self.assertNotIn('license-supplement.json', notices)
+                else:
+                    self.assertEqual(json.loads(notices['license-supplement.json']), supplement)
 
     def test_only_the_essential_implementation_is_allowed_not_other_ceph_commands(self):
         bins = {'ceph-osd-classic', 'radosgw-admin', 'ceph-mds', 'rbd-mirror'}
