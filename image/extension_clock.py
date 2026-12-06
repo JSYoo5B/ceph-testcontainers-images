@@ -7,6 +7,7 @@ into a container of each Ceph target and judges the clock samples there.
 """
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import struct
@@ -299,14 +300,21 @@ def clock_load_problems(measured, path=CLOCK_LOAD_PATH):
     CLOCK_MONOTONIC stays the uninstrumented clock."""
     if not isinstance(measured, dict) or measured.get("interposer") != path:
         return ["no measurement of " + path]
-    samples = {sample.get("name"): sample for sample in measured.get("samples") or [] if isinstance(sample, dict)}
+    # A required name measured twice is ambiguous: neither sample may hide
+    # the other.
+    measurements = [sample for sample in measured.get("samples") or [] if isinstance(sample, dict)]
+    samples = {sample.get("name"): sample for sample in measurements}
     problems = []
 
     def number(value):
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
     for name, stamp, offset in CLOCK_SAMPLES:
         sample = samples.get(name)
+        count = sum(1 for entry in measurements if entry.get("name") == name)
+        if count > 1:
+            problems.append("%s: measured %d times" % (name, count))
+            continue
         if sample is None or sample.get("stamp") != stamp:
             problems.append(name + ": not measured")
             continue

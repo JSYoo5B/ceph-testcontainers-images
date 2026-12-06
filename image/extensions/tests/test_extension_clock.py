@@ -409,6 +409,46 @@ class OrchestrationTests(unittest.TestCase):
             with self.subTest(stdout=stdout, code=code):
                 self.assertEqual(self.run_load(stdout, code)[0]["status"], "failed")
 
+    def test_non_finite_or_ambiguous_samples_fail_the_load(self):
+        def every_clock(key, value):
+            measured = samples()
+            for sample in measured["samples"]:
+                for clock in ("before", "child", "after"):
+                    sample[clock][key] = value
+            return measured
+
+        def duplicated(first):
+            measured = samples()
+            reference = next(entry for entry in measured["samples"] if entry["name"] == "reference")
+            failed = copy.deepcopy(reference)
+            failed["child"]["loaded"] = True
+            measured["samples"].insert(0 if first else len(measured["samples"]), failed)
+            return measured
+
+        def identical():
+            measured = samples()
+            measured["samples"].append(copy.deepcopy(measured["samples"][0]))
+            return measured
+
+        cases = {
+            "NaN realtime": (every_clock("realtime", float("nan")), "malformed sample"),
+            "infinite realtime": (every_clock("realtime", float("inf")), "malformed sample"),
+            "negative infinite realtime": (every_clock("realtime", float("-inf")), "malformed sample"),
+            "infinite monotonic": (every_clock("monotonic", float("inf")), "malformed sample"),
+            "NaN child realtime": (samples(**{"+3600": lambda s: s["child"].update(realtime=float("nan"))}),
+                                   "malformed sample"),
+            "a failed reference before the good one": (duplicated(True), "reference: measured 2 times"),
+            "a failed reference after the good one": (duplicated(False), "reference: measured 2 times"),
+            "an identical duplicate": (identical(), "reference: measured 2 times"),
+        }
+        for name, (measured, problem) in cases.items():
+            with self.subTest(name):
+                result = self.run_load(json.dumps(measured))[0]
+                self.assertEqual((result["status"], result["failure_kind"]), ("failed", "load_failure"))
+                self.assertTrue([entry for entry in result["problems"] if problem in entry], result["problems"])
+        # The valid reference, +0 and +3600 samples still pass.
+        self.assertEqual(self.run_load(json.dumps(samples()))[0]["status"], "passed")
+
     def test_a_failed_quick_check_loads_nothing(self):
         report = {"targets": {}}
         args = mock.Mock(target=[TARGET["reference"]], platform="linux/amd64", probe_timeout=10)
