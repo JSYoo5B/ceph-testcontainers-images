@@ -36,35 +36,36 @@ class EntrypointAliasTests(unittest.TestCase):
     def aliases(self):
         return runtime.required_entrypoint_aliases({'essential': (str(self.entry),)})
 
+    def materializer(self, name):
+        # A real temporary assembly root; no copy/stat or symlink semantics
+        # are substituted. Host-system ancestors are already visited so their
+        # privileged metadata is outside this fixture.
+        materializer = assemble.Materializer(Path(self.temporary.name) / name)
+        materializer.copied.update(str(p) for p in self.source.parents)
+        return materializer
+
     def test_generated_alias_is_required_even_when_only_target_is_package_owned(self):
         self.assertEqual(self.aliases(), {str(self.entry)})
         self.assertEqual(runtime.required_entrypoint_aliases({'essential': (str(self.target),)}), set())
-        materialized = Path(self.temporary.name) / 'materialized'
-        # These globals select a real temporary assembly root; no copy/stat or
-        # symlink semantics are substituted. Host-system ancestors are already
-        # visited so their privileged metadata is outside this fixture. The one package-owned file does
-        # not include the update-alternatives-generated entrypoint.
-        with mock.patch.object(assemble, 'ROOT', materialized), \
-                mock.patch.object(assemble, 'copied', {str(p) for p in self.source.parents}), \
-                mock.patch.object(assemble, 'hardlinks', {}), \
-                mock.patch.object(assemble, 'license_files', set()), \
-                mock.patch.object(package_roles, 'REQUIRED_EXECUTABLES',
-                                  {'essential': (str(self.entry),)}):
-            assemble.copy_path(str(self.target))
-            owned = {str(self.target)}
-            members = {p: {'essential'} for p in package_roles.plan_source_paths(owned, set(), materialized)}
-            with self.assertRaisesRegex(RuntimeError, 'does not include required executable'):
-                package_roles.validate_executables(materialized, members)
-            for alias in self.aliases():
-                assemble.copy_path(alias)
-            members = {p: {'essential'} for p in package_roles.plan_source_paths(
-                owned | self.aliases(), set(), materialized)}
-            package_roles.validate_executables(materialized, members)
-            copied = assemble.destination(str(self.target))
-            self.assertEqual(copied.read_bytes(), self.target.read_bytes())
-            self.assertEqual(copied.stat().st_mode & 0o777, 0o751)
-            self.assertEqual(os.readlink(assemble.destination(str(self.entry))), os.readlink(self.entry))
-            self.assertEqual(os.readlink(assemble.destination(str(self.middle))), os.readlink(self.middle))
+        materializer = self.materializer('materialized')
+        required = {'essential': (str(self.entry),)}
+        # The one package-owned file does not include the
+        # update-alternatives-generated entrypoint.
+        materializer.copy_path(str(self.target))
+        owned = {str(self.target)}
+        members = {p: {'essential'} for p in package_roles.plan_source_paths(owned, set(), materializer)}
+        with self.assertRaisesRegex(RuntimeError, 'does not include required executable'):
+            package_roles.validate_executables(materializer, members, required)
+        for alias in self.aliases():
+            materializer.copy_path(alias)
+        members = {p: {'essential'} for p in package_roles.plan_source_paths(
+            owned | self.aliases(), set(), materializer)}
+        package_roles.validate_executables(materializer, members, required)
+        copied = materializer.destination(str(self.target))
+        self.assertEqual(copied.read_bytes(), self.target.read_bytes())
+        self.assertEqual(copied.stat().st_mode & 0o777, 0o751)
+        self.assertEqual(os.readlink(materializer.destination(str(self.entry))), os.readlink(self.entry))
+        self.assertEqual(os.readlink(materializer.destination(str(self.middle))), os.readlink(self.middle))
 
     def test_missing_nonexecutable_and_cyclic_targets_are_refused(self):
         self.target.chmod(0o644)
@@ -78,7 +79,6 @@ class EntrypointAliasTests(unittest.TestCase):
             self.aliases()
 
     def test_rpm_configure_materializes_the_same_generated_alias_as_planning(self):
-        materialized = Path(self.temporary.name) / 'rpm-materialized'
         copying = self.source / 'COPYING'
         copying.write_text('license fixture')
         inventory = {'ceph-osd-classic': {'files': [str(self.target)], 'licenses': set()}}
@@ -93,36 +93,35 @@ class EntrypointAliasTests(unittest.TestCase):
                 return []
             return ['ceph-osd-classic-21.2.0']
         with ExitStack() as stack:
-            for module, names in ((package_roles, ('ROLES', 'ROOT_PACKAGES', 'REQUIRED_EXECUTABLES',
-                    'EXCLUDED_EXECUTABLES', 'COPYING', 'METADATA_PROBE_PATHS', 'include_path')),
-                    (analyze, ('BASE', 'installed_inventory', 'closure', 'extra_paths')),
-                    (assemble, ('EXTRA_FILES',))):
-                for name in names:
-                    stack.enter_context(mock.patch.object(module, name, getattr(module, name)))
-            for module, name, value in ((assemble, 'ROOT', materialized),
-                    (assemble, 'PACKAGES', ('ceph-osd-classic',)),
-                    (assemble, 'EXTRA_FILES', ()), (assemble, 'EXTRA_TREES', ()),
-                    (assemble, 'WRITABLE_DIRS', ()),
-                    (assemble, 'copied', {str(p) for p in self.source.parents}),
-                    (assemble, 'hardlinks', {}), (assemble, 'license_files', set()),
-                    (assemble, 'query', query), (analyze, 'extra_paths', lambda: set()),
+            for module, name, value in ((assemble, 'EXTRA_FILES', ()), (assemble, 'EXTRA_TREES', ()),
+                    (assemble, 'WRITABLE_DIRS', ()), (assemble, 'query', query),
+                    (analyze, 'EXTRA_FILES', ()), (analyze, 'EXTRA_TREES', ()),
                     (backend, 'load', lambda *_: (inventory, set, ())),
+                    (backend, 'roots', lambda *_: {'essential': ('ceph-osd-classic',)}),
                     (contract, 'ROLES', ('essential',)),
                     (runtime.ceph_license, 'CANDIDATES', (str(copying),)),
                     (runtime.shutil, 'which', lambda name: str(self.entry) if name == 'ceph-osd' else None)):
                 stack.enter_context(mock.patch.object(module, name, value))
             stack.enter_context(mock.patch.dict(contract.EXECUTABLES, {'essential': {'ceph-osd'}}))
             stack.enter_context(mock.patch.dict(os.environ, {'RESTORE_CEPH_LICENSE': ''}))
-            runtime.configure('rpm')
-            self.assertIn(str(self.entry), analyze.extra_paths())
-            self.assertIn(str(self.entry), assemble.EXTRA_FILES)
-            assemble.main()
-            members = {p: {'essential'} for p in package_roles.plan_source_paths(
-                {str(self.target)} | analyze.extra_paths(), set(), materialized)}
-            package_roles.validate_executables(materialized, members)
-            self.assertTrue(assemble.destination(str(self.entry)).is_file())
-            self.assertTrue(assemble.destination(str(self.middle)).is_symlink())
-            self.assertEqual(assemble.destination(str(self.target)).read_bytes(), self.target.read_bytes())
+            build = runtime.configure('rpm')
+        # The build names what it uses; nothing was configured elsewhere.
+        self.assertEqual((build.inventory, build.base, build.roles), (inventory, (), ('essential',)))
+        self.assertEqual(build.root_packages, {'essential': ('ceph-osd-classic',)})
+        self.assertEqual(build.required_executables, {'essential': (str(self.entry),)})
+        self.assertEqual(build.copying, str(copying))
+        self.assertIn(str(self.entry), build.extra_paths)
+        self.assertIn(str(self.entry), build.materialize.keywords['extra_files'])
+        materializer = self.materializer('rpm-materialized')
+        with mock.patch.object(assemble, 'query', query), mock.patch.object(assemble, 'EXTRA_TREES', ()), \
+                mock.patch.object(assemble, 'WRITABLE_DIRS', ()), mock.patch('sys.stdout'):
+            build.materialize(materializer, ('ceph-osd-classic',))
+        members = {p: {'essential'} for p in package_roles.plan_source_paths(
+            {str(self.target)} | build.extra_paths, set(), materializer)}
+        package_roles.validate_executables(materializer, members, build.required_executables)
+        self.assertTrue(materializer.destination(str(self.entry)).is_file())
+        self.assertTrue(materializer.destination(str(self.middle)).is_symlink())
+        self.assertEqual(materializer.destination(str(self.target)).read_bytes(), self.target.read_bytes())
 
     def test_only_the_essential_implementation_is_allowed_not_other_ceph_commands(self):
         bins = {'ceph-osd-classic', 'radosgw-admin', 'ceph-mds', 'rbd-mirror'}
