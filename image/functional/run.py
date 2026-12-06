@@ -28,7 +28,7 @@ def images_from(values):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--image", action="append", required=True, metavar="ROLE=REF",
-                        help="Image for control, osd, rgw, mds or all; roles override all")
+                        help="Image for " + ", ".join(suite.ROLES) + " or all; roles override all")
     parser.add_argument("--scenario", action="append", choices=suite.SCENARIOS,
                         help="Scenario to run; repeatable; default is every scenario")
     parser.add_argument("--output-dir", type=Path, help="Log directory (default: artifacts/functional-UUID)")
