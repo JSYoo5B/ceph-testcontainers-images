@@ -15,6 +15,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE.parent))
 import extension_check
+import extension_runtime
 
 spec = importlib.util.spec_from_file_location("insmoder", HERE / "insmoder" / "insmoder.py")
 insmoder = importlib.util.module_from_spec(spec)
@@ -405,10 +406,10 @@ class CheckerTests(unittest.TestCase):
 
         image = {"image_id": "sha256:" + "1" * 64, "platform": "linux/arm64"}
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.object(extension_check, "docker", side_effect=docker), \
-                mock.patch.object(extension_check.subprocess, "run",
+                mock.patch.object(extension_runtime, "docker", side_effect=docker), \
+                mock.patch.object(subprocess, "run",
                                   return_value=mock.Mock(returncode=0, stdout=output, stderr="")), \
-                mock.patch.object(extension_check, "remove_container", return_value={"status": "passed"}):
+                mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed"}):
             extension_check.probe("insmoder", image, mock.Mock(probe_timeout=10), Path(directory))
         create = commands[0]
         self.assertIn("--network=none", create)

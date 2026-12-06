@@ -1,5 +1,6 @@
 import contextlib
 import io
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -8,11 +9,15 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import check
+import extension_capture
 import extension_check
+import extension_runtime
 
 HELPER = {"reference": "ceph-check:extension-capture", "image_id": "sha256:" + "c" * 64, "platform": "linux/amd64"}
 PROBE_OUTPUT = "".join("CHECK\tpassed\t%s\n" % name for name in (
@@ -54,9 +59,9 @@ class CaptureQuickCheckTests(unittest.TestCase):
                            else PROBE_OUTPUT, stderr="")
         image = dict(HELPER)
         args = mock.Mock(probe_timeout=10)
-        with mock.patch.object(extension_check, "docker", side_effect=docker), \
-                mock.patch.object(extension_check.subprocess, "run", return_value=result), \
-                mock.patch.object(extension_check, "remove_container", return_value={"status": "passed", "errors": []}):
+        with mock.patch.object(extension_runtime, "docker", side_effect=docker), \
+                mock.patch.object(subprocess, "run", return_value=result), \
+                mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed", "errors": []}):
             extension_check.probe(extension, image, args, self.output)
         return created[0], image
 
@@ -81,15 +86,15 @@ class CaptureQuickCheckTests(unittest.TestCase):
             calls.append(list(command))
             if command[0] == "create":
                 if create_error:
-                    raise extension_check.CheckError(create_error)
+                    raise extension_runtime.CheckError(create_error)
                 return 0, ""
             if command[0] == "start":
                 return code, text
             return 0, json.dumps(self.STARTED if state is None else state)
 
-        with mock.patch.object(extension_check, "docker", side_effect=docker), \
-                mock.patch.object(extension_check, "remove_container", return_value={"status": "passed", "errors": []}):
-            result = extension_check.capture_refusal(dict(HELPER), self.output)
+        with mock.patch.object(extension_runtime, "docker", side_effect=docker), \
+                mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed", "errors": []}):
+            result = extension_capture.capture_refusal(dict(HELPER), self.output)
         return result, calls[0]
 
     def test_tcpdump_must_not_start_without_net_raw(self):
@@ -140,10 +145,10 @@ class CaptureQuickCheckTests(unittest.TestCase):
                     return docker_calls[command[0]]
 
                 output = self.output / ("main-%d-%d" % (code, len(text)))
-                with mock.patch.object(extension_check.check, "inspect_image", return_value=dict(image)), \
-                        mock.patch.object(extension_check, "docker", side_effect=docker), \
+                with mock.patch.object(check, "inspect_image", return_value=dict(image)), \
+                        mock.patch.object(extension_runtime, "docker", side_effect=docker), \
                         mock.patch.object(extension_check, "probe", side_effect=probe), \
-                        mock.patch.object(extension_check, "remove_container",
+                        mock.patch.object(extension_runtime, "remove_container",
                                           return_value={"status": "passed", "errors": []}), \
                         mock.patch("sys.stdout"), mock.patch("sys.stderr"):
                     self.assertEqual(extension_check.main(["--extension", "capture", "--image", "x", "--output-dir",
@@ -160,10 +165,10 @@ class CaptureQuickCheckTests(unittest.TestCase):
 
         refusal = {"name": "refused-without-net_raw", "status": "failed", "failure_kind": "quick_failure",
                    "cleanup": {"status": "passed", "errors": []}}
-        with mock.patch.object(extension_check.check, "inspect_image", return_value=dict(image)), \
-                mock.patch.object(extension_check, "docker", return_value=(0, json.dumps([{"Config": {"Labels": {}}}]))), \
+        with mock.patch.object(check, "inspect_image", return_value=dict(image)), \
+                mock.patch.object(extension_runtime, "docker", return_value=(0, json.dumps([{"Config": {"Labels": {}}}]))), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
-                mock.patch.object(extension_check, "capture_refusal", return_value=refusal), \
+                mock.patch.object(extension_capture, "capture_refusal", return_value=refusal), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             code = extension_check.main(["--extension", "capture", "--image", "x", "--output-dir",
                                          str(self.output / "quick")])
@@ -232,7 +237,7 @@ class CaptureOracleTests(unittest.TestCase):
 
 
 PEER, TARGET = "172.30.0.3", "172.30.0.2"
-SNAPLEN = extension_check.CAPTURE_SNAPLEN
+SNAPLEN = extension_capture.CAPTURE_SNAPLEN
 READY_LINE = "tcpdump: listening on eth0, link-type EN10MB (Ethernet), snapshot length %d bytes\n" % SNAPLEN
 
 
@@ -240,8 +245,8 @@ def tcp_frame(source, destination, sport, dport, flags, payload=b""):
     """An Ethernet/IPv4/TCP frame without options."""
     tcp = struct.pack(">HHIIBBHHH", sport, dport, 1, 1, 5 << 4, flags, 65535, 0, 0) + payload
     ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(tcp), 1, 0, 64, 6, 0,
-                     extension_check.ipaddress.IPv4Address(source).packed,
-                     extension_check.ipaddress.IPv4Address(destination).packed)
+                     ipaddress.IPv4Address(source).packed,
+                     ipaddress.IPv4Address(destination).packed)
     return b"\x00" * 12 + b"\x08\x00" + ip + tcp
 
 
@@ -249,19 +254,19 @@ def tcp6_frame(source, destination, sport, dport, flags, payload=b"", next_heade
     """An Ethernet/IPv6/TCP frame without options or extension headers."""
     tcp = struct.pack(">HHIIBBHHH", sport, dport, 1, 1, 5 << 4, flags, 65535, 0, 0) + payload
     ip = struct.pack(">IHBB16s16s", 6 << 28, len(tcp), next_header, 64,
-                     extension_check.ipaddress.IPv6Address(source).packed,
-                     extension_check.ipaddress.IPv6Address(destination).packed)
+                     ipaddress.IPv6Address(source).packed,
+                     ipaddress.IPv6Address(destination).packed)
     return b"\x00" * 12 + b"\x86\xdd" + ip + tcp
 
 
 def tcp6_options_frame(source, destination, sport, dport, flags, payload=b"", header=None):
     """An Ethernet/IPv6/TCP frame with one Destination Options header (by
     default the checker's eight-byte header) between the base header and TCP."""
-    header = extension_check.EXT_HEADER if header is None else header
+    header = extension_capture.EXT_HEADER if header is None else header
     tcp = struct.pack(">HHIIBBHHH", sport, dport, 1, 1, 5 << 4, flags, 65535, 0, 0) + payload
     ip = struct.pack(">IHBB16s16s", 6 << 28, len(header) + len(tcp), 60, 64,
-                     extension_check.ipaddress.IPv6Address(source).packed,
-                     extension_check.ipaddress.IPv6Address(destination).packed)
+                     ipaddress.IPv6Address(source).packed,
+                     ipaddress.IPv6Address(destination).packed)
     return b"\x00" * 12 + b"\x86\xdd" + ip + header + tcp
 
 
@@ -271,7 +276,7 @@ def options_flow(client, target, peer_port=40000, client_frame=tcp6_options_fram
     reply = reply_frame or tcp6_frame
     return (client_frame(client, target, peer_port, PORT, 0x02), reply(target, client, PORT, peer_port, 0x12),
             client_frame(client, target, peer_port, PORT, 0x10),
-            client_frame(client, target, peer_port, PORT, 0x18, extension_check.capture_request(PORT)),
+            client_frame(client, target, peer_port, PORT, 0x18, extension_capture.capture_request(PORT)),
             reply(target, client, PORT, peer_port, 0x18, RESPONSE), client_frame(client, target, peer_port, PORT, 0x11),
             reply(target, client, PORT, peer_port, 0x11))
 
@@ -285,15 +290,15 @@ def capture_file(*frames, snaplen=SNAPLEN):
     return data
 
 
-PORT, EXCLUDED = extension_check.CAPTURE_PORT, extension_check.CAPTURE_EXCLUDED_PORT
-RESPONSE = (extension_check.capture_token(PORT) * 60)[:extension_check.CAPTURE_RESPONSE]
+PORT, EXCLUDED = extension_capture.CAPTURE_PORT, extension_capture.CAPTURE_EXCLUDED_PORT
+RESPONSE = (extension_capture.capture_token(PORT) * 60)[:extension_capture.CAPTURE_RESPONSE]
 
 
 def flow(peer, target, peer_port=40000, frame=tcp_frame):
     """One whole connection from the peer's port to the target's selected port."""
     return (frame(peer, target, peer_port, PORT, 0x02), frame(target, peer, PORT, peer_port, 0x12),
             frame(peer, target, peer_port, PORT, 0x10),
-            frame(peer, target, peer_port, PORT, 0x18, extension_check.capture_request(PORT)),
+            frame(peer, target, peer_port, PORT, 0x18, extension_capture.capture_request(PORT)),
             frame(target, peer, PORT, peer_port, 0x18, RESPONSE), frame(peer, target, peer_port, PORT, 0x11),
             frame(target, peer, PORT, peer_port, 0x11))
 
@@ -310,7 +315,7 @@ OTHER6 = tcp6_frame(PEER6, TARGET6, 40001, EXCLUDED, 0x02)
 # The extension-header generator on the dual-stack bridge, and its flow.
 GENERATOR6 = "fd00:c0de::4"
 OPTIONS_FLOW = options_flow(GENERATOR6, TARGET6)
-BEFORE, AFTER = extension_check.CAPTURE_RESTART_PORTS
+BEFORE, AFTER = extension_capture.CAPTURE_RESTART_PORTS
 RESTART_FLOW = flow(PEER4, TARGET4, BEFORE)
 
 
@@ -328,9 +333,9 @@ class CaptureEvidenceTests(unittest.TestCase):
     """The functional oracle on synthetic captures: each control below fails
     the unchanged evidence that a real capture must provide."""
 
-    def problems(self, kind, data, state=None, packets=extension_check.CAPTURE_PACKETS):
-        records = len(extension_check.parse_pcap(data, SNAPLEN)[0])
-        return extension_check.capture_problems(kind, state or finished(records), data, PEER, TARGET, SNAPLEN,
+    def problems(self, kind, data, state=None, packets=extension_capture.CAPTURE_PACKETS):
+        records = len(extension_capture.parse_pcap(data, SNAPLEN)[0])
+        return extension_capture.capture_problems(kind, state or finished(records), data, PEER, TARGET, SNAPLEN,
                                                 packets)
 
     def test_the_selected_flow_in_both_directions_passes(self):
@@ -376,20 +381,20 @@ class CaptureEvidenceTests(unittest.TestCase):
                 self.assertNotEqual(self.problems("empty", data)[1], [])
 
     def test_the_packet_bound_holds_exactly_its_packets(self):
-        bound = extension_check.CAPTURE_BOUND
+        bound = extension_capture.CAPTURE_BOUND
         self.assertEqual(self.problems("bound", capture_file(*FLOW[:bound]), packets=bound)[1], [])
         self.assertNotEqual(self.problems("bound", capture_file(*FLOW[:bound + 1]), packets=bound)[1], [])
         self.assertNotEqual(self.problems("bound", capture_file(*FLOW[:bound - 1]), packets=bound)[1], [])
 
     def test_readiness_needs_the_requested_interface_link_type_and_snaplen(self):
-        self.assertTrue(extension_check.capture_ready(READY_LINE, "eth0", SNAPLEN))
+        self.assertTrue(extension_capture.capture_ready(READY_LINE, "eth0", SNAPLEN))
         for line in (READY_LINE.replace("eth0", "lo"), READY_LINE.replace("EN10MB (Ethernet)", "LINUX_SLL2 (Linux)"),
                      READY_LINE.replace(str(SNAPLEN), "262144"), "tcpdump: verbose output suppressed\n", ""):
             with self.subTest(line=line):
-                self.assertFalse(extension_check.capture_ready(line, "eth0", SNAPLEN))
+                self.assertFalse(extension_capture.capture_ready(line, "eth0", SNAPLEN))
 
     def test_missing_statistics_are_unknown_not_zero(self):
-        self.assertEqual(extension_check.capture_statistics("1 packet captured\n3 packets received by filter\n"),
+        self.assertEqual(extension_capture.capture_statistics("1 packet captured\n3 packets received by filter\n"),
                          {"captured": 1, "received_by_filter": 3, "dropped_by_kernel": None,
                           "dropped_by_interface": None})
 
@@ -404,12 +409,12 @@ class CaptureEvidenceTests(unittest.TestCase):
                 (127, "tcpdump: error while loading shared libraries: libpcap.so.0.8\n", "loading_failure"),
                 (1, "tcpdump: pcap_loop: The interface disappeared\n", "capture_failure")):
             with self.subTest(text=text):
-                self.assertEqual(extension_check.classify_capture(code, text), kind)
+                self.assertEqual(extension_capture.classify_capture(code, text), kind)
 
     def ipv6_problems(self, data, peer=PEER6, target=TARGET6):
-        records = len(extension_check.parse_pcap(data, SNAPLEN)[0])
-        return extension_check.capture_problems("ipv6", finished(records), data, peer, target, SNAPLEN,
-                                                extension_check.CAPTURE_PACKETS)
+        records = len(extension_capture.parse_pcap(data, SNAPLEN)[0])
+        return extension_capture.capture_problems("ipv6", finished(records), data, peer, target, SNAPLEN,
+                                                extension_capture.CAPTURE_PACKETS)
 
     def test_the_ipv6_flow_passes_without_its_ipv4_counterpart(self):
         summary, problems = self.ipv6_problems(capture_file(*FLOW6))
@@ -438,15 +443,15 @@ class CaptureEvidenceTests(unittest.TestCase):
         self.assertNotEqual(self.problems("traffic", capture_file(*FLOW6))[1], [])
 
     def options_problems(self, data, peer=GENERATOR6, target=TARGET6):
-        records = len(extension_check.parse_pcap(data, SNAPLEN)[0])
-        return extension_check.capture_problems("ipv6_ext", finished(records), data, peer, target, SNAPLEN,
-                                                extension_check.CAPTURE_PACKETS)
+        records = len(extension_capture.parse_pcap(data, SNAPLEN)[0])
+        return extension_capture.capture_problems("ipv6_ext", finished(records), data, peer, target, SNAPLEN,
+                                                extension_capture.CAPTURE_PACKETS)
 
     def test_the_options_flow_needs_the_header_on_the_client_and_plain_replies(self):
         summary, problems = self.options_problems(capture_file(*OPTIONS_FLOW))
         self.assertEqual(problems, [])
         self.assertEqual(summary["options"], {"to_target": 4, "from_target": 0,
-                                              "headers": [extension_check.EXT_HEADER.hex()], "seen": ["request", "syn"]})
+                                              "headers": [extension_capture.EXT_HEADER.hex()], "seen": ["request", "syn"]})
         self.assertEqual(summary["seen"], ["request", "response", "syn", "syn_ack"])
 
     def test_options_controls_fail(self):
@@ -462,7 +467,7 @@ class CaptureEvidenceTests(unittest.TestCase):
                                                             *OPTIONS_FLOW[1:])),
                 ("the request without the header",
                  capture_file(*OPTIONS_FLOW[:3], tcp6_frame(GENERATOR6, TARGET6, 40000, PORT, 0x18,
-                                                            extension_check.capture_request(PORT)), *OPTIONS_FLOW[4:])),
+                                                            extension_capture.capture_request(PORT)), *OPTIONS_FLOW[4:])),
                 ("another header", capture_file(*options_flow(GENERATOR6, TARGET6, client_frame=lambda *a, **k:
                                                              tcp6_options_frame(*a, header=other_header, **k)))),
                 ("replies with the header", capture_file(*header_replies)),
@@ -481,7 +486,7 @@ class CaptureEvidenceTests(unittest.TestCase):
         self.assertNotEqual(self.ipv6_problems(capture_file(*OPTIONS_FLOW), peer=GENERATOR6)[1], [])
 
     def test_the_options_filter_reads_one_eight_byte_header_by_fixed_offsets(self):
-        expression = extension_check.options_filter(GENERATOR6)
+        expression = extension_capture.options_filter(GENERATOR6)
         self.assertEqual(expression, "ip6 and host %s and (tcp port %d or (ip6[6] = 60 and ip6[40] = 6 and ip6[41] = 0"
                                      " and ip6[4:2] >= 28 and (ip6[48:2] = %d or ip6[50:2] = %d)))"
                          % (GENERATOR6, PORT, PORT, PORT))
@@ -496,8 +501,8 @@ class PartialCaptureTests(unittest.TestCase):
 
     def problems(self, kind, data, status, stderr=READY_LINE, loss=None):
         state = {"status": status, "stderr": stderr, "pid": 42, "size": len(data)}
-        return extension_check.partial_problems(kind, state, data, PEER, TARGET, SNAPLEN,
-                                                extension_check.CAPTURE_PACKETS, loss)
+        return extension_capture.partial_problems(kind, state, data, PEER, TARGET, SNAPLEN,
+                                                extension_capture.CAPTURE_PACKETS, loss)
 
     def test_a_killed_capture_keeps_its_complete_records(self):
         summary, problems = self.problems("abrupt", capture_file(*FLOW), 137)
@@ -546,8 +551,8 @@ class PartialCaptureTests(unittest.TestCase):
         restart = dict({"end": "exited", "interfaces": [], "followed": False, "before_port": BEFORE,
                         "after_port": AFTER, "new_address": TARGET4, "status_after_restart": 1}, **restart)
         state = {"status": status, "stderr": stderr, "pid": 42, "size": len(data)}
-        return extension_check.partial_problems("restart", state, data, PEER4, TARGET4, SNAPLEN,
-                                                extension_check.CAPTURE_PACKETS, restart)
+        return extension_capture.partial_problems("restart", state, data, PEER4, TARGET4, SNAPLEN,
+                                                extension_capture.CAPTURE_PACKETS, restart)
 
     def test_a_restart_keeps_only_the_connection_from_before(self):
         summary, problems = self.restart_problems(capture_file(*RESTART_FLOW))
@@ -597,7 +602,7 @@ def default_ext_output(variant):
     if variant == "capability_free":
         return ext_output()
     return ext_output("0000000000002000", 0 if variant == "net_raw_root" else 1000, None,
-                      extension_check.EXT_HEADER.hex(), {"received": 1000, "complete": True, "error": None})
+                      extension_capture.EXT_HEADER.hex(), {"received": 1000, "complete": True, "error": None})
 
 
 class FakeCaptureEngine:
@@ -684,52 +689,52 @@ class FakeCaptureEngine:
             Path(command[2]).write_bytes(self.captures[base]["data"])
             return 0, ""
         if command[0] == "run" and role.startswith("netraw") and self.generator_run_fails:
-            raise extension_check.CheckError("Command failed: docker run: cannot start")
+            raise extension_runtime.CheckError("Command failed: docker run: cannot start")
         if command[0] != "exec":
             return 0, ""
         if command[1] == "--detach":
             base = command[6]
             self.test.assertTrue(command[2].endswith(("-capturer", "-capturer6")))
-            self.test.assertEqual(command[3:6], ("sh", "-c", extension_check.CAPTURE_WRAPPER))
+            self.test.assertEqual(command[3:6], ("sh", "-c", extension_capture.CAPTURE_WRAPPER))
             self.captures[base] = {"args": command[7:], "stopped": False, "killed": False, "exchanged": False}
             self.latest = base
             return 0, ""
         script = command[command.index("-c") + 1] if "-c" in command and command[2] == "python3" else None
-        if script == extension_check.CAPTURE_UID:
+        if script == extension_capture.CAPTURE_UID:
             return 0, json.dumps([self.uid, self.uid])
-        if script == extension_check.NAMESPACE:
+        if script == extension_runtime.NAMESPACE:
             namespace = {"peer": 2, "server6": 4, "capturer6": 4, "peer6": 5,
                          "renewed6": 4 if self.follows else 6}.get(role, 1)
             return 0, "net:[%d]\n" % namespace
-        if script == extension_check.CAPTURE_INTERFACE:
+        if script == extension_capture.CAPTURE_INTERFACE:
             gone = (self.target_restarted and not self.interface_survives_restart) if role == "capturer6" else (
                 self.target_killed and not self.interface_survives)
             return 0, "[]" if gone else json.dumps([{"name": "eth0", "index": 5}])
-        if script == extension_check.READY:
+        if script == extension_runtime.READY:
             return 0, ""
-        if script == extension_check.EXT_PROBE:
+        if script == extension_capture.EXT_PROBE:
             variant = {"peer6": "capability_free", "netrawuser6": "net_raw_user", "netrawroot6": "net_raw_root"}[role]
-            self.test.assertIn(command[5:], [(TARGET6, str(port), "1000", extension_check.EXT_HEADER.hex())
+            self.test.assertIn(command[5:], [(TARGET6, str(port), "1000", extension_capture.EXT_HEADER.hex())
                                              for port in (PORT, EXCLUDED)])
             if self.latest.endswith("ipv6_ext"):
                 self.test.assertEqual(variant, "net_raw_root")
                 self.captures[self.latest]["exchanged"] = True
             return 0, self.generator.get(variant, default_ext_output(variant))
-        if script == extension_check.CAPTURE_EXCHANGE:
+        if script == extension_capture.CAPTURE_EXCHANGE:
             self.captures[self.latest]["exchanged"] = True
             self.exchanges.append((self.latest, command[5], int(command[7]), self.target_restarted))
             return 0, json.dumps([{"address": command[5], "port": int(port), "source_port": int(command[7]) or 40000,
                                    "received": 1000} for port in command[8:]])
-        if script == extension_check.CAPTURE_SIGNAL:
+        if script == extension_capture.CAPTURE_SIGNAL:
             self.test.assertIn(command[-1], ("SIGTERM", "SIGKILL"))
             self.captures[self.latest]["killed" if command[-1] == "SIGKILL" else "stopped"] = True
             return 0, ""
-        if script == extension_check.CAPTURE_STATE:
+        if script == extension_capture.CAPTURE_STATE:
             self.state_timeouts.append(timeout)
             if self.block:
                 if timeout < self.block:
                     self.clock.now += timeout
-                    raise extension_check.CheckError("Docker command timed out", "timeout")
+                    raise extension_runtime.CheckError("Docker command timed out", "timeout")
                 self.clock.now += self.block
             state = self.state(command[-1])
             if self.clock:
@@ -739,7 +744,7 @@ class FakeCaptureEngine:
         if command[2] == "tcpdump" and "-d" in command:
             return 0, "(000) ret #0\n"
         if command[2] == "tcpdump":
-            if extension_check.CAPTURE_INVALID_FILTER in command:
+            if extension_capture.CAPTURE_INVALID_FILTER in command:
                 return (1, "tcpdump: can't parse filter expression: syntax error\n") if self.invalid_filter_refused \
                     else (0, READY_LINE + statistics(1))
             return 1, "tcpdump: ctc-missing0: No such device exists\n(SIOCGIFHWADDR: No such device)\n"
@@ -751,7 +756,7 @@ class FakeCaptureEngine:
         if self.early_exit:
             return {"stderr": self.early_exit, "pid": 42, "status": 1, "size": None}
         if kind == "bound":
-            frames = FLOW[:extension_check.CAPTURE_BOUND]
+            frames = FLOW[:extension_capture.CAPTURE_BOUND]
         elif kind == "traffic":
             frames = FLOW + ((OTHER,) if self.keeps_excluded else ())
         elif kind == "ipv6":
@@ -824,11 +829,11 @@ class CaptureScenarioTests(unittest.TestCase):
         target = {"reference": "quay.io/ceph/ceph:v20.2.4", "image_id": "sha256:" + "d" * 64,
                   "platform": "linux/amd64"}
         cleanup = {"status": "passed", "leftovers": [], "errors": []}
-        with mock.patch.object(extension_check, "docker", side_effect=engine), \
-                mock.patch.object(extension_check, "cleanup", return_value=cleanup) as removed, \
-                mock.patch.object(extension_check.time, "monotonic", side_effect=clock.monotonic), \
-                mock.patch.object(extension_check.time, "sleep", side_effect=clock.sleep):
-            result = extension_check.capture_scenario(dict(HELPER), target, "abcdef012345", self.output / "run")
+        with mock.patch.object(extension_runtime, "docker", side_effect=engine), \
+                mock.patch.object(extension_runtime, "cleanup", return_value=cleanup) as removed, \
+                mock.patch.object(time, "monotonic", side_effect=clock.monotonic), \
+                mock.patch.object(time, "sleep", side_effect=clock.sleep):
+            result = extension_capture.capture_scenario(dict(HELPER), target, "abcdef012345", self.output / "run")
         removed.assert_called_once()
         return result
 
@@ -1014,13 +1019,13 @@ class CaptureScenarioTests(unittest.TestCase):
         result = self.scenario(engine, clock)
         self.assertEqual(outcome(result), ("failed", "capture:traffic", "timeout"))
         self.assertTrue(engine.state_timeouts)
-        self.assertTrue(all(timeout <= extension_check.CAPTURE_READY_TIMEOUT for timeout in engine.state_timeouts),
+        self.assertTrue(all(timeout <= extension_capture.CAPTURE_READY_TIMEOUT for timeout in engine.state_timeouts),
                         engine.state_timeouts)
-        self.assertLessEqual(clock.now - start, extension_check.CAPTURE_READY_TIMEOUT)
+        self.assertLessEqual(clock.now - start, extension_capture.CAPTURE_READY_TIMEOUT)
 
     def test_a_docker_failure_is_a_checker_failure(self):
         def engine(*command, timeout=120, check_exit=True):
-            raise extension_check.CheckError("Command failed: docker network create")
+            raise extension_runtime.CheckError("Command failed: docker network create")
 
         result = self.scenario(engine)
         self.assertEqual((result["status"], result["failure_stage"], result["failure_kind"]),
@@ -1034,12 +1039,12 @@ class CaptureScenarioTests(unittest.TestCase):
 
         refusal = {"name": "refused-without-net_raw", "status": "passed", "cleanup": {"status": "passed"}}
         output = self.output / ("main-%d" % len(list(self.output.iterdir())))
-        with mock.patch.object(extension_check.check, "inspect_image", return_value=dict(image)), \
-                mock.patch.object(extension_check, "docker", return_value=(0, json.dumps([{"Config": {}}]))), \
-                mock.patch.object(extension_check, "environment", return_value={}), \
+        with mock.patch.object(check, "inspect_image", return_value=dict(image)), \
+                mock.patch.object(extension_runtime, "docker", return_value=(0, json.dumps([{"Config": {}}]))), \
+                mock.patch.object(extension_runtime, "environment", return_value={}), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
-                mock.patch.object(extension_check, "capture_refusal", return_value=refusal), \
-                mock.patch.object(extension_check, "capture_scenario", side_effect=results) as scenario, \
+                mock.patch.object(extension_capture, "capture_refusal", return_value=refusal), \
+                mock.patch.object(extension_capture, "capture_scenario", side_effect=results) as scenario, \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             code = extension_check.main(["--extension", "capture", "--image", "x", "--functional", "--target", "t",
                                          "--output-dir", str(output)])
@@ -1122,8 +1127,8 @@ class CapturePublicationTests(unittest.TestCase):
     def test_the_checkers_negative_controls_are_the_ones_publication_requires(self):
         result = self.scenario(FakeCaptureEngine(self))
         self.assertEqual({name: control["expected"] for name, control in result["refusals"].items()},
-                         extension_check.CAPTURE_REFUSALS)
-        self.assertEqual(set(result["captures"]), set(extension_check.CAPTURE_STOPS))
+                         extension_capture.CAPTURE_REFUSALS)
+        self.assertEqual(set(result["captures"]), set(extension_capture.CAPTURE_STOPS))
 
     def test_a_passing_functional_report_on_its_platform_can_be_published(self):
         import publish

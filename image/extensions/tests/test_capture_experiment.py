@@ -15,9 +15,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import capture_experiment as experiment
 import capture_experiment_supervisor as supervisor
-import extension_check
+import extension_capture
+import extension_runtime
 
-HEADER = struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, extension_check.CAPTURE_SNAPLEN, 1)
+HEADER = struct.pack("<IHHiIII", 0xa1b2c3d4, 2, 4, 0, 0, extension_capture.CAPTURE_SNAPLEN, 1)
 RECORD = struct.pack("<IIII", 1, 2, 60, 60) + bytes(range(60))
 PREFIX = HEADER + RECORD * 2
 STATISTICS = b"3 packets captured\n3 packets received by filter\n0 packets dropped by kernel\n"
@@ -239,7 +240,7 @@ class OracleNegativeControlTests(unittest.TestCase):
         self.inconclusive(receipt(len(bad)), data=PREFIX + bad, reason="record 2")
 
     def test_a_cut_record_that_disagrees_with_its_kind_is_inconclusive(self):
-        with mock.patch.object(extension_check, "parse_pcap", return_value=(
+        with mock.patch.object(extension_capture, "parse_pcap", return_value=(
                 [(bytes(60), 60)] * 2, ["a record header is cut at byte 1"])) as parser:
             parser.side_effect = [([(bytes(60), 60)] * 2, []),
                                   ([(bytes(60), 60)] * 2, ["a record header is cut at byte 1"])]
@@ -287,8 +288,8 @@ class LauncherTests(unittest.TestCase):
             seen.append(arguments)
             raise RuntimeError("stop")
 
-        with mock.patch.object(extension_check, "docker", fake_docker), self.assertRaises(RuntimeError):
-            extension_check.start_capture("helper", "/tmp/c", "eth0", "tcp port 7000", 9)
+        with mock.patch.object(extension_runtime, "docker", fake_docker), self.assertRaises(RuntimeError):
+            extension_capture.start_capture("helper", "/tmp/c", "eth0", "tcp port 7000", 9)
         self.assertEqual(list(seen[0][seen[0].index("/tmp/c") + 1:]),
                          experiment.tcpdump_argv("/tmp/c", "eth0", "tcp port 7000", 9)[1:])
 

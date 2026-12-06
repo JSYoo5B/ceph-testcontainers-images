@@ -327,6 +327,57 @@ class PublicationTests(unittest.TestCase):
             self.assertTrue(args.github_output.read_text().startswith("images="))
 
 
+    def test_a_failed_promotion_step_keeps_the_verified_steps_and_never_passes(self):
+        # A platform tag that names another digest after its write, an index
+        # with a foreign or an extra child: each stops the promotion with
+        # every earlier verified step checkpointed and no passed receipt.
+        platform = publish.release_tag(RELEASE, "official", "client", "arm64")
+        index = publish.release_tag(RELEASE, "official", "client")
+        for name, wrong_tag, wrong in (("platform", platform, "digest"), ("index", index, "foreign"),
+                                       ("index", index, "extra")):
+            with self.subTest(step=name, wrong=wrong), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary); candidates(root / "candidates")
+                observed = {}
+                def run(command):
+                    observed[command[command.index("--tag") + 1]] = command[command.index("--tag") + 2:]
+                    return ""
+                def manifest(tag):
+                    refs = observed.get(tag)
+                    if tag == wrong_tag and wrong == "digest":
+                        return {"digest": digest(999)}
+                    return {"digest": refs[0].split("@", 1)[1] if refs and len(refs) == 1 else digest(999)}
+                def raw(tag):
+                    children = [{"platform": {"os": "linux", "architecture": a}, "digest": ref.split("@", 1)[1]}
+                                for a, ref in zip(publish.ARCHITECTURES, observed[tag])]
+                    if tag == wrong_tag and wrong == "foreign":
+                        children[0]["digest"] = digest(997)
+                    if tag == wrong_tag and wrong == "extra":
+                        children.append({"platform": {"os": "linux", "architecture": "amd64"}, "digest": digest(998)})
+                    return {"manifests": children}
+                args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-1",
+                                       release=RELEASE, output=root / "promotion.json", github_output=root / "outputs")
+                with mock.patch.object(publish, "run", side_effect=run), \
+                        mock.patch.object(publish, "manifest", side_effect=manifest), \
+                        mock.patch.object(publish, "raw_manifest", side_effect=raw), \
+                        mock.patch.object(publish, "previous_manifest", return_value=None), \
+                        mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"), \
+                        self.assertRaises(publish.PublishError):
+                    publish.promote(args)
+                saved = json.loads(args.output.read_text())
+                self.assertEqual(saved["status"], "promoting")
+                self.assertNotIn("finished_at", saved)
+                self.assertFalse(args.github_output.exists())
+                if name == "platform":
+                    # Every platform written before the wrong one is recorded; it is not.
+                    self.assertNotIn(platform, saved["platforms"])
+                    self.assertEqual(set(saved["platforms"]), set(observed) - {platform})
+                    self.assertEqual(saved["indexes"], {})
+                else:
+                    self.assertEqual(len(saved["platforms"]), 38)
+                    self.assertNotIn(index, saved["indexes"])
+                    self.assertEqual(set(saved["indexes"]), {tag for tag in observed if tag not in saved["platforms"]}
+                                     - {index})
+
     def test_first_publication_of_a_release_has_no_previous_tags(self):
         with mock.patch.object(publish, "manifest", side_effect=publish.PublishError("ERROR: ghcr.io/x: not found")):
             self.assertIsNone(publish.previous_manifest("ghcr.io/x"))

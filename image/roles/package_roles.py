@@ -6,6 +6,7 @@ No per-overlay package copying or symlink target traversal occurs: all
 overlay content comes from the single fully materialized runtime filesystem.
 """
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -20,20 +21,7 @@ import tempfile
 
 import analyze
 import assemble
-
-
 import contract
-
-ROLES = contract.ROLES
-# The roles whose union is the aggregate all image; optional roles are not.
-AGGREGATE_ROLES = contract.ROLES
-# Role-specific inventory recorded in a role's image manifest.
-ROLE_METADATA = {}
-ROOT_PACKAGES = {}
-REQUIRED_EXECUTABLES = {}
-include_path = lambda role, path: True
-role_notices = {}
-EXCLUDED_EXECUTABLES = {}
 
 COPYING = "/usr/share/doc/ceph/COPYING"
 SOURCE_NOTICE = """Ceph testcontainers role image: licenses and corresponding source
@@ -64,12 +52,60 @@ METADATA_PROBE_PATHS = (
 )
 
 
-def canonical_destination(source_path, materialized):
+def source_listing(inventory, packages, columns=("source-rpm", "vendor")):
+    """Binary package, version and the corresponding source of each package;
+    for RPM the source RPM and its vendor."""
+    rows = ["%s\t%s\t%s\t%s" % (name, inventory[name]["version"], inventory[name]["source_rpm"],
+                                 inventory[name]["vendor"]) for name in sorted(packages)]
+    return "# package\tversion\t" + "\t".join(columns) + "\n" + "\n".join(rows) + "\n"
+
+
+def source_notice(source_image, ceph_version):
+    """Plain-text notice: what the image contains, its licenses and where its source is."""
+    match = re.match(r"ceph version (\S+) \(([0-9a-f]+)\)", ceph_version)
+    release, commit = (match.group(1), match.group(2)) if match else ("unknown", "unknown")
+    return SOURCE_NOTICE.format(source_image=source_image, release=release, commit=commit)
+
+
+@dataclasses.dataclass
+class Build:
+    """What one role build uses, stated by the package backend and the role
+    contract: the installed inventory and its dependency closure, the base
+    and per-role root packages, each role's required and excluded
+    executables and path policy, the extra source paths of planning, how the
+    runtime is materialized, and the license and source notices."""
+    inventory: dict
+    closure: object
+    base: tuple
+    root_packages: dict
+    roles: tuple
+    required_executables: dict
+    excluded_executables: dict
+    include_path: object
+    extra_paths: frozenset
+    # materialize(materializer, packages) copies the runtime of the root
+    # packages into the materializer's root.
+    materialize: object
+    # The roles whose union is the aggregate all image; optional roles are not.
+    aggregate_roles: tuple = contract.ROLES
+    # Role-specific inventory recorded in a role's image manifest.
+    role_metadata: dict = dataclasses.field(default_factory=dict)
+    notices: dict = dataclasses.field(default_factory=dict)
+    copying: str = COPYING
+    metadata_probe_paths: tuple = METADATA_PROBE_PATHS
+    # Whether every metadata probe path must exist; otherwise only those
+    # that the materialized source has are probed.
+    require_metadata_probes: bool = True
+    source_columns: tuple = ("source-rpm", "vendor")
+    source_notice: object = source_notice
+
+
+def canonical_destination(source_path, materializer):
     """Match assembler parent alias resolution while retaining the final link."""
-    return assemble.destination(source_path).relative_to(materialized).as_posix()
+    return materializer.destination(source_path).relative_to(materializer.root).as_posix()
 
 
-def plan_source_paths(paths, licenses, materialized):
+def plan_source_paths(paths, licenses, materializer):
     """Plan paths only; never copy a file or recurse through a staged symlink."""
     seen = set()
     result = set()
@@ -85,7 +121,7 @@ def plan_source_paths(paths, licenses, materialized):
         if path == "/":
             return
         visit(os.path.dirname(path))
-        result.add(canonical_destination(path, materialized))
+        result.add(canonical_destination(path, materializer))
         if stat.S_ISLNK(info.st_mode):
             link = os.readlink(path)
             visit(link if os.path.isabs(link) else os.path.join(os.path.dirname(path), link))
@@ -111,15 +147,15 @@ def add_parent_memberships(path_members):
             parent = parent.parent
 
 
-def group_name(members):
-    if set(members) == set(ROLES):
+def group_name(members, roles):
+    if set(members) == set(roles):
         return "common"
     if len(members) == 1:
         return next(iter(members))
     return "shared-" + "-".join(sorted(members))
 
 
-def partition_materialized(materialized, path_members):
+def partition_materialized(materialized, path_members, roles):
     """Put every hardlinked inode in one membership group, including all paths."""
     inode_paths = {}
     for path in sorted(path_members):
@@ -137,9 +173,9 @@ def partition_materialized(materialized, path_members):
 
     groups = {}
     for path, members in sorted(path_members.items()):
-        if not members or not members.issubset(ROLES):
+        if not members or not members.issubset(roles):
             raise RuntimeError("Invalid role membership for /" + path)
-        name = group_name(members)
+        name = group_name(members, roles)
         group = groups.setdefault(name, {"members": sorted(members), "paths": [], "inodes": {}})
         group["paths"].append(path)
         info = os.lstat(materialized / path)
@@ -245,30 +281,16 @@ def group_summary(materialized, group, name, overlay):
     }
 
 
-def validate_executables(materialized, path_members):
-    for role, executables in REQUIRED_EXECUTABLES.items():
+def validate_executables(materializer, path_members, required_executables):
+    for role, executables in required_executables.items():
         for path in executables:
             if not os.path.exists(path) or not os.access(path, os.X_OK):
                 raise RuntimeError("Role %s requires missing/non-executable source path %s; source layout changed" % (role, path))
-            relative = canonical_destination(path, materialized)
+            relative = canonical_destination(path, materializer)
             if role not in path_members.get(relative, set()):
                 raise RuntimeError("Role %s does not include required executable %s" % (role, path))
-            if not os.access(materialized / relative, os.X_OK):
+            if not os.access(materializer.root / relative, os.X_OK):
                 raise RuntimeError("Materialized executable lost its executable permission: " + path)
-
-
-def source_listing(inventory, packages):
-    """Binary package, version, source RPM and vendor; the source RPMs are the corresponding source."""
-    rows = ["%s\t%s\t%s\t%s" % (name, inventory[name]["version"], inventory[name]["source_rpm"],
-                                 inventory[name]["vendor"]) for name in sorted(packages)]
-    return "# package\tversion\tsource-rpm\tvendor\n" + "\n".join(rows) + "\n"
-
-
-def source_notice(source_image, ceph_version):
-    """Plain-text notice: what the image contains, its licenses and where its source is."""
-    match = re.match(r"ceph version (\S+) \(([0-9a-f]+)\)", ceph_version)
-    release, commit = (match.group(1), match.group(2)) if match else ("unknown", "unknown")
-    return SOURCE_NOTICE.format(source_image=source_image, release=release, commit=commit)
 
 
 def metadata_probes(materialized, probe_paths=METADATA_PROBE_PATHS):
@@ -289,20 +311,21 @@ def metadata_probes(materialized, probe_paths=METADATA_PROBE_PATHS):
     return result
 
 
-def role_metadata_probes(probes, path_members, materialized, role):
+def role_metadata_probes(probes, path_members, materializer, role):
     if role == "all":
         return dict(probes)
     return {path: metadata for path, metadata in probes.items()
-            if role in path_members.get(canonical_destination(path, materialized), set())}
+            if role in path_members.get(canonical_destination(path, materializer), set())}
 
 
-def role_files(role, inventory, selected, extras):
-    """Files a role may contain: its package closure and extras, minus excluded executables."""
+def role_files(role, inventory, selected, extras, include_path):
+    """Files a role may contain: its package closure and extras, minus what
+    the role's path policy excludes."""
     files = set(extras).union(*(inventory[p]["files"] for p in selected))
     return {p for p in files if include_path(role, p)}
 
 
-def main():
+def main(build):
     output = Path(os.environ.get("OUTPUT_ROOT", "/role-output"))
     if not output.is_absolute():
         raise RuntimeError("OUTPUT_ROOT must be an absolute path")
@@ -312,46 +335,41 @@ def main():
     if not re.search(r"(?:^sha256:|@sha256:)[0-9a-f]{64}$", source_image):
         raise RuntimeError("SOURCE_IMAGE must be an immutable sha256 image ID or repository digest")
     output.mkdir(parents=True, exist_ok=True)
-    inventory = analyze.installed_inventory()
-    roots = {role: tuple(dict.fromkeys(ROOT_PACKAGES[role] + analyze.BASE)) for role in ROLES}
-    selected = {role: analyze.closure(roots[role]) for role in ROLES}
-    aggregate = [role for role in ROLES if role in AGGREGATE_ROLES]
+    inventory, roles = build.inventory, build.roles
+    roots = {role: tuple(dict.fromkeys(build.root_packages[role] + build.base)) for role in roles}
+    selected = {role: build.closure(roots[role]) for role in roles}
+    aggregate = [role for role in roles if role in build.aggregate_roles]
     all_roots = tuple(dict.fromkeys(package for role in aggregate for package in roots[role]))
     all_selected = set().union(*(selected[role] for role in aggregate))
     if set().union(*selected.values()).difference(inventory):
         raise RuntimeError("Role dependency closure references uninstalled packages")
 
-    materialized = output / ".materialized"
-    assemble.ROOT = materialized
-    assemble.PACKAGES = tuple(dict.fromkeys(package for role in ROLES for package in roots[role]))
-    assemble.copied.clear()
-    assemble.hardlinks.clear()
-    assemble.license_files.clear()
-    assemble.main()
+    materializer = assemble.Materializer(output / ".materialized")
+    materialized = materializer.root
+    build.materialize(materializer, tuple(dict.fromkeys(package for role in roles for package in roots[role])))
     # The aggregate manifest is replaced by individual role manifests.
     shutil.rmtree(materialized / MANIFEST_DIRECTORY)
 
     path_members = {}
-    extras = analyze.extra_paths()
-    for role in ROLES:
+    for role in roles:
         licenses = set().union(*(inventory[p]["licenses"] for p in selected[role]))
-        licenses.add(COPYING)
-        files = role_files(role, inventory, selected[role], extras)
+        licenses.add(build.copying)
+        files = role_files(role, inventory, selected[role], build.extra_paths, build.include_path)
         files.update(licenses)
-        for path in plan_source_paths(files, licenses, materialized):
+        for path in plan_source_paths(files, licenses, materializer):
             path_members.setdefault(path, set()).add(role)
         # These generated directories are required in every runtime image.
         for source_path in assemble.WRITABLE_DIRS:
-            path = canonical_destination(source_path, materialized)
+            path = canonical_destination(source_path, materializer)
             path_members.setdefault(path, set()).add(role)
-    if not os.path.isfile(COPYING):
-        raise RuntimeError("Required Ceph license file missing: " + COPYING)
+    if not os.path.isfile(build.copying):
+        raise RuntimeError("Required Ceph license file missing: " + build.copying)
     add_parent_memberships(path_members)
     # Only executables deliberately excluded by every role may remain
     # unassigned in the materialized source. Remove them before partitioning.
     for p in tree_paths(materialized) - set(path_members):
         source = '/' + p
-        if all(not include_path(role, source) for role in ROLES):
+        if all(not build.include_path(role, source) for role in roles):
             (materialized / p).unlink()
     actual_paths = tree_paths(materialized)
     missing = actual_paths - set(path_members)
@@ -361,8 +379,8 @@ def main():
             sorted(missing)[:20], sorted(unexpected)[:20],
         ))
 
-    groups, ordered = partition_materialized(materialized, path_members)
-    validate_executables(materialized, path_members)
+    groups, ordered = partition_materialized(materialized, path_members, roles)
+    validate_executables(materializer, path_members, build.required_executables)
     group_metadata = {}
     for name in ordered:
         overlay = output / "groups" / name
@@ -375,15 +393,16 @@ def main():
     ).stdout.strip()
     architecture = platform.machine()
     oci_architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(architecture, architecture)
-    probes = metadata_probes(materialized)
+    probes = metadata_probes(materialized, build.metadata_probe_paths if build.require_metadata_probes else [
+        path for path in build.metadata_probe_paths if os.path.lexists(materialized / path)])
     role_metadata = {}
     roots["all"] = all_roots
     selected["all"] = all_selected
-    for role in ROLES + ("all",):
+    for role in roles + ("all",):
         role_groups = [name for name in ordered if (set(aggregate) if role == "all" else {role}) & set(groups[name]["members"])]
         versions = sorted(name + "-" + inventory[name]["version"] for name in selected[role])
-        executables = list(REQUIRED_EXECUTABLES[role]) if role != "all" else sorted(
-            set().union(*(REQUIRED_EXECUTABLES[name] for name in aggregate)))
+        executables = list(build.required_executables[role]) if role != "all" else sorted(
+            set().union(*(build.required_executables[name] for name in aggregate)))
         metadata = {
             "role": role,
             "contract": "roles",
@@ -396,11 +415,11 @@ def main():
             "root_packages": list(roots[role]),
             "package_versions": versions,
             "required_executables": executables,
-            "excluded_executables": EXCLUDED_EXECUTABLES.get(role, []),
-            "metadata_probes": role_metadata_probes(probes, path_members, materialized, role),
+            "excluded_executables": build.excluded_executables.get(role, []),
+            "metadata_probes": role_metadata_probes(probes, path_members, materializer, role),
             "logical_regular_file_bytes": sum(group_metadata[name]["regular_file_bytes"] for name in role_groups),
         }
-        metadata.update(ROLE_METADATA.get(role, {}))
+        metadata.update(build.role_metadata.get(role, {}))
         role_metadata[role] = metadata
         manifest_root = output / "manifests" / role
         manifest_directory = manifest_root / MANIFEST_DIRECTORY
@@ -409,9 +428,10 @@ def main():
             "# source-image: " + source_image + "\n" + "\n".join(versions) + "\n",
         )
         (manifest_directory / "image-manifest.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
-        (manifest_directory / "source-packages.txt").write_text(source_listing(inventory, selected[role]))
-        (manifest_directory / "SOURCES.txt").write_text(source_notice(source_image, ceph_version))
-        for name, data in role_notices.items():
+        (manifest_directory / "source-packages.txt").write_text(
+            source_listing(inventory, selected[role], build.source_columns))
+        (manifest_directory / "SOURCES.txt").write_text(build.source_notice(source_image, ceph_version))
+        for name, data in build.notices.items():
             (manifest_directory / name).write_bytes(data)
         write_archive(manifest_root, output / "manifests" / (role + ".tar"))
 
@@ -432,7 +452,7 @@ def main():
     (output / "plan.json").write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
     shutil.rmtree(materialized)
     print("Packaged %d disjoint groups for %s (%d logical regular-file bytes)" % (
-        len(groups), ", ".join(ROLES + ("all",)), plan["logical_regular_file_bytes"],
+        len(groups), ", ".join(roles + ("all",)), plan["logical_regular_file_bytes"],
     ))
 
 
@@ -468,11 +488,11 @@ def self_test():
         set_id_supported = expected_directory_mode == 0o2750 and expected_file_mode == 0o6751
         if sys.platform.startswith("linux") and os.geteuid() == 0:
             assert set_id_supported, "Linux fixture source filesystem stripped set-id bits"
-        memberships = {path: set(ROLES) for path in tree_paths(materialized)}
+        memberships = {path: set(contract.ROLES) for path in tree_paths(materialized)}
         memberships["usr/bin/client-helper"] = {"client"}
         memberships["usr/bin/essential-helper"] = {"essential"}
         memberships["usr/bin/client"] = {"client"}
-        groups, ordered = partition_materialized(materialized, memberships)
+        groups, ordered = partition_materialized(materialized, memberships, contract.ROLES)
         assert ordered == ["common", "shared-client-essential", "client"], ordered
         assert groups["shared-client-essential"]["members"] == ["client", "essential"]
         assert len(groups["shared-client-essential"]["inodes"]) == 1
@@ -510,9 +530,7 @@ def self_test():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--self-test"]:
-        self_test()
-    elif sys.argv[1:]:
-        raise SystemExit("Usage: package_roles.py [--self-test]")
-    else:
-        main()
+    # runtime.py configures a build for its package backend and packages it.
+    if sys.argv[1:] != ["--self-test"]:
+        raise SystemExit("Usage: package_roles.py --self-test")
+    self_test()

@@ -11,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import extension_check
+import extension_runtime
 
 PROBE = extension_check.EXTENSIONS["blockio"]["probe"]
 OUTPUT = "".join("CHECK\tpassed\t%s\n" % name for name in extension_check.QUICK_CHECKS["blockio"]) + "COMPLETE\tblockio\n"
@@ -40,10 +41,10 @@ class BlockioCheckTests(unittest.TestCase):
         # The fake Docker result exercises orchestration only; native quick
         # execution separately proves the user-space image contract.
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.object(extension_check, "docker", side_effect=docker), \
-                mock.patch.object(extension_check.subprocess, "run",
+                mock.patch.object(extension_runtime, "docker", side_effect=docker), \
+                mock.patch.object(subprocess, "run",
                                   return_value=mock.Mock(returncode=0, stdout=OUTPUT, stderr="")), \
-                mock.patch.object(extension_check, "remove_container", return_value={"status": "passed"}):
+                mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed"}):
             extension_check.probe("blockio", image, mock.Mock(probe_timeout=10), Path(directory))
         create = commands[0]
         self.assertIn("--network=none", create)
@@ -56,10 +57,10 @@ class BlockioCheckTests(unittest.TestCase):
     def test_failed_or_incomplete_probe_is_not_accepted(self):
         for output, code in ((OUTPUT.replace("passed", "failed"), 1), (OUTPUT.split("COMPLETE")[0], 0)):
             with self.subTest(output=output), tempfile.TemporaryDirectory() as directory, \
-                    mock.patch.object(extension_check, "docker", return_value=(0, "")), \
-                    mock.patch.object(extension_check.subprocess, "run",
+                    mock.patch.object(extension_runtime, "docker", return_value=(0, "")), \
+                    mock.patch.object(subprocess, "run",
                                       return_value=mock.Mock(returncode=code, stdout=output, stderr="")), \
-                    mock.patch.object(extension_check, "remove_container", return_value={"status": "passed"}):
+                    mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed"}):
                 image = {"image_id": "sha256:" + "1" * 64, "platform": "linux/amd64"}
                 extension_check.probe("blockio", image, mock.Mock(probe_timeout=10), Path(directory))
                 self.assertEqual(image["status"], "failed")

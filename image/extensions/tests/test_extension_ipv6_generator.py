@@ -9,11 +9,11 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import extension_check
+import extension_capture
 import test_extension_capture as capture
 from test_extension_capture import FakeCaptureEngine, ext_output, default_ext_output, PORT, TARGET6
 
-HEADER = extension_check.EXT_HEADER.hex()
+HEADER = extension_capture.EXT_HEADER.hex()
 ADMITTED = json.loads(default_ext_output("net_raw_user"))
 REFUSED = json.loads(default_ext_output("capability_free"))
 
@@ -23,18 +23,18 @@ def text(record):
 
 
 def observe(record, variant="net_raw_user"):
-    return extension_check.ext_observation(variant, text(record) if isinstance(record, dict) else record)
+    return extension_capture.ext_observation(variant, text(record) if isinstance(record, dict) else record)
 
 
 class HeaderTests(unittest.TestCase):
     def test_the_header_is_one_destination_options_header_before_tcp(self):
-        header = extension_check.EXT_HEADER
+        header = extension_capture.EXT_HEADER
         # Next header TCP and length 0 are the bytes at offsets 40 and 41 of the research filter's packets.
         self.assertEqual((len(header), header[0], header[1]), (8, 6, 0))
         self.assertEqual((header[1] + 1) * 8, len(header))
         # PadN (type 1) with four bytes of zero padding fills the rest.
         self.assertEqual((header[2], header[3], header[4:]), (1, 4, bytes(4)))
-        self.assertEqual((extension_check.EXT_OPTION, extension_check.CAP_NET_RAW), (59, 13))
+        self.assertEqual((extension_capture.EXT_OPTION, extension_capture.CAP_NET_RAW), (59, 13))
 
 
 class OracleTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class OracleTests(unittest.TestCase):
         for name, value in (("empty", ""), ("not JSON", "Traceback (most recent call last):\n"), ("null", None),
                             ("bytes", b"{}"), ("a list", "[]\n"), ("a string", '"x"\n'), ("null record", "null\n")):
             with self.subTest(name=name):
-                self.assertEqual(extension_check.ext_observation("net_raw_user", value)["outcome"], "inconclusive")
+                self.assertEqual(extension_capture.ext_observation("net_raw_user", value)["outcome"], "inconclusive")
 
     def test_output_other_than_exactly_one_record_is_inconclusive(self):
         record, other = text(ADMITTED), text(REFUSED)
@@ -84,15 +84,15 @@ class OracleTests(unittest.TestCase):
                             ("trailing null", record + "null\n"), ("two records on one line", record.strip() * 2),
                             ("a warning before it", "Warning: x\n\n" + record)):
             with self.subTest(name=name):
-                self.assertEqual(extension_check.ext_observation("net_raw_user", value)["outcome"], "inconclusive")
+                self.assertEqual(extension_capture.ext_observation("net_raw_user", value)["outcome"], "inconclusive")
         # Surrounding whitespace around the one record is fine.
-        self.assertEqual(extension_check.ext_observation("net_raw_user", "\n  " + record + "\n\n")["outcome"],
+        self.assertEqual(extension_capture.ext_observation("net_raw_user", "\n  " + record + "\n\n")["outcome"],
                          "admitted")
         # A conclusive summary needs every variant to be one clean record.
         noisy = {"net_raw_user": "noise\n" + default_ext_output("net_raw_user")}
-        observations = {variant: extension_check.ext_observation(variant, noisy.get(variant, default_ext_output(variant)))
-                        for variant in extension_check.EXT_VARIANTS}
-        self.assertEqual(extension_check.ext_summary(observations), {"capability_free_refused": None, "admitted": None})
+        observations = {variant: extension_capture.ext_observation(variant, noisy.get(variant, default_ext_output(variant)))
+                        for variant in extension_capture.EXT_VARIANTS}
+        self.assertEqual(extension_capture.ext_summary(observations), {"capability_free_refused": None, "admitted": None})
 
     def test_every_missing_null_or_wrong_typed_field_is_inconclusive(self):
         nested = {"caps": ADMITTED["caps"], "set": ADMITTED["set"], "exchange": ADMITTED["exchange"]}
@@ -153,8 +153,8 @@ class OracleTests(unittest.TestCase):
     def test_the_summary_is_known_only_when_every_variant_is_conclusive(self):
         def summary(**variants):
             outputs = {variant: variants.get(variant, default_ext_output(variant)) for variant in
-                       extension_check.EXT_VARIANTS}
-            return extension_check.ext_summary({variant: extension_check.ext_observation(variant, output)
+                       extension_capture.EXT_VARIANTS}
+            return extension_capture.ext_summary({variant: extension_capture.ext_observation(variant, output)
                                                 for variant, output in outputs.items()})
         self.assertEqual(summary(), {"capability_free_refused": True, "admitted": ["net_raw_root", "net_raw_user"]})
         # An admitted user the kernel refused still has a known refusal for the capability-free sender.
@@ -166,7 +166,7 @@ class OracleTests(unittest.TestCase):
                                ("capability-free admitted", {"capability_free": default_ext_output("net_raw_user")})):
             with self.subTest(name=name):
                 self.assertEqual(summary(**variants), {"capability_free_refused": None, "admitted": None})
-        self.assertEqual(extension_check.ext_summary({}), {"capability_free_refused": None, "admitted": None})
+        self.assertEqual(extension_capture.ext_summary({}), {"capability_free_refused": None, "admitted": None})
 
 
 class ProbeScriptTests(unittest.TestCase):
@@ -217,14 +217,14 @@ class ProbeScriptTests(unittest.TestCase):
                 mock.patch("builtins.open", mock.mock_open(read_data=status)), \
                 mock.patch("os.getuid", return_value=1000), mock.patch("os.geteuid", return_value=1000), \
                 contextlib.redirect_stdout(out):
-            exec(compile(extension_check.EXT_PROBE, "<probe>", "exec"), {})
+            exec(compile(extension_capture.EXT_PROBE, "<probe>", "exec"), {})
         return out.getvalue(), calls
 
     def test_a_refused_set_never_connects(self):
         output, calls = self.run_script(set_error=1)
         self.assertEqual([call[0] for call in calls], ["socket", "setsockopt"])
-        self.assertEqual(calls[1][1:], (41, 59, extension_check.EXT_HEADER))
-        observation = extension_check.ext_observation("capability_free", output)
+        self.assertEqual(calls[1][1:], (41, 59, extension_capture.EXT_HEADER))
+        observation = extension_capture.ext_observation("capability_free", output)
         self.assertEqual((observation["outcome"], observation["set"]["name"]), ("refused", "EPERM"))
 
     def test_an_admitted_set_reads_back_and_completes_the_exchange(self):
@@ -232,7 +232,7 @@ class ProbeScriptTests(unittest.TestCase):
         self.assertEqual([call[0] for call in calls],
                          ["socket", "setsockopt", "getsockopt", "connect", "sendall"])
         self.assertEqual(calls[3][1], (TARGET6, PORT))
-        self.assertEqual(extension_check.ext_observation("net_raw_user", output)["outcome"], "admitted")
+        self.assertEqual(extension_capture.ext_observation("net_raw_user", output)["outcome"], "admitted")
 
     def test_a_wrong_readback_a_short_answer_and_a_failed_connect_are_told_apart(self):
         caps = "0000000000002000"
@@ -240,7 +240,7 @@ class ProbeScriptTests(unittest.TestCase):
                                 (dict(connect_error=111), "exchange_incomplete")):
             with self.subTest(kwargs=kwargs):
                 output = self.run_script(caps=caps, **kwargs)[0]
-                self.assertEqual(extension_check.ext_observation("net_raw_user", output)["outcome"], outcome)
+                self.assertEqual(extension_capture.ext_observation("net_raw_user", output)["outcome"], outcome)
 
 
 class ScenarioTests(unittest.TestCase):
@@ -283,7 +283,7 @@ class ScenarioTests(unittest.TestCase):
         # The target, the server and the capturer are not given the capability for it.
         for role in ("target6", "server6", "peer6"):
             self.assertFalse(any(arg == "--cap-add=NET_RAW" for arg in runs[role]), role)
-        probes = [call for call in engine.calls if call[0] == "exec" and extension_check.EXT_PROBE in call]
+        probes = [call for call in engine.calls if call[0] == "exec" and extension_capture.EXT_PROBE in call]
         # The probe's three senders, then the extension-header capture's two
         # exchanges from the root generator: the selected and the excluded port.
         self.assertEqual([call[1].rsplit("-", 1)[-1] for call in probes],
@@ -293,7 +293,7 @@ class ScenarioTests(unittest.TestCase):
     def test_the_probe_runs_before_the_restart_and_changes_no_capture(self):
         engine, result = self.probe()
         positions = [index for index, call in enumerate(engine.calls) if call[0] == "exec" and
-                     extension_check.EXT_PROBE in call]
+                     extension_capture.EXT_PROBE in call]
         restart = next(index for index, call in enumerate(engine.calls) if call[0] == "restart")
         self.assertTrue(all(position < restart for position in positions))
         self.assertEqual(result["captures"]["ipv6"]["status"], "passed")
@@ -329,7 +329,7 @@ class ScenarioTests(unittest.TestCase):
 
     def test_the_publication_gate_requires_the_extension_header_capture(self):
         import publish
-        keys = set(extension_check.CAPTURE_STOPS)
+        keys = set(extension_capture.CAPTURE_STOPS)
         self.assertEqual(keys, {"traffic", "empty", "bound", "abrupt", "target_loss", "ipv6", "ipv6_ext", "restart"})
         docs = (Path(__file__).resolve().parents[3] / "docs" / "EXTENSIONS.md").read_text()
         self.assertNotIn("and IPv6 with extension headers.", docs)

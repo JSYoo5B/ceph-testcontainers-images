@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 import re
 
-import extension_check
+import extension_capture
 
 SUPERVISOR_SOURCE = (Path(__file__).resolve().parent / "capture_experiment_supervisor.py").read_text()
 SCHEMA = "capture-experiment-supervisor/v1"
@@ -31,7 +31,7 @@ HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 def tcpdump_argv(base, interface, expression, packets):
     """The tcpdump of the functional check's capture, as a list for the supervisor."""
-    return ["tcpdump", "-p", "-i", interface, "-s", str(extension_check.CAPTURE_SNAPLEN), "-c", str(packets),
+    return ["tcpdump", "-p", "-i", interface, "-s", str(extension_capture.CAPTURE_SNAPLEN), "-c", str(packets),
             "--immediate-mode", "-U", "-w", base + ".pcap", expression]
 
 
@@ -138,7 +138,7 @@ def file_problems(limit, data, snaplen):
     """Problems of the pcap against the limit and its prefix, and the cut
     record: "header", "body" or "none"."""
     prefix, problems = limit["prefix"], []
-    head_records, head_problems = extension_check.parse_pcap(data[:prefix], snaplen)
+    head_records, head_problems = extension_capture.parse_pcap(data[:prefix], snaplen)
     if head_problems or not head_records:
         problems.append("the prefix is not a whole number of complete records: %s"
                         % "; ".join(head_problems or ["no record"]))
@@ -146,15 +146,15 @@ def file_problems(limit, data, snaplen):
         problems.append("the file does not begin with the recorded prefix")
     if len(data) > limit["bytes"]:
         problems.append("the file holds %d bytes, over its limit of %d" % (len(data), limit["bytes"]))
-    records, parsed = extension_check.parse_pcap(data, snaplen)
-    others, cut = extension_check.cut_tail(parsed)
+    records, parsed = extension_capture.parse_pcap(data, snaplen)
+    others, cut = extension_capture.cut_tail(parsed)
     problems += others
     kind = "none"
     if cut:
         kind = "header" if any(item.startswith("a record header is cut") for item in parsed) else "body"
-        start = extension_check.PCAP_HEADER + sum(extension_check.PCAP_RECORD + len(frame) for frame, _ in records)
+        start = extension_capture.PCAP_HEADER + sum(extension_capture.PCAP_RECORD + len(frame) for frame, _ in records)
         tail = len(data) - start
-        if (kind == "header") is not (0 < tail < extension_check.PCAP_RECORD):
+        if (kind == "header") is not (0 < tail < extension_capture.PCAP_RECORD):
             problems.append("a cut %s of %d bytes is inconsistent" % (kind, tail))
     return problems, kind
 
@@ -182,7 +182,7 @@ def termination(receipt):
     return "exited_%d" % code, []
 
 
-def assess(receipt, data, snaplen=extension_check.CAPTURE_SNAPLEN):
+def assess(receipt, data, snaplen=extension_capture.CAPTURE_SNAPLEN):
     """The experiment's result from the supervisor's receipt and the pcap bytes."""
     result = {"verdict": "inconclusive", "reasons": [], "termination": None, "cut_record": None,
               "statistics": None, "limit": None, "file_bytes": len(data) if isinstance(data, bytes) else None}
@@ -199,7 +199,7 @@ def assess(receipt, data, snaplen=extension_check.CAPTURE_SNAPLEN):
         result["reasons"].append("the standard error overflowed its retention: %d of %d bytes kept"
                                  % (stderr["retained"], stderr["total"]))
     else:
-        result["statistics"] = extension_check.capture_statistics(stderr["head"] + stderr["tail"])
+        result["statistics"] = extension_capture.capture_statistics(stderr["head"] + stderr["tail"])
     limits = [event for event in receipt["events"] if event.get("op") == "limit"]
     if len(limits) != 1:
         result["reasons"].append("%d limit events, not one" % len(limits))

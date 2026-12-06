@@ -24,8 +24,17 @@ class ImageContractTests(unittest.TestCase):
                          {"all": "repo/ceph:v1@sha256:abc"})
 
     def test_partial_roles_cannot_run_full_check(self):
-        with self.assertRaises(check.CheckError):
+        # Valid current roles that lack the rest of the full suite reach the
+        # role requirement, not the unknown-role refusal.
+        for roles in (("essential", "client"), ("essential", "client", "rbd-aux", "rgw")):
+            with self.subTest(roles=roles), self.assertRaisesRegex(
+                    check.CheckError, "^--full requires all=REF or required roles: cephfs,client,essential,rbd-aux,rgw$"):
+                check.runtime_sets({role: role for role in roles})
+        with self.assertRaisesRegex(check.CheckError, "^Unknown image role$"):
             check.runtime_sets({"control": "control", "osd": "osd"})
+        # A selected scenario needs only its own roles.
+        self.assertEqual(check.runtime_sets({"essential": "e", "client": "c"}, ["rbd"]),
+                         {"mixed": {"essential": "e", "client": "c"}})
         images = {role: role for role in check.ROLES}
         sets = check.runtime_sets(images)
         baseline = {role: role for role in check.contract.ROLES}

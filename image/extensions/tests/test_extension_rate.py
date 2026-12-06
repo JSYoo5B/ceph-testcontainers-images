@@ -8,8 +8,11 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import check
 import extension_check
-from test_extension_check import FakeEngine, HELPER, TARGET
+import extension_netem
+import extension_runtime
+from test_extension_netem import FakeEngine, HELPER, TARGET
 
 # Saved from the helper (iproute2 6.1.0): `tc -j -s qdisc show dev lo` after `netem rate 1000000bit limit 100`.
 # tc prints the rate in bytes per second, and no delay member without one.
@@ -75,9 +78,9 @@ class RateEngine(FakeEngine):
     def exec(self, name, command):
         container = self.containers[name]
         links = self.namespaces[container["namespace"]]
-        if command[:3] == ["python3", "-c", extension_check.SENDER]:
+        if command[:3] == ["python3", "-c", extension_netem.SENDER]:
             return self.send(links, command[3:])
-        if command[:3] == ["python3", "-c", extension_check.READY]:
+        if command[:3] == ["python3", "-c", extension_runtime.READY]:
             return 0, ""
         if command[:2] == ["ip", "-j"]:
             return 0, json.dumps([{"ifname": ifname, "ifindex": link["ifindex"], "address": link["address"],
@@ -240,7 +243,7 @@ class RateEngine(FakeEngine):
                     continue
                 keys = ",".join('"match":{"value":"%x","mask":"%x","offmask":"","off":%d}'
                                 % (int(key["value"], 16), int(key["mask"], 16), key["off"])
-                                for key in extension_check.u32_keys(leaf["family"], leaf["dst"], leaf["port"]))
+                                for key in extension_netem.u32_keys(leaf["family"], leaf["dst"], leaf["port"]))
                 entries.append(head + ',"options":{"fh":"%s","order":1,"flowid":"7e00:3",%s}}' % (leaf["handle"], keys))
         return "[" + ",".join(entries) + "]"
 
@@ -254,13 +257,13 @@ class RateTests(unittest.TestCase):
 
     def engine(self, **kwargs):
         engine = RateEngine(**kwargs)
-        patch = mock.patch.object(extension_check, "docker", engine)
+        patch = mock.patch.object(extension_runtime, "docker", engine)
         patch.start()
         self.addCleanup(patch.stop)
         return engine
 
     def scenario(self, engine, run="rate1"):
-        result = extension_check.rate_scenario(HELPER, TARGET, run, RATE_BIT, self.output / run)
+        result = extension_netem.rate_scenario(HELPER, TARGET, run, RATE_BIT, self.output / run)
         self.assertEqual((engine.containers, engine.networks), ({}, {}))
         return result
 
@@ -268,7 +271,7 @@ class RateTests(unittest.TestCase):
 
     def test_a_tc_that_parses_rate_is_refused_by_the_kernel_without_net_admin(self):
         engine = self.engine()
-        result = extension_check.rate_parser(HELPER, self.output)
+        result = extension_netem.rate_parser(HELPER, self.output)
         self.assertEqual(result["status"], "passed", result)
         self.assertIn("Operation not permitted", result["output"])
         self.assertEqual(engine.containers, {})
@@ -279,19 +282,19 @@ class RateTests(unittest.TestCase):
 
     def test_a_tc_that_cannot_parse_rate_is_image_unsupported(self):
         engine = self.engine(tc_rate=False)
-        result = extension_check.rate_parser(HELPER, self.output)
+        result = extension_netem.rate_parser(HELPER, self.output)
         self.assertEqual((result["status"], result["failure_kind"]), ("failed", "image_unsupported"))
         self.assertEqual(engine.containers, {})
 
     def test_option_parse_errors_are_image_failures(self):
-        self.assertEqual(extension_check.classify(NO_RATE_PARSER), "image_unsupported")
-        self.assertEqual(extension_check.classify('Illegal "rate"\n'), "image_unsupported")
+        self.assertEqual(extension_netem.classify(NO_RATE_PARSER), "image_unsupported")
+        self.assertEqual(extension_netem.classify('Illegal "rate"\n'), "image_unsupported")
 
     # The kernel: a disposable namespace with NET_ADMIN.
 
     def test_the_kernel_keeps_rate_limit_and_delay_and_the_handle_goes(self):
         engine = self.engine()
-        result = extension_check.rate_kernel(HELPER, self.output)
+        result = extension_netem.rate_kernel(HELPER, self.output)
         self.assertEqual(result["status"], "passed", result)
         self.assertEqual(result["added"], {"rate_bit": 1000000, "limit": 100, "delay_ms": 0})
         self.assertEqual(result["composed"], {"rate_bit": 1000000, "limit": 100, "delay_ms": 10})
@@ -304,19 +307,19 @@ class RateTests(unittest.TestCase):
                              ({"grants_net_admin": False}, "permission_denied")):
             with self.subTest(kind=kind, **kwargs):
                 engine = self.engine(**kwargs)
-                result = extension_check.rate_kernel(HELPER, self.output)
+                result = extension_netem.rate_kernel(HELPER, self.output)
                 self.assertEqual((result["status"], result["failure_kind"]), ("failed", kind))
                 self.assertEqual(engine.containers, {})
 
     def test_native_rate_json_is_bytes_per_second(self):
         qdisc = json.loads(NATIVE_RATE)[0]
-        self.assertEqual(extension_check.netem_rate_state(qdisc, "c7e3:"),
+        self.assertEqual(extension_netem.netem_rate_state(qdisc, "c7e3:"),
                          {"rate_bit": 1000000, "limit": 100, "delay_ms": 0})
         # A foreign tbf prints a plain rate; it is not netem's.
-        self.assertEqual(extension_check.netem_rate({"rate": 125000}), 0)
-        self.assertEqual(extension_check.netem_rate({}), 0)
-        with self.assertRaises(extension_check.CheckError):
-            extension_check.netem_rate_state(dict(qdisc, handle="8001:"), "c7e3:")
+        self.assertEqual(extension_netem.netem_rate({"rate": 125000}), 0)
+        self.assertEqual(extension_netem.netem_rate({}), 0)
+        with self.assertRaises(extension_runtime.CheckError):
+            extension_netem.netem_rate_state(dict(qdisc, handle="8001:"), "c7e3:")
 
     # The target scenario.
 
@@ -352,7 +355,7 @@ class RateTests(unittest.TestCase):
     def test_a_shaping_helper_left_behind_fails_the_scenario(self):
         engine = self.engine()
         engine.leaves_shaper = True
-        result = extension_check.rate_scenario(HELPER, TARGET, "rate2", RATE_BIT, self.output / "rate2")
+        result = extension_netem.rate_scenario(HELPER, TARGET, "rate2", RATE_BIT, self.output / "rate2")
         self.assertEqual(result["status"], "failed")
         self.assertTrue(result["shaper_left"])
 
@@ -371,7 +374,7 @@ class RateTests(unittest.TestCase):
 
     def test_rate_receipts_need_every_observation(self):
         base = self.passing()
-        self.assertEqual(extension_check.rate_problems(base, RATE_BIT), [])
+        self.assertEqual(extension_netem.rate_problems(base, RATE_BIT), [])
         v4, v6, c4 = "peer-b ipv4 7000", "peer-b ipv6 7000", "peer-c ipv4 7000"
         changes = {
             "a short transfer": lambda r: r["rated"]["transfers"][v4].update(received=3999999),
@@ -403,7 +406,31 @@ class RateTests(unittest.TestCase):
             result = json.loads(json.dumps(base))
             change(result)
             with self.subTest(name):
-                self.assertTrue(extension_check.rate_problems(result, RATE_BIT))
+                self.assertTrue(extension_netem.rate_problems(result, RATE_BIT))
+
+    def test_rate_receipts_need_each_path_of_each_phase(self):
+        base = self.passing()
+        for phase in ("baseline", "controls_rated", "rated", "shared", "composed", "queue", "restored"):
+            removed = next(iter(base[phase]["transfers"]))
+            for name, change in (("deleted", lambda r: r.pop(phase)),
+                                 ("emptied", lambda r: r[phase].update(transfers={})),
+                                 ("one path removed", lambda r: r[phase]["transfers"].pop(removed))):
+                result = json.loads(json.dumps(base))
+                change(result)
+                with self.subTest(phase=phase, change=name):
+                    problems = extension_netem.rate_problems(result, RATE_BIT)
+                    self.assertTrue([problem for problem in problems if phase in problem and removed in problem],
+                                    problems)
+        # The aggregate of the shared phase does not stand in for its paths.
+        result = json.loads(json.dumps(base))
+        result["shared"]["transfers"] = {}
+        self.assertIsNotNone(result["shared"]["aggregate_Bps"])
+        self.assertTrue(extension_netem.rate_problems(result, RATE_BIT))
+        for key in ("selected", "controls"):
+            result = json.loads(json.dumps(base))
+            result[key] = {}
+            with self.subTest(paths=key):
+                self.assertTrue(extension_netem.rate_problems(result, RATE_BIT))
 
     # The command line and the report.
 
@@ -432,10 +459,10 @@ class RateTests(unittest.TestCase):
             return original(command)
 
         engine.handle = handle
-        with mock.patch.object(extension_check.check, "inspect_image", side_effect=lambda reference, _: dict(
+        with mock.patch.object(check, "inspect_image", side_effect=lambda reference, _: dict(
                 image if reference == "helper" else TARGET, reference=reference)), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
-                mock.patch.object(extension_check, "delay_scenario", return_value={"status": "passed"}), \
+                mock.patch.object(extension_netem, "delay_scenario", return_value={"status": "passed"}), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             code = extension_check.main(["--extension", "netem", "--image", "helper", "--output-dir", str(output),
                                          *extra])

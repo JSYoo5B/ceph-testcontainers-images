@@ -198,13 +198,9 @@ class CephfsRecoveryToolTests(unittest.TestCase):
                      if str(Path(p).parent) in ('/usr/bin', '/usr/sbin', '/bin', '/sbin')}
         executables = {role: contract.executables(role, {n for n in contract.OPTIONAL_EXECUTABLES.get(role, ())}, backend)
                        for role in contract.ROLES}
-        saved = package_roles.include_path
-        package_roles.include_path = lambda role, path: contract.permits_path(role, path, ceph_bins)
-        try:
-            return {role: package_roles.role_files(role, inventory, closure(roots[role]), set())
-                    for role in contract.ROLES}, executables, inventory, closure, roots
-        finally:
-            package_roles.include_path = saved
+        include_path = lambda role, path: contract.permits_path(role, path, ceph_bins)
+        return {role: package_roles.role_files(role, inventory, closure(roots[role]), set(), include_path)
+                for role in contract.ROLES}, executables, inventory, closure, roots
 
     def test_role_file_lists_contain_the_tool_only_in_cephfs(self):
         for backend in ('deb', 'rpm'):

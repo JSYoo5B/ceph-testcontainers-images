@@ -12,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import extension_check
+import extension_runtime
 
 DIRECTORY = Path(extension_check.HERE) / "extensions" / "clock-probe"
 PROBE = Path(extension_check.EXTENSIONS["clock-probe"]["probe"])
@@ -48,9 +49,9 @@ class ClockProbeQuickCheckTests(unittest.TestCase):
         result = mock.Mock(returncode=0, stdout=PROBE_OUTPUT, stderr="")
         image = dict(HELPER)
         with tempfile.TemporaryDirectory() as directory, \
-                mock.patch.object(extension_check, "docker", side_effect=docker), \
-                mock.patch.object(extension_check.subprocess, "run", return_value=result), \
-                mock.patch.object(extension_check, "remove_container", return_value={"status": "passed", "errors": []}):
+                mock.patch.object(extension_runtime, "docker", side_effect=docker), \
+                mock.patch.object(subprocess, "run", return_value=result), \
+                mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed", "errors": []}):
             extension_check.probe("clock-probe", image, mock.Mock(probe_timeout=10), Path(directory))
         command = created[0]
         self.assertIn("--cap-drop=ALL", command)
@@ -64,10 +65,10 @@ class ClockProbeQuickCheckTests(unittest.TestCase):
         for name, stdout, code in (("failed check", PROBE_OUTPUT.replace("CHECK\tpassed\tmanifest", "CHECK\tfailed\tmanifest"), 1),
                                    ("not complete", PROBE_OUTPUT.replace("COMPLETE\tclock-probe\n", ""), 0)):
             with self.subTest(name), tempfile.TemporaryDirectory() as directory, \
-                    mock.patch.object(extension_check, "docker", return_value=(0, "")), \
-                    mock.patch.object(extension_check.subprocess, "run",
+                    mock.patch.object(extension_runtime, "docker", return_value=(0, "")), \
+                    mock.patch.object(subprocess, "run",
                                       return_value=mock.Mock(returncode=code, stdout=stdout, stderr="")), \
-                    mock.patch.object(extension_check, "remove_container",
+                    mock.patch.object(extension_runtime, "remove_container",
                                       return_value={"status": "passed", "errors": []}):
                 image = dict(HELPER)
                 extension_check.probe("clock-probe", image, mock.Mock(probe_timeout=10), Path(directory))
