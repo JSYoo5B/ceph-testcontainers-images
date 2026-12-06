@@ -505,6 +505,51 @@ class ExtensionPublicationTests(unittest.TestCase):
             self.assertEqual(json.loads(args.output.read_text())["images"], {"netem": {"amd64": digest(70), "arm64": digest(71)}})
             self.assertEqual(publish.extension_tag("netem"), publish.REGISTRY + ":extension-netem-v1")
 
+    def test_a_failed_extension_promotion_step_keeps_the_verified_steps_and_never_passes(self):
+        # As for the role images: a wrong platform digest after the write, or
+        # an index with a swapped or an extra child, stops the promotion with
+        # every earlier verified step checkpointed and no passed receipt.
+        for wrong in ("digest", "swapped", "extra"):
+            with self.subTest(wrong=wrong), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary); extension_candidates(root / "candidates")
+                observed = {}
+                def run(command):
+                    observed[command[command.index("--tag") + 1]] = command[command.index("--tag") + 2:]
+                    return ""
+                def manifest(tag):
+                    references = observed.get(tag)
+                    if tag == publish.extension_tag("netem", "arm64") and wrong == "digest":
+                        return {"digest": digest(999)}
+                    return {"digest": references[0].split("@", 1)[1] if references and len(references) == 1
+                            else digest(999)}
+                def raw(tag):
+                    children = [{"platform": {"os": "linux", "architecture": architecture},
+                                 "digest": reference.split("@", 1)[1]}
+                                for architecture, reference in zip(publish.ARCHITECTURES, observed[tag])]
+                    if wrong == "swapped":
+                        children[0]["digest"], children[1]["digest"] = children[1]["digest"], children[0]["digest"]
+                    if wrong == "extra":
+                        children.append({"platform": {"os": "linux", "architecture": "amd64"}, "digest": digest(998)})
+                    return {"manifests": children}
+                args = SimpleNamespace(extension="netem", candidates=root / "candidates", revision="a" * 40,
+                                       run_id="123-1", output=root / "promotion.json", github_output=root / "outputs")
+                with mock.patch.object(publish, "run", side_effect=run), \
+                        mock.patch.object(publish, "manifest", side_effect=manifest), \
+                        mock.patch.object(publish, "raw_manifest", side_effect=raw), \
+                        mock.patch.object(publish, "previous_manifest", return_value=None), \
+                        mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"), \
+                        self.assertRaises(publish.PublishError):
+                    publish.promote_extension(args)
+                saved = json.loads(args.output.read_text())
+                self.assertEqual(saved["status"], "promoting")
+                self.assertNotIn("finished_at", saved)
+                self.assertFalse(args.github_output.exists())
+                self.assertEqual(saved["indexes"], {})
+                # The amd64 platform tag was written and verified first.
+                platforms = {publish.extension_tag("netem", "amd64")} if wrong == "digest" else \
+                    {publish.extension_tag("netem", "amd64"), publish.extension_tag("netem", "arm64")}
+                self.assertEqual(set(saved["platforms"]), platforms)
+
     def test_extension_health_reports_a_helper_tag_without_both_platforms(self):
         def raw(reference):
             if "@" in reference:

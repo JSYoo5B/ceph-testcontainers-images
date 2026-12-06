@@ -224,6 +224,42 @@ def functional_record(candidate):
     return value if isinstance(value, dict) else {"status": "not_recorded"}
 
 
+def promote_platform(tag, entry, result, path):
+    """Point a platform tag at a verified, tested image by its digest, never
+    at an index; confirm that the tag now names that digest, record the step
+    and checkpoint the report before the next registry change."""
+    run(["docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", tag,
+         REGISTRY + "@" + entry["digest"]])
+    require(manifest(tag)["digest"] == entry["digest"], "Platform tag differs from tested candidate")
+    result["platforms"][tag] = entry
+    save(path, result)
+    return entry["digest"]
+
+
+def promote_index(tag, expected, result, path):
+    """Create an index tag from exact platform digests, {(os, architecture):
+    digest}; its children must be exactly those, one per platform. Record the
+    index and checkpoint the report before the next registry change."""
+    run(["docker", "buildx", "imagetools", "create", "--tag", tag] +
+        [REGISTRY + "@" + digest for digest in expected.values()])
+    raw = raw_manifest(tag)
+    observed = {(m["platform"]["os"], m["platform"]["architecture"]): m["digest"] for m in raw.get("manifests", [])}
+    require(len(raw.get("manifests", [])) == len(expected) and observed == expected,
+            "Index differs from tested platforms")
+    result["indexes"][tag] = manifest(tag)
+    save(path, result)
+
+
+def promoted(args, result, digests):
+    """Only after every platform and index step: the passed receipt and the
+    GitHub output."""
+    result.update(status="passed", images=digests, finished_at=datetime.now(timezone.utc).isoformat())
+    save(args.output, result)
+    if args.github_output:
+        with args.github_output.open("a") as output:
+            output.write("images=" + json.dumps(digests, separators=(",", ":")) + "\n")
+
+
 def promote(args):
     candidates = collect_candidates(args.candidates, args.revision, args.run_id, args.release)
     entries = [entry for candidate in candidates.values() for entry in candidate["images"].values()]
@@ -248,30 +284,14 @@ def promote(args):
     for (variant, architecture), candidate in candidates.items():
         for role, entry in candidate["images"].items():
             tag = release_tag(args.release, variant, role, architecture)
-            run(["docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", tag,
-                 REGISTRY + "@" + entry["digest"]])
-            require(manifest(tag)["digest"] == entry["digest"], "Platform tag differs from tested candidate")
-            digests[variant][architecture][role] = entry["digest"]
-            result["platforms"][tag] = entry
-            save(args.output, result)
+            digests[variant][architecture][role] = promote_platform(tag, entry, result, args.output)
     for variant in variants:
         for role in active_roles(variant):
             tag = release_tag(args.release, variant, role)
-            expected = {("linux", a): digests[variant][a][role] for a in architectures[variant]}
-            run(["docker", "buildx", "imagetools", "create", "--tag", tag] +
-                [REGISTRY + "@" + digest for digest in expected.values()])
-            raw = raw_manifest(tag)
-            observed = {(m["platform"]["os"], m["platform"]["architecture"]): m["digest"] for m in raw.get("manifests", [])}
-            require(len(raw.get("manifests", [])) == len(expected) and observed == expected,
-                    "Index differs from tested platforms")
-            result["indexes"][tag] = manifest(tag)
-            save(args.output, result)
+            promote_index(tag, {("linux", a): digests[variant][a][role] for a in architectures[variant]},
+                          result, args.output)
             print("Promoted tested platforms: " + tag, flush=True)
-    result.update(status="passed", images=digests, finished_at=datetime.now(timezone.utc).isoformat())
-    save(args.output, result)
-    if args.github_output:
-        with args.github_output.open("a") as output:
-            output.write("images=" + json.dumps(digests, separators=(",", ":")) + "\n")
+    promoted(args, result, digests)
 
 
 def extensions():
@@ -553,28 +573,12 @@ def promote_extension(args):
     digests = {extension: {} for extension in names}
     for (extension, architecture), candidate in sorted(candidates.items()):
         tag = extension_tag(extension, architecture)
-        run(["docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", tag,
-             REGISTRY + "@" + candidate["image"]["digest"]])
-        require(manifest(tag)["digest"] == candidate["image"]["digest"], "Platform tag differs from tested candidate")
-        digests[extension][architecture] = candidate["image"]["digest"]
-        result["platforms"][tag] = candidate["image"]
-        save(args.output, result)
+        digests[extension][architecture] = promote_platform(tag, candidate["image"], result, args.output)
     for extension in names:
         tag = extension_tag(extension)
-        expected = {("linux", a): digests[extension][a] for a in ARCHITECTURES}
-        run(["docker", "buildx", "imagetools", "create", "--tag", tag] +
-            [REGISTRY + "@" + digest for digest in expected.values()])
-        raw = raw_manifest(tag)
-        observed = {(m["platform"]["os"], m["platform"]["architecture"]): m["digest"] for m in raw.get("manifests", [])}
-        require(len(raw.get("manifests", [])) == 2 and observed == expected, "Index differs from tested platforms")
-        result["indexes"][tag] = manifest(tag)
-        save(args.output, result)
+        promote_index(tag, {("linux", a): digests[extension][a] for a in ARCHITECTURES}, result, args.output)
         print("Promoted tested helper platforms: " + tag, flush=True)
-    result.update(status="passed", images=digests, finished_at=datetime.now(timezone.utc).isoformat())
-    save(args.output, result)
-    if args.github_output:
-        with args.github_output.open("a") as output:
-            output.write("images=" + json.dumps(digests, separators=(",", ":")) + "\n")
+    promoted(args, result, digests)
 
 
 def published_architectures(release):
