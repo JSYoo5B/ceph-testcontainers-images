@@ -667,6 +667,40 @@ def reverse_name(role, family, port):
     return "%s to target ipv%d %d" % (role, family, port)
 
 
+def selector_paths(leaves):
+    """The selected and the control paths of a profile's leaves, by name,
+    each as (direction, role, family, port): "out" for a connection that the
+    target opens to a peer, "in" for one that a peer opens to a server in the
+    target. A "sport" leaf selects what the target's server sends back to a
+    peer that connected to it; every other leaf selects connections that the
+    target opens to the peer. Every other peer, family and port in both
+    directions is a control."""
+    selected = {}
+    for leaf in leaves:
+        if leaf["match"] == "sport":
+            selected[reverse_name(leaf["role"], leaf["family"], leaf["port"])] = (
+                "in", leaf["role"], leaf["family"], leaf["port"])
+        else:
+            selected[path_name(leaf["role"], leaf["family"], leaf["port"])] = (
+                "out", leaf["role"], leaf["family"], leaf["port"])
+    controls = {path_name(role, family, port): ("out", role, family, port)
+                for role in PEERS for family in (4, 6) for port in (SELECTED_PORT, OTHER_PORT)
+                if path_name(role, family, port) not in selected}
+    controls.update({reverse_name(role, family, port): ("in", role, family, port)
+                     for role in PEERS for family in (4, 6) for port in (SELECTED_PORT, OTHER_PORT, REVERSE_PORT)
+                     if reverse_name(role, family, port) not in selected})
+    return selected, controls
+
+
+def missing_paths(observed, phase, expected):
+    """What a phase's observations lack of the paths that it must observe:
+    observations that are absent, empty or not a map lack every one."""
+    if not isinstance(observed, dict) or not observed:
+        return ["no %s observations; expected %s" % (phase, ", ".join(expected))]
+    absent = [name for name in expected if name not in observed]
+    return ["%s: no observation of %s" % (phase, ", ".join(absent))] if absent else []
+
+
 def selector_leaves(raw, leaves):
     """The owned selectors of a filter dump, checked against the requested
     leaves, each with its peer address. Each owned preference may also hold
@@ -933,25 +967,17 @@ def selector_scenario(helper, target, run, profile, delay, output):
         result.update(interface=interface, selected=[{key: leaf[key] for key in ("family", "role", "peer", "port", "match",
                                                                                   "protocol", "pref", "handle")}
                                                      for leaf in leaves])
-        # A "sport" leaf selects what the target's server sends back to a
-        # peer that connected to it; every other leaf selects connections
-        # that the target opens to the peer.
-        selected = {}
-        for leaf in leaves:
-            if leaf["match"] == "sport":
-                selected[reverse_name(leaf["role"], leaf["family"], leaf["port"])] = (
-                    names[leaf["role"]], endpoints["target"][leaf["family"]], leaf["port"])
-            else:
-                selected[path_name(leaf["role"], leaf["family"], leaf["port"])] = (names["driver"], leaf["peer"], leaf["port"])
-        # Every other peer, family and port in both directions are controls:
-        # connections from the target to each peer, and from each peer to
-        # the target's servers.
-        controls = {path_name(role, family, port): (names["driver"], endpoints[role][family], port)
-                    for role in PEERS for family in (4, 6) for port in (SELECTED_PORT, OTHER_PORT)
-                    if path_name(role, family, port) not in selected}
-        controls.update({reverse_name(role, family, port): (names[role], endpoints["target"][family], port)
-                         for role in PEERS for family in (4, 6) for port in (SELECTED_PORT, OTHER_PORT, REVERSE_PORT)
-                         if reverse_name(role, family, port) not in selected})
+
+        def connection(direction, role, family, port):
+            """Who connects to which address: the driver in the target's
+            namespace to a peer, or a peer to the target's server."""
+            if direction == "in":
+                return names[role], endpoints["target"][family], port
+            return names["driver"], endpoints[role][family], port
+
+        selected_paths, control_paths = selector_paths(leaves)
+        selected = {name: connection(*path) for name, path in selected_paths.items()}
+        controls = {name: connection(*path) for name, path in control_paths.items()}
         for name, (client, host, port) in list(selected.items()) + list(controls.items()):
             code, text = runtime.docker("exec", client, "python3", "-c", READY, host, str(port), check_exit=False)
             if code:
@@ -1104,10 +1130,15 @@ def selector_problems(result, delay):
     def median(observation):
         return observation["median_ms"] if observation["answered"] == observation["count"] else None
 
-    # Every "setup" leaf needs its established connection in every phase:
-    # a missing phase or path is missing evidence, not a pass.
-    established = [path_name(leaf["role"], leaf["family"], leaf["port"])
-                   for leaf in result["selected"] if leaf.get("match") == "setup"]
+    # Every phase needs each of the profile's paths that it measures, and
+    # every "setup" leaf needs its established connection in every phase: a
+    # missing phase or path is missing evidence, not a pass.
+    leaves = layout(result["profile"])
+    selected, controls = selector_paths(leaves)
+    for phase, expected in (("baseline", selected), ("partial", selected), ("delayed", selected), ("lost", selected),
+                            ("restored", selected), ("controls_delayed", controls), ("controls_lost", controls)):
+        problems.extend(missing_paths(result.get(phase), phase, expected))
+    established = [path_name(leaf["role"], leaf["family"], leaf["port"]) for leaf in leaves if leaf["match"] == "setup"]
     for phase in ("established_baseline", "established_delayed", "established_lost"):
         observed = result.get(phase)
         if established and not isinstance(observed, dict):
@@ -1128,22 +1159,22 @@ def selector_problems(result, delay):
         problems.append("applied delay %r" % result["applied"]["delay_ms"])
     if result["after_controls"]["counters"]["packets"] != 0:
         problems.append("the child counted %r packets of control traffic" % result["after_controls"]["counters"]["packets"])
-    for name, observation in result["delayed"].items():
+    for name, observation in (result.get("delayed") or {}).items():
         value = median(observation)
         if value is None or value < delay:
             problems.append("selected path %s delayed: %s" % (name, json.dumps(observation)))
     if not result["after_delayed"]["counters"]["packets"]:
         problems.append("the child counted no selected packets")
-    for name, observation in result["lost"].items():
+    for name, observation in (result.get("lost") or {}).items():
         if observation["outcomes"] != ["timeout"]:
             problems.append("selected path %s under loss: %s" % (name, json.dumps(observation)))
     if not result["after_loss"]["counters"]["drops"]:
         problems.append("the child dropped nothing under loss")
     foreign = result["foreign"]
-    if not foreign.get("refused") or foreign.get("after_removal") != len(result["selected"]):
+    if not foreign.get("refused") or foreign.get("after_removal") != len(leaves):
         problems.append("foreign filter state: " + json.dumps(foreign))
     after_exit = result["after_helper_exit"]
-    if after_exit["selectors"] != len(result["selected"]) or (after_exit["loss"] or {}).get("loss") != 1:
+    if after_exit["selectors"] != len(leaves) or (after_exit["loss"] or {}).get("loss") != 1:
         problems.append("the hierarchy changed when the helper exited: " + json.dumps(after_exit))
     before, after = result["root_before"], result["root_after"]
     if (after.get("kind"), after.get("handle")) != (before.get("kind"), before.get("handle")):
@@ -1271,6 +1302,19 @@ def seen_address(text):
     if address.version == 6 and address.ipv4_mapped:
         return 4, str(address.ipv4_mapped)
     return address.version, str(address)
+
+
+def transfer_names(leaves, control):
+    """The names of a transfer scenario's selected paths, one per leaf, and
+    of its control paths, one per family of the unselected peer."""
+    return ([path_name(leaf["role"], leaf["family"], leaf["port"]) for leaf in leaves],
+            [path_name(control, family, SELECTED_PORT) for family in (4, 6)])
+
+
+def phase_transfers(result, phase):
+    """A transfer phase's transfers by path, or None without them."""
+    observed = result.get(phase)
+    return observed.get("transfers") if isinstance(observed, dict) else None
 
 
 def transfer_problems(phase, name, transfer, spec, size):
@@ -1438,7 +1482,18 @@ def rate_problems(result, rate_bit):
     comes from tc; the throughput is what the transfers achieved."""
     problems = []
     rate_Bps, size = rate_bit / 8, result["size"]
-    specs = dict(result["selected"], **result["controls"])
+    # Each phase needs a transfer on each of its paths: the composed and the
+    # queue phases send on the first selected path alone.
+    selected, controls = transfer_names(layout(RATE_LEAVES), RATE_CONTROL)
+    expected = {"baseline": selected + controls, "controls_rated": controls, "rated": selected, "shared": selected,
+                "composed": selected[:1], "queue": selected[:1], "restored": selected}
+    specs = dict(result.get("selected") or {}, **(result.get("controls") or {}))
+    problems += missing_paths(specs, "path", selected + controls)
+    for phase, names in expected.items():
+        problems += missing_paths(phase_transfers(result, phase), phase, names)
+
+    def observed(phase):
+        return {name: transfer for name, transfer in (phase_transfers(result, phase) or {}).items() if name in specs}
 
     def goodput(phase, name, transfer, low, high=None):
         value = transfer.get("goodput_Bps")
@@ -1446,23 +1501,23 @@ def rate_problems(result, rate_bit):
             problems.append("%s %s: %s B/s, expected %s%s times the rate of %d B/s" % (
                 phase, name, value, low, " to %s" % high if high is not None else " or more", rate_Bps))
 
-    for phase in ("baseline", "controls_rated", "rated", "shared", "composed", "queue", "restored"):
-        for name, transfer in result[phase]["transfers"].items():
+    for phase in expected:
+        for name, transfer in observed(phase).items():
             problems += transfer_problems(phase, name, transfer, specs[name], size)
     for phase in ("baseline", "controls_rated", "restored"):
-        for name, transfer in result[phase]["transfers"].items():
+        for name, transfer in observed(phase).items():
             goodput(phase, name, transfer, UNSHAPED_FLOOR)
-    for name, transfer in result["rated"]["transfers"].items():
+    for name, transfer in observed("rated").items():
         goodput("rated", name, transfer, RATE_FLOOR, RATE_CEILING)
-    shared = result["shared"]["aggregate_Bps"]
+    shared = (result.get("shared") or {}).get("aggregate_Bps")
     if shared is None or not RATE_FLOOR * rate_Bps <= shared <= RATE_CEILING * rate_Bps:
         problems.append("shared: %s B/s together, expected %s to %s times the rate" % (shared, RATE_FLOOR, RATE_CEILING))
-    for name, transfer in result["composed"]["transfers"].items():
+    for name, transfer in observed("composed").items():
         goodput("composed", name, transfer, COMPOSED_FLOOR, RATE_CEILING)
         if (transfer.get("connect_ms") or 0) < RATE_DELAY_MS:
             problems.append("composed %s: connected in %s ms under a %d ms delay" % (name, transfer.get("connect_ms"),
                                                                                     RATE_DELAY_MS))
-    for name, transfer in result["queue"]["transfers"].items():
+    for name, transfer in observed("queue").items():
         goodput("queue", name, transfer, 0, RATE_CEILING)
     for phase, delay, limit in (("applied", 0, DEFAULT_QUEUE_LIMIT), ("composed_applied", RATE_DELAY_MS, DEFAULT_QUEUE_LIMIT),
                                 ("queue_applied", 0, QUEUE_PROBE_LIMIT)):
@@ -1777,7 +1832,24 @@ def fault_problems(result):
     that any transfer without a fault raised it."""
     problems = []
     size = result["size"]
-    specs = dict(result["selected"], **result["controls"])
+    # The baseline needs every path, the restore every selected path, and
+    # each requested effect its selected and its control paths.
+    selected, controls = transfer_names(layout(FAULT_LEAVES), FAULT_CONTROL)
+    specs = dict(result.get("selected") or {}, **(result.get("controls") or {}))
+    problems += missing_paths(specs, "path", selected + controls)
+    problems += missing_paths(result.get("baseline"), "baseline", selected + controls)
+    problems += missing_paths(result.get("restored"), "restored", selected)
+    effects = result.get("effects") if isinstance(result.get("effects"), dict) else {}
+    for effect in FAULT_EFFECTS:
+        if effect not in effects:
+            problems.append("no observations of the %s effect" % effect)
+            continue
+        problems += missing_paths(effects[effect].get("selected"), effect, selected)
+        problems += missing_paths(effects[effect].get("controls"), effect + " control", controls)
+    if problems:
+        # Without each path's observations there is no noise to judge the
+        # counters by.
+        return problems
     baseline = list(result["baseline"].values())
     noise = {name: max(observation["counters"][name] for observation in baseline) for name in EFFECT_COUNTERS}
     result["noise"] = noise
@@ -1788,7 +1860,7 @@ def fault_problems(result):
 
     transfers_of("baseline", result["baseline"])
     transfers_of("restored", result["restored"])
-    for effect, phase in result["effects"].items():
+    for effect, phase in effects.items():
         spec = FAULT_EFFECTS[effect]
         transfers_of(effect + " control", phase["controls"])
         transfers_of(effect, phase["selected"])

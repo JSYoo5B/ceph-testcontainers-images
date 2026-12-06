@@ -388,6 +388,42 @@ class FaultTests(unittest.TestCase):
                 result = self.scenario(self.engine(**kwargs), "faults-" + kind)
                 self.assertEqual((result["status"], result["failure_kind"]), ("failed", kind))
 
+    def test_fault_receipts_need_each_effect_and_path(self):
+        base = self.scenario(self.engine())
+        self.assertEqual(base["status"], "passed", base.get("error"))
+
+        def phases(r):
+            maps = {"baseline": r["baseline"], "restored": r["restored"]}
+            for effect, phase in r["effects"].items():
+                maps[effect] = phase["selected"]
+                maps[effect + " control"] = phase["controls"]
+            return maps
+
+        for phase in phases(base):
+            removed = next(iter(phases(base)[phase]))
+            for name, change in (("emptied", lambda r: phases(r)[phase].clear()),
+                                 ("one path removed", lambda r: phases(r)[phase].pop(removed))):
+                result = receipts(base)
+                change(result)
+                with self.subTest(phase=phase, change=name):
+                    problems = extension_netem.fault_problems(result)
+                    self.assertTrue([problem for problem in problems if phase in problem and removed in problem],
+                                    problems)
+        changes = {"no baseline": lambda r: r.pop("baseline"), "no restore": lambda r: r.pop("restored"),
+                   "no effects": lambda r: r.pop("effects"), "no selected paths": lambda r: r.update(selected={})}
+        for effect in extension_netem.FAULT_EFFECTS:
+            changes["no " + effect] = lambda r, effect=effect: r["effects"].pop(effect)
+            changes["no " + effect + " selected"] = lambda r, effect=effect: r["effects"][effect].pop("selected")
+            changes["no " + effect + " controls"] = lambda r, effect=effect: r["effects"][effect].pop("controls")
+        for name, change in changes.items():
+            result = receipts(base)
+            change(result)
+            with self.subTest(name):
+                self.assertTrue(extension_netem.fault_problems(result))
+        result = receipts(base)
+        result["effects"].pop("corrupt")
+        self.assertIn("no observations of the corrupt effect", extension_netem.fault_problems(result))
+
     def test_fault_receipts_need_every_observation(self):
         base = self.scenario(self.engine())
         self.assertEqual(base["status"], "passed", base.get("error"))

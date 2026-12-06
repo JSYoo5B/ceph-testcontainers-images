@@ -282,10 +282,9 @@ class SelectorTests(unittest.TestCase):
             leaf["role"], leaf["family"], leaf["port"]) for leaf in layout]
         setup = [extension_netem.path_name(leaf["role"], leaf["family"], leaf["port"])
                  for leaf in layout if leaf["match"] == "setup"]
-        controls = {name: dict(fast) for name in ("peer-d ipv4 7000", "peer-c ipv6 7001",
-                                                  extension_netem.reverse_name("peer-b", 4, extension_netem.REVERSE_PORT))}
+        controls = {name: dict(fast) for name in extension_netem.selector_paths(layout)[1]}
         state = {"delay_ms": delay, "counters": {"packets": 0, "drops": 0}}
-        return {"selected": [dict(handle="800::%d" % n, match=leaf["match"], role=leaf["role"], family=leaf["family"],
+        return {"profile": profile, "selected": [dict(handle="800::%d" % n, match=leaf["match"], role=leaf["role"], family=leaf["family"],
                                   port=leaf["port"]) for n, leaf in enumerate(layout)], "sandbox_id": "a",
                 "established_baseline": {name: dict(fast, count=5, answered=5) for name in setup},
                 "established_delayed": {name: dict(fast, count=5, answered=5) for name in setup},
@@ -363,6 +362,26 @@ class SelectorTests(unittest.TestCase):
         for phase in ("established_baseline", "established_delayed", "established_lost"):
             result.pop(phase)
         self.assertEqual(extension_netem.selector_problems(result, 120), [])
+
+    def test_selector_receipts_need_each_path_of_each_phase(self):
+        phases = ("baseline", "partial", "delayed", "lost", "restored", "controls_delayed", "controls_lost")
+        for profile in extension_netem.SELECTORS:
+            self.assertEqual(extension_netem.selector_problems(self.passing(profile=profile), 120), [], profile)
+            for phase in phases:
+                for name, change in (("deleted", lambda r: r.pop(phase)), ("emptied", lambda r: r.update({phase: {}})),
+                                     ("one path removed", lambda r: r[phase].pop(next(iter(r[phase]))))):
+                    result = self.passing(profile=profile)
+                    removed = next(iter(result[phase]))
+                    change(result)
+                    with self.subTest(profile=profile, phase=phase, change=name):
+                        problems = extension_netem.selector_problems(result, 120)
+                        self.assertTrue([problem for problem in problems if phase in problem and removed in problem],
+                                        problems)
+        # A source-port leaf is observed on the connection that the peer
+        # opens to the target, and its destination-port twin is a control.
+        selected, controls = extension_netem.selector_paths(leaves("tcp-sport-u32"))
+        self.assertEqual(sorted(selected), ["peer-b to target ipv4 7000", "peer-b to target ipv6 7000"])
+        self.assertIn("peer-b ipv4 7000", controls)
 
     def test_source_and_setup_keys_are_the_words_tc_prints(self):
         sport = extension_netem.u32_keys(4, "172.19.0.3", 7000, "sport")

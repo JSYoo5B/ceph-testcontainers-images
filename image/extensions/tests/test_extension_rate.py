@@ -408,6 +408,30 @@ class RateTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertTrue(extension_netem.rate_problems(result, RATE_BIT))
 
+    def test_rate_receipts_need_each_path_of_each_phase(self):
+        base = self.passing()
+        for phase in ("baseline", "controls_rated", "rated", "shared", "composed", "queue", "restored"):
+            removed = next(iter(base[phase]["transfers"]))
+            for name, change in (("deleted", lambda r: r.pop(phase)),
+                                 ("emptied", lambda r: r[phase].update(transfers={})),
+                                 ("one path removed", lambda r: r[phase]["transfers"].pop(removed))):
+                result = json.loads(json.dumps(base))
+                change(result)
+                with self.subTest(phase=phase, change=name):
+                    problems = extension_netem.rate_problems(result, RATE_BIT)
+                    self.assertTrue([problem for problem in problems if phase in problem and removed in problem],
+                                    problems)
+        # The aggregate of the shared phase does not stand in for its paths.
+        result = json.loads(json.dumps(base))
+        result["shared"]["transfers"] = {}
+        self.assertIsNotNone(result["shared"]["aggregate_Bps"])
+        self.assertTrue(extension_netem.rate_problems(result, RATE_BIT))
+        for key in ("selected", "controls"):
+            result = json.loads(json.dumps(base))
+            result[key] = {}
+            with self.subTest(paths=key):
+                self.assertTrue(extension_netem.rate_problems(result, RATE_BIT))
+
     # The command line and the report.
 
     def test_rate_arguments(self):
