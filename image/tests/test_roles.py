@@ -18,6 +18,13 @@ class RoleSelectionTests(unittest.TestCase):
         self.assertTrue(contract.permits_path('client','/usr/bin/ceph-dencoder',{'ceph-dencoder'}))
         self.assertFalse(contract.permits_path('essential','/usr/bin/ceph-dencoder',{'ceph-dencoder'}))
 
+    def test_an_optional_tool_in_another_roles_package_stays_excluded(self):
+        bins = {'ceph', 'ceph-dencoder', 'cephfs-table-tool'}
+        selected = contract.executables('client', set())
+        self.assertFalse(contract.permits_path('client', '/usr/bin/ceph-dencoder', bins, selected))
+        self.assertTrue(contract.permits_path('client', '/usr/bin/ceph-dencoder', bins,
+                                             selected | {'ceph-dencoder'}))
+
     def test_client_map_diagnostics_preserve_executable_boundaries(self):
         tools = {'crushtool', 'osdmaptool'}
         self.assertTrue(tools <= contract.executables('client', set()))
@@ -128,11 +135,11 @@ def fixture_inventory():
         'python3-cephfs': ['/usr/lib/python3/dist-packages/cephfs.so'],
         'ceph-mds': ['/usr/bin/ceph-mds'],
         'cephfs-mirror': ['/usr/bin/cephfs-mirror'],
-        'ceph-mon': ['/usr/bin/ceph-mon', '/usr/bin/ceph-authtool', '/usr/bin/monmaptool', '/usr/bin/crushtool',
+        'ceph-mon': ['/usr/bin/ceph-mon', '/usr/bin/ceph-monstore-tool', '/usr/bin/ceph-authtool', '/usr/bin/monmaptool', '/usr/bin/crushtool',
                      '/usr/bin/osdmaptool'],
         'ceph-mgr': ['/usr/bin/ceph-mgr'],
         'ceph-osd': ['/usr/bin/ceph-osd', '/usr/bin/ceph-bluestore-tool', '/usr/bin/ceph-objectstore-tool'],
-        'ceph-base': [],
+        'ceph-base': ['/usr/bin/ceph-kvstore-tool'],
         'rbd-mirror': ['/usr/bin/rbd-mirror'],
         'ceph-immutable-object-cache': ['/usr/bin/ceph-immutable-object-cache'],
         'ceph-radosgw': ['/usr/bin/radosgw', '/usr/bin/radosgw-admin'],
@@ -178,14 +185,13 @@ class CephfsRecoveryToolTests(unittest.TestCase):
                 self.assertFalse(contract.permits_path(role, '/usr/bin/'+JOURNAL_TOOL, available))
         self.assertTrue(contract.permits_path('cephfs', '/usr/bin/'+JOURNAL_TOOL, available))
 
-    def test_only_the_needed_recovery_tool_is_selected(self):
+    def test_metadata_recovery_tools_are_selected(self):
         for name in ('cephfs-table-tool', 'cephfs-data-scan'):
-            self.assertNotIn(name, contract.executables('cephfs', {name}))
-            self.assertFalse(contract.permits_path('cephfs', '/usr/bin/'+name, {name}))
+            self.assertIn(name, contract.executables('cephfs', {name}))
+            self.assertTrue(contract.permits_path('cephfs', '/usr/bin/'+name, {name}))
 
-    def test_experimental_alpine_source_does_not_claim_the_tool(self):
-        self.assertNotIn(JOURNAL_TOOL, contract.executables('cephfs', set(), 'apk'))
-        for backend in ('rpm', 'deb'):
+    def test_all_backends_keep_the_recovery_tools(self):
+        for backend in ('rpm', 'deb', 'apk'):
             self.assertIn(JOURNAL_TOOL, contract.executables('cephfs', set(), backend))
 
     def role_file_lists(self, backend='deb'):
@@ -210,7 +216,7 @@ class CephfsRecoveryToolTests(unittest.TestCase):
                 for role in ('essential', 'client', 'rbd-aux', 'rgw'):
                     self.assertNotIn('/usr/bin/'+JOURNAL_TOOL, files[role])
                 for name in ('cephfs-table-tool', 'cephfs-data-scan'):
-                    self.assertNotIn('/usr/bin/'+name, files['cephfs'])
+                    self.assertIn('/usr/bin/'+name, files['cephfs'])
 
     def test_tool_library_closure_is_covered_like_other_executables(self):
         """Every library the tool needs is in the cephfs list, as for ceph-mds and cephfs-mirror."""
@@ -255,11 +261,10 @@ class BlueStoreToolTests(unittest.TestCase):
                 self.assertNotIn(BLUESTORE_TOOL, contract.executables(role, {BLUESTORE_TOOL}))
                 self.assertFalse(contract.permits_path(role, '/usr/bin/'+BLUESTORE_TOOL, {BLUESTORE_TOOL}))
 
-    def test_the_package_ceph_osd_already_brings_adds_only_this_tool(self):
+    def test_osd_package_keeps_the_selected_store_tools(self):
         files, *_ = CephfsRecoveryToolTests.role_file_lists(self, 'deb')
         self.assertIn('/usr/bin/'+BLUESTORE_TOOL, files['essential'])
-        # ceph-objectstore-tool comes from the same package but stays filtered.
-        self.assertNotIn('/usr/bin/ceph-objectstore-tool', files['essential'])
+        self.assertIn('/usr/bin/ceph-objectstore-tool', files['essential'])
         for role in ('client', 'cephfs', 'rbd-aux', 'rgw'):
             self.assertNotIn('/usr/bin/'+BLUESTORE_TOOL, files[role], role)
 
@@ -269,3 +274,37 @@ class BlueStoreToolTests(unittest.TestCase):
         for role, roots in backends.roots('apk').items():
             if role != 'essential':
                 self.assertNotIn('ceph19-osd-tools', roots, role)
+
+
+class OfflineStoreToolTests(unittest.TestCase):
+    TOOLS = {'ceph-objectstore-tool', 'ceph-kvstore-tool', 'ceph-monstore-tool'}
+
+    def test_store_tools_stay_in_essential_and_all_only(self):
+        for backend in ('rpm', 'deb', 'apk'):
+            self.assertTrue(self.TOOLS <= contract.executables('essential', set(), backend))
+        files, _, inventory, closure, roots = CephfsRecoveryToolTests.role_file_lists(self)
+        owners = {p: name for name, pkg in inventory.items() for p in pkg['files']}
+        for tool, package in (('ceph-objectstore-tool', 'ceph-osd'),
+                              ('ceph-kvstore-tool', 'ceph-base'),
+                              ('ceph-monstore-tool', 'ceph-mon')):
+            path = '/usr/bin/' + tool
+            self.assertEqual(owners[path], package)
+            self.assertIn(package, closure(roots['essential']))
+            self.assertIn(path, files['essential'])
+            self.assertIn(path, set().union(*files.values()))
+            for role in ('client', 'cephfs', 'rbd-aux', 'rgw', 'mgr-modules'):
+                self.assertNotIn(tool, contract.executables(role, self.TOOLS))
+                self.assertFalse(contract.permits_path(role, path, self.TOOLS))
+                if role in files:
+                    self.assertNotIn(path, files[role])
+
+    def test_alpine_selects_the_utils_package_only_for_cephfs(self):
+        import backend as backends
+        self.assertIn('ceph19-utils', backends.roots('apk')['cephfs'])
+        for role, packages in backends.roots('apk').items():
+            if role != 'cephfs':
+                self.assertNotIn('ceph19-utils', packages)
+
+    def test_osdomap_is_not_a_uniform_supported_capability(self):
+        for role in contract.ROLES + ('mgr-modules',):
+            self.assertNotIn('ceph-osdomap-tool', contract.executables(role, {'ceph-osdomap-tool'}))

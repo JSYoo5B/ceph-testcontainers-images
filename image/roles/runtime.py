@@ -95,8 +95,16 @@ def configure(kind):
         role_metadata['mgr-modules'] = {
             'mgr_module_path': module_path, 'mgr_modules': sorted(modules),
             'mgr_module_packages': dict(sorted(modules.items()))}
+    # An optional tool must belong to this role's own package closure. A
+    # source-wide presence check could select a tool whose package was added
+    # solely for another role (Alpine's ceph19-utils holds ceph-dencoder).
+    optional_available = {
+        role: {Path(path).name for package in closure(root_packages[role])
+               for path in inventory[package]['files']}
+        for role in roles}
     executables = {role: contract.executables(role,
-        {name for name in contract.OPTIONAL_EXECUTABLES.get(role, set()) if shutil.which(name)}, kind)
+        {name for name in contract.OPTIONAL_EXECUTABLES.get(role, set())
+         if name in optional_available[role] and shutil.which(name)}, kind)
         for role in roles}
     # Resolve executable paths in the source rather than impose a distro layout.
     required = {
@@ -120,7 +128,7 @@ def configure(kind):
     extras = analyze.extra_paths() | utility_paths | entrypoint_aliases
     settings = dict(inventory=inventory, closure=closure, base=base, root_packages=root_packages, roles=roles,
                     required_executables=required, excluded_executables=excluded,
-                    include_path=lambda role, p: contract.permits_path(role, p, ceph_bins),
+                    include_path=lambda role, p: contract.permits_path(role, p, ceph_bins, executables[role]),
                     role_metadata=role_metadata, copying=copying, metadata_probe_paths=probe_paths, notices=notices)
     if kind == 'rpm':
         # RPM materialization reads its own extra files, whereas planning

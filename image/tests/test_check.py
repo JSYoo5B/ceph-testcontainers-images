@@ -360,7 +360,8 @@ class CephfsRecoveryToolQuickCheckTests(unittest.TestCase):
 
     def test_only_cephfs_and_all_check_the_tool(self):
         for role in ("cephfs", "all"):
-            self.assertIn("version:cephfs-journal-tool", self.checks(role), role)
+            for tool in ("cephfs-journal-tool", "cephfs-data-scan", "cephfs-table-tool"):
+                self.assertIn("version:" + tool, self.checks(role), role)
         for role in ("essential", "client", "rbd-aux", "rgw"):
             self.assertNotIn("version:cephfs-journal-tool", self.checks(role), role)
 
@@ -387,6 +388,47 @@ class BlueStoreToolQuickCheckTests(unittest.TestCase):
             self.assertIn("version:ceph-bluestore-tool", self.checks(role), role)
         for role in ("client", "cephfs", "rbd-aux", "rgw"):
             self.assertNotIn("version:ceph-bluestore-tool", self.checks(role), role)
+
+
+class OfflineStoreQuickCheckTests(unittest.TestCase):
+    def test_essential_and_all_check_every_store_tool(self):
+        script = (check.HERE / "check-runtime.sh").read_text()
+        gating = script[script.index("core=false\n"):script.index("version() {")]
+        start = script.index('if "$osd"; then\n')
+        end = script.index('    class_dir=', start)
+        program = ('role=$1\nwork=/unused\ncheck() { echo "$1"; }\n' +
+                   gating + script[start:end] + 'fi\n')
+        for role in ("essential", "all", "client", "cephfs", "rbd-aux", "rgw", "mgr-modules"):
+            result = subprocess.run(["sh", "-c", program, "probe", role],
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for tool in ("ceph-objectstore-tool", "ceph-kvstore-tool", "ceph-monstore-tool"):
+                self.assertEqual("version:" + tool in result.stdout.split(),
+                                 role in ("essential", "all"), (role, tool))
+
+    def test_monstore_version_requires_its_native_positional_arguments(self):
+        script = (check.HERE / "check-runtime.sh").read_text()
+        functions = script[script.index('version() {'):script.index('# pgrep -f')]
+        with tempfile.TemporaryDirectory() as temporary:
+            binary = Path(temporary) / 'ceph-monstore-tool'
+            binary.write_text('#!/bin/sh\n'
+                              'test "$#" = 4 && test "$2" = get && test "$3" = monmap && '
+                              'test "$4" = --version || exit 2\n'
+                              'test ! -e "$1" || exit 3\n'
+                              'echo "ceph version 20.2.4 (abc) tentacle (stable)"\n')
+            binary.chmod(0o755)
+            program = ('work=$1\nexternal_command() { test -x "$1"; }\n' + functions +
+                       '\nversion "$2" "$work/nonexistent" get monmap\n')
+            result = subprocess.run(['sh', '-c', program, 'probe', temporary, str(binary)],
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('VERSION\t' + str(binary) + '\tceph version 20.2.4 (abc)', result.stdout)
+            self.assertFalse((Path(temporary) / 'nonexistent').exists())
+            binary.write_text('#!/bin/sh\nexit 127\n')
+            result = subprocess.run(['sh', '-c', program, 'probe', temporary, str(binary)],
+                                    capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('VERSION\t', result.stdout)
 
 
 class ImmutableCacheToolProbeTests(unittest.TestCase):
