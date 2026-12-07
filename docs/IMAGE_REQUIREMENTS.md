@@ -44,7 +44,10 @@ These apply to every role. The official image meets all of them.
 - Identity: the image contains no cluster. FSID, CephX keys, daemon IDs, addresses and ports are injected at run time, and daemons start from empty data directories.
 - Networking: daemons accept addresses supplied at run time on both bridge and Linux host networks. No address, port or endpoint is fixed in the image.
 - Storage: OSDs initialize with `--mkfs` on a sparse BlueStore file. Block devices, LVM, privileged mode and kernel mounts are not used.
-- Versions: Ceph executables report `ceph version <release> (<commit>)` for `--version`. All Ceph executables in one image report the same release and commit, and images combined in one cluster report the same release.
+- Versions: Ceph executables report `ceph version <release> (<commit>)` for `--version`.
+  `ceph-monstore-tool` needs a store-path and command before that global
+  option: the quick check uses a nonexistent path with `get monmap --version`,
+  which exits before opening a store. All Ceph executables in one image report the same release and commit, and images combined in one cluster report the same release.
 
 ## Role requirements
 
@@ -97,12 +100,16 @@ The table lists what a testcontainers module does with each component. Rows mark
 | `radosgw-admin` | `rgw` | RGW multisite realm, zonegroup, zone, period and sync policy management, executed from a client container |
 | `ceph-osd` with object classes and plugins | `essential` | OSDs; RBD, RGW and CephFS operations call the object classes inside the OSD, and pools load the compressor and erasure-code plugins |
 | `ceph-bluestore-tool` | `essential` | Offline BlueStore operations, run from an essential container against a stopped OSD's store, such as `bluefs-bdev-expand` after the block file was grown |
+| `ceph-objectstore-tool` | `essential` | PG listing/export/import, object deletion and restoration on a stopped OSD's store |
+| `ceph-kvstore-tool` | `essential` | Reads and changes to a stopped MON's RocksDB, including config-key recovery |
+| `ceph-monstore-tool` | `essential` | MON-store map inspection and reconstruction from recovered maps in disposable fixtures |
 | OSD `hello` and `lock` object classes | `essential` | Built-in class requests and striper locking, with each class’s runtime dependencies |
 | `radosgw` | `rgw` | RGW gateways for S3, Swift and STS |
 | `radosgw-admin` | `rgw` | RGW users, keys, buckets and placement created from the gateway container |
 | `readlink` | `rgw` | Confirming that the gateway owns the listening socket on host networks and TLS listeners |
 | `ceph-mds` | `cephfs` | Active, standby and standby-replay MDS daemons |
 | `cephfs-journal-tool` | `cephfs` | Offline MDS journal inspection, export and header backup, run from a cephfs container against a stopped or failed filesystem |
+| `cephfs-data-scan`, `cephfs-table-tool` | `cephfs` | Metadata reconstruction from data-pool objects and MDS table inspection/reset, with live RADOS and caller-prepared filesystem/MDS state |
 
 Daemons that are not requested are not started. An image with `rbd-mirror` does not start a mirror daemon in a single cluster, and an `all` image used for OSDs does not start MGR or RGW processes.
 

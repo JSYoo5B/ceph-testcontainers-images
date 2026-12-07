@@ -104,7 +104,8 @@ the image's effective paths rather than a distribution's fixed layout.
 | OSD plugin files | essential | Query `plugin_dir` and require shared objects in the compressor and erasure-code groups; verifies plugin files are present, without claiming every plugin has loaded or processed data |
 | Gateway prerequisites | rgw | Require `readlink` on PATH and run `radosgw`/`radosgw-admin` version checks; verifies required gateway/admin executables start and the socket-inspection utility is available |
 | Metadata-server prerequisite | cephfs | Run `ceph-mds --version`; verifies the MDS executable and its startup dependency closure load |
-| CephFS journal tool | cephfs | Run `cephfs-journal-tool --version` and parse release/commit; verifies the executable and its shared-library closure load. It does not read or modify a journal. Skipped for the Alpine experiment, whose contract omits the tool |
+| Offline store tools | essential/all | Run `ceph-objectstore-tool --version`, `ceph-kvstore-tool --version` and `ceph-monstore-tool <nonexistent-path> get monmap --version`; parse matching release/commit and load the runtime closure without opening a store |
+| CephFS recovery tools | cephfs/all | Run `cephfs-journal-tool --version`, `cephfs-data-scan --version` and `cephfs-table-tool --version` and parse release/commit; verifies executable and shared-library loading without reading or modifying a filesystem |
 
 OSD object-class relocation checks do not require Python or a compiler in the
 OSD image. The glibc trace probe does not execute constructors, IFUNC resolvers
