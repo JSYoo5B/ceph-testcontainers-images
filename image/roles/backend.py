@@ -118,10 +118,10 @@ def roots(kind, inventory=None):
     if kind == 'apk':
         return {
             # Alpine splits ceph-bluestore-tool and the other offline OSD tools into
-            # ceph19-osd-tools; the role filter keeps only ceph-bluestore-tool.
+            # ceph19-osd-tools; the role filter selects the supported store tools.
             'essential': ('ceph19-mon','ceph19-mgr','ceph19-osd-daemon','ceph19-osd-tools','ceph19-common','py3-setuptools'),
             'client': ('ceph19-common','ceph19-base','py3-cephfs19','libradosstriper19','cryptsetup'),
-            'cephfs': ('ceph19-mds','cephfs19-mirror','ceph19-common','py3-cephfs19'),
+            'cephfs': ('ceph19-mds','cephfs19-mirror','ceph19-common','ceph19-utils','py3-cephfs19'),
             'rbd-aux': ('ceph19','rbd-mirror19','ceph19-common','py3-rbd19'),
             'rgw': ('ceph19-radosgw','ceph19-common'),
         }

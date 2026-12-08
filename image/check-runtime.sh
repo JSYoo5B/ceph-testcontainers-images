@@ -97,15 +97,11 @@ case "$role" in
     all) core=true; client=true; cache=true; fsmirror=true; osd=true; rgw=true; mds=true; fstools=true; mgr=true ;;
     *) exit 2 ;;
 esac
-# Alpine packages the CephFS recovery tools in ceph19-utils, which the
-# experimental Alpine source does not install; its contract omits them.
-if "$fstools" && test -r /etc/os-release && (. /etc/os-release; test "${ID:-}" = alpine); then
-    fstools=false
-fi
 
 version() {
     binary=$1
-    external_command "$binary" && "$binary" --version > "$work/version" 2>&1 || {
+    shift
+    external_command "$binary" && "$binary" "$@" --version > "$work/version" 2>&1 || {
         cat "$work/version" 2>/dev/null || true
         return 1
     }
@@ -1088,6 +1084,11 @@ plugins() {
 if "$osd"; then
     check version:ceph-osd version ceph-osd
     check version:ceph-bluestore-tool version ceph-bluestore-tool
+    check version:ceph-objectstore-tool version ceph-objectstore-tool
+    check version:ceph-kvstore-tool version ceph-kvstore-tool
+    # monstore parses a store path and command before its global --version.
+    # Version exits before opening this nonexistent store.
+    check version:ceph-monstore-tool version ceph-monstore-tool "$work/monstore" get monmap
     class_dir=$(ceph-osd --show-config-value osd_class_dir) || failed=1
     plugin_dir=$(ceph-osd --show-config-value plugin_dir) || failed=1
     class_libc() {
@@ -1172,6 +1173,8 @@ if "$mds"; then
 fi
 if "$fstools"; then
     check version:cephfs-journal-tool version cephfs-journal-tool
+    check version:cephfs-data-scan version cephfs-data-scan
+    check version:cephfs-table-tool version cephfs-table-tool
 fi
 printf 'COMPLETE\t%s\n' "$role"
 exit "$failed"

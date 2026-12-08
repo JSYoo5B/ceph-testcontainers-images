@@ -24,7 +24,7 @@ FROM common AS all
 # The cache daemon and librbd parent-cache plugin belong to the ceph19 parent
 # package, which also installs the other daemons. Do not silently omit them.
 RUN apk add --no-cache "ceph19=${CEPH_PACKAGE_VERSION}" "ceph19-radosgw=${CEPH_PACKAGE_VERSION}" \
-        "rbd-mirror19=${CEPH_PACKAGE_VERSION}" "cephfs19-mirror=${CEPH_PACKAGE_VERSION}" \
+        "rbd-mirror19=${CEPH_PACKAGE_VERSION}" "cephfs19-mirror=${CEPH_PACKAGE_VERSION}" "ceph19-utils=${CEPH_PACKAGE_VERSION}" \
         "libradosstriper19=${CEPH_PACKAGE_VERSION}" cryptsetup procps py3-setuptools \
     && sh /usr/local/lib/ceph-testcontainers/write-sources.sh
 # Alpine backports a shared-main-interpreter default to Squid. Its command

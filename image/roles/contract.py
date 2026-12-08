@@ -9,15 +9,15 @@ ROLES = ("essential", "client", "cephfs", "rbd-aux", "rgw")
 OPTIONAL_ROLES = {"mgr-modules": ("rpm",)}
 CORE_CLI = {"ceph", "ceph-conf"}
 EXECUTABLES = {
-    "essential": CORE_CLI | {"ceph-mon", "ceph-mgr", "ceph-osd", "ceph-bluestore-tool", "ceph-authtool", "monmaptool", "crushtool"},
+    "essential": CORE_CLI | {"ceph-mon", "ceph-mgr", "ceph-osd", "ceph-bluestore-tool", "ceph-objectstore-tool", "ceph-kvstore-tool", "ceph-monstore-tool", "ceph-authtool", "monmaptool", "crushtool"},
     "client": CORE_CLI | {"rados", "rbd", "cryptsetup", "crushtool", "osdmaptool"},
-    "cephfs": CORE_CLI | {"ceph-mds", "cephfs-mirror", "cephfs-journal-tool"},
+    "cephfs": CORE_CLI | {"ceph-mds", "cephfs-mirror", "cephfs-journal-tool", "cephfs-data-scan", "cephfs-table-tool"},
     "rbd-aux": CORE_CLI | {"rados", "rbd", "rbd-mirror", "ceph-immutable-object-cache"},
     "rgw": CORE_CLI | {"radosgw", "radosgw-admin"},
     "mgr-modules": CORE_CLI | {"ceph-mgr"},
 }
-# Diagnostic CLI shipped by supported RPM/deb ceph-common. Alpine's source
-# package omits it; do not invent an upstream capability for that experiment.
+# Diagnostic CLI shipped by supported RPM/deb ceph-common. Alpine's client
+# package closure omits it; another role's tools do not expand client.
 # The cephadm MGR module reads the cephadm executable it would deploy
 # (its cephadm_path option), so the bundle keeps it when the source ships it.
 OPTIONAL_EXECUTABLES = {"client": {"ceph-dencoder"}, "mgr-modules": {"cephadm"}}
@@ -28,10 +28,6 @@ OPTIONAL_EXECUTABLES = {"client": {"ceph-dencoder"}, "mgr-modules": {"cephadm"}}
 UTILITIES = {"rbd-aux": {"flock", "realpath", "stat", "sha256sum", "readlink", "ln", "mv", "dirname",
                          "cut", "head", "tail", "touch", "rmdir", "ls", "tr", "find", "grep"}}
 
-# Executables a package backend's source does not ship. Alpine packages the
-# CephFS recovery tools in ceph19-utils, which the experiment does not install
-# (installing it would also add ceph-dencoder and its denc plugins).
-SOURCE_LACKS = {"apk": {"cephfs-journal-tool"}}
 
 def roles(backend):
     """The packaging roles of one build: the baseline roles, then the optional
@@ -42,7 +38,7 @@ def roles(backend):
 
 def executables(role, available, backend=None):
     names = EXECUTABLES[role] | (OPTIONAL_EXECUTABLES.get(role, set()) & set(available))
-    return names - SOURCE_LACKS.get(backend, set())
+    return names
 
 
 def implementation_names(role, available):
@@ -69,11 +65,12 @@ SCENARIOS = {
 def required(scenarios):
     return set().union(*(set(SCENARIOS[name]) for name in scenarios))
 
-def permits_path(role, path, ceph_bins):
+def permits_path(role, path, ceph_bins, selected=None):
     """RPM build-id/debug symlinks must not reintroduce excluded executables."""
+    selected = executables(role, ceph_bins) if selected is None else selected
     for candidate in (path, os.path.realpath(path)):
         candidate = Path(candidate)
         if str(candidate.parent) in ('/usr/bin','/usr/sbin','/bin','/sbin'):
-            if candidate.name in ceph_bins - (executables(role, ceph_bins) | implementation_names(role, ceph_bins)):
+            if candidate.name in ceph_bins - (selected | implementation_names(role, ceph_bins)):
                 return False
     return True

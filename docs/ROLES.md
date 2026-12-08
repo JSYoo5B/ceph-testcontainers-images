@@ -4,9 +4,9 @@ Each role supplies the following runtime capabilities.
 
 | Role | Required capability |
 | --- | --- |
-| essential | MON, MGR, OSD and the offline BlueStore tool `ceph-bluestore-tool`; ceph CLI, keyring/monmap bootstrap, process inspection, release always-on MGR modules and volumes/rbd_support/mirroring/snap_schedule with dependencies; BlueStore, rbd/rgw/cephfs/hello/lock classes, compressor and erasure-code plugins |
+| essential | MON, MGR, OSD and offline store tools `ceph-bluestore-tool`, `ceph-objectstore-tool`, `ceph-kvstore-tool` and `ceph-monstore-tool`; ceph CLI, keyring/monmap bootstrap, process inspection, release always-on MGR modules and volumes/rbd_support/mirroring/snap_schedule with dependencies; BlueStore, rbd/rgw/cephfs/hello/lock classes, compressor and erasure-code plugins |
 | client | ceph/rados/rbd and offline CRUSH/OSD map diagnostics (`crushtool`, `osdmaptool`); Python rados/rbd/cephfs, ceph_argparse/ceph_daemon; libradosstriper, librbd LUKS1/LUKS2, libcryptsetup and cryptsetup executable; command/process utilities |
-| cephfs | MDS, cephfs-mirror and the offline journal tool `cephfs-journal-tool`, their libraries, local ceph CLI and Python process supervision for cephfs-mirror admin-socket reads |
+| cephfs | MDS, cephfs-mirror and recovery tools `cephfs-journal-tool`, `cephfs-data-scan` and `cephfs-table-tool`, their libraries, local ceph CLI and Python process supervision for cephfs-mirror admin-socket reads |
 | rbd-aux | rbd-mirror and cache-capable client runtime: rados/rbd CLI/bindings, ceph-immutable-object-cache and the librbd parent_cache plugin, local ceph CLI and Python process supervision for cache operations |
 | rgw | RGW Beast/TLS, radosgw-admin and readlink; ceph/Python runtime for independently invoked per-zone setup containers, and Python process supervision for gateway-local administration |
 | all | Union of the five responsibilities |
@@ -23,23 +23,42 @@ decodes/recompiles it, then verifies exact CRUSH bytes after import/export.
 The package closure includes the map-tool owner package; unrelated daemon
 executables remain excluded. Essential retains its bootstrap `crushtool`.
 
-The essential role carries `ceph-bluestore-tool` for offline operations on a
-stopped OSD's store, for example `bluefs-bdev-expand` after a sparse block file
-was lengthened. It comes from the same package as `ceph-osd` on the RPM and deb
-sources, so no package is added there. The Alpine experiment installs
-`ceph19-osd-tools`, which holds it; the role filter keeps the other offline OSD
-tools in that package out of every role.
+The essential role carries the offline tools for MON and OSD stores:
+
+- `ceph-bluestore-tool` inspects and repairs a stopped OSD's BlueStore, for
+  example `bluefs-bdev-expand` after a sparse block file was lengthened.
+- `ceph-objectstore-tool` lists, exports and imports PGs and inspects or
+  removes objects in a stopped OSD's store, for disposable damage/recovery tests.
+- `ceph-kvstore-tool` reads and changes a stopped MON's RocksDB keys, including
+  config-key restoration tests.
+- `ceph-monstore-tool` reads maps and reconstructs a MON store from recovered
+  map data, allowing MON-store loss/rebuild tests.
+
+These executables reuse essential's MON, OSD and base package closure. Alpine
+splits the OSD tools into the selected `ceph19-osd-tools` package. The legacy
+FileStore `ceph-osdomap-tool` is not selected: current Tentacle and Umbrella
+sources omit it, and its old OSD omap database is not the BlueStore store
+that the fixtures create.
 
 The cephfs role carries `cephfs-journal-tool` for offline MDS journal
-inspection, export and header backup. It comes from the same ceph-common
-package as the local CLI, so no package is added; the role filter keeps it out
-of essential, client, rbd-aux and rgw. `cephfs-table-tool` and
-`cephfs-data-scan` are not selected. The Alpine experiment omits the tool
-because its source package keeps it in the separate utils package.
+inspection, export and header backup, `cephfs-data-scan` for reconstructing
+metadata from data-pool objects, and `cephfs-table-tool` for inspecting and
+resetting MDS tables in disposable damage/reconstruction tests. The latter
+two use live RADOS and the appropriate filesystem/MDS state, not an isolated
+MON or OSD store attachment. RPM/deb sources supply them in ceph-common;
+Alpine selects `ceph19-utils` with its dependency closure. The role filter
+keeps all three out of unrelated roles. The all union includes these
+capabilities without starting any daemon automatically.
 
-The client retains `ceph-dencoder` when the source provides it (supported
-RPM/deb ceph-common packages). The Alpine experiment's upstream source lacks
-this diagnostic CLI, so its contract does not claim that capability.
+Use a tool image compatible with the store's Ceph release and build, and
+stop the store owner before offline access. A quick load/version check
+qualifies image contents, not a repair procedure or a recovered store.
+
+The client retains `ceph-dencoder` when its own package closure provides it
+(supported RPM/deb ceph-common packages). Alpine keeps it in ceph19-utils,
+selected only for the CephFS recovery tools, so client does not require or
+retain that diagnostic CLI. Optional executables never add another role's
+package closure to client.
 RGW setup uses the rgw runtime with an idle entrypoint; gateway-local admin
 operations stay in the gateway. Client does not require radosgw-admin.
 
