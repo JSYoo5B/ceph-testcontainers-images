@@ -677,6 +677,30 @@ class VersionProof:
             self.symbols[path] = {name: value for name, value in symbols.items()
                                   if counts[name] == 1 and name not in shadowed}
         for path, tree in self.trees.items():
+            # Scoped imports are not provenance edges. Their targets can be
+            # called through local bindings which resolve() deliberately leaves
+            # unknown, so they must not retain proofs from other callers.
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.Import, ast.ImportFrom)) or self.scope(node) is None:
+                    continue
+                for alias in node.names:
+                    if isinstance(node, ast.Import):
+                        target = ('module', alias.name if alias.asname else alias.name.split('.')[0])
+                    else:
+                        module = self.module_name(path, node.level, node.module)
+                        target = ('module', module) if alias.name == '*' else self.member(module, alias.name)
+                        # An untracked exported value is not the whole module.
+                        # Any helper used to construct that value is audited by
+                        # the existing reference/escape scan below.
+                        if target is None:
+                            continue
+                    if target[0] == 'function':
+                        self.escaped.add(target[1])
+                    elif target[0] in ('module', 'optional_module'):
+                        self.escaped.update(key for key in self.functions
+                                            if self.file_module(key[0]) == target[1]
+                                            or self.file_module(key[0]).startswith(target[1] + '.'))
+        for path, tree in self.trees.items():
             # Imports inside callbacks can mutate the same installed package
             # used by another file. Audit these explicit package aliases too,
             # even though local imports are not supported as provenance edges.
@@ -918,7 +942,12 @@ class VersionProof:
                 positional = called.args.posonlyargs + called.args.args
                 supplied = {a.arg: value for a, value in zip(positional, node.args)}
                 supplied.update({kw.arg: kw.value for kw in node.keywords if kw.arg is not None})
-                if not any(isinstance(a, ast.Starred) for a in node.args) and not any(kw.arg is None for kw in node.keywords):
+                # Named-parameter projection does not account for values
+                # consumed by *args/**kwargs. Keep every actual argument exposed
+                # for variadic callees rather than silently dropping them.
+                if called.args.vararg is None and called.args.kwarg is None \
+                        and not any(isinstance(a, ast.Starred) for a in node.args) \
+                        and not any(kw.arg is None for kw in node.keywords):
                     expressions = [value for name, value in supplied.items() if name in unsafe]
             for expression in expressions:
                 exposed.update(n.id for n in ast.walk(expression) if isinstance(n, ast.Name))

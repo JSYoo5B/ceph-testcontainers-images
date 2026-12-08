@@ -234,6 +234,102 @@ class MGRModuleProbeTests(unittest.TestCase):
                 self.assertEqual((result.returncode, checks['mgr-module-load:tc_version']), (1, 'failed'), result.stdout)
                 self.assertIn('tc_missing_callback_dependency', result.stdout)
 
+    def assert_callback_missing_dependency(self, root, dependency):
+        # Independently exercise the callback which a completed package load
+        # does not call. A passing closure would conceal this runtime failure.
+        program = ("import sys, types\n"
+                   "sys.modules['ceph_module'] = types.ModuleType('ceph_module')\n"
+                   "sys.path.insert(0, sys.argv[1])\n"
+                   "from tc_version import module\n"
+                   "module.later()\n")
+        actual = subprocess.run([sys.executable, '-I', '-B', '-c', program, str(root)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(actual.returncode, 0)
+        self.assertIn('ModuleNotFoundError', actual.stderr)
+        self.assertIn(dependency, actual.stderr)
+
+    def test_scoped_imports_invalidate_imported_helper_proofs(self):
+        cases = {
+            'direct member': "from .helper import compatibility\ncompatibility(parse('3.6.0'))",
+            'aliased member': "from .helper import compatibility as saved\nsaved(parse('3.6.0'))",
+            'relative module': "from . import helper\nhelper.compatibility(parse('3.6.0'))",
+            'absolute module alias': "import tc_version.helper as helper\nhelper.compatibility(parse('3.6.0'))",
+            'absolute package binding': "import tc_version.helper\ntc_version.helper.compatibility(parse('3.6.0'))",
+            'reexport': "from .export import compatibility\ncompatibility(parse('3.6.0'))",
+            'nested callback': "def nested():\n    from .helper import compatibility\n    compatibility(parse('3.6.0'))\nnested()",
+            'method callback': "class Callback:\n    def run(self):\n        from . import helper\n        helper.compatibility(parse('3.6.0'))\nCallback().run()",
+        }
+        for name, body in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                module_tree(root)
+                version_package(root)
+                package(root, 'tc_version', "from packaging.version import parse\nfrom .helper import compatibility\n"
+                        + "compatibility(parse('18.6.1'))\ndef later():\n" + textwrap.indent(body, '    ') + '\n')
+                write(root / 'tc_version/helper.py', """
+                    from packaging.version import parse
+                    def compatibility(v):
+                        if v < parse('9.0.0'):
+                            import tc_missing_scoped_dependency
+                    """)
+                write(root / 'tc_version/export.py', 'from .helper import compatibility\n')
+                result, checks, _ = self.run_probe(root, requested=['tc_version'])
+                self.assertEqual((result.returncode, checks['mgr-module-load:tc_version']),
+                                 (1, 'failed'), result.stdout + result.stderr)
+                self.assertIn('tc_missing_scoped_dependency', result.stdout)
+                self.assert_callback_missing_dependency(root, 'tc_missing_scoped_dependency')
+
+    def test_scoped_import_of_an_unrelated_export_does_not_expose_all_helpers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            module_tree(root)
+            version_package(root)
+            package(root, 'tc_version', """
+                from packaging.version import parse
+                from .helper import compatibility
+                compatibility(parse('18.6.1'))
+                def later():
+                    from .helper import unrelated
+                    compatibility(parse('18.6.1'))
+                """)
+            write(root / 'tc_version/helper.py', """
+                from packaging.version import parse
+                unrelated = object()
+                def compatibility(v):
+                    if v < parse('9.0.0'):
+                        import tc_missing_unrelated_dependency
+                """)
+            result, checks, _ = self.run_probe(root, requested=['tc_version'])
+            self.assertEqual((result.returncode, checks['mgr-module-load:tc_version']),
+                             (0, 'passed'), result.stdout + result.stderr)
+
+    def test_variadic_callees_cannot_hide_mutation_of_version_arguments(self):
+        cases = {
+            'positional': ("def mutate(*values):\n    values[0].release = (3, 6, 0)", 'mutate(v)'),
+            'keyword': ("def mutate(**values):\n    values['version'].release = (3, 6, 0)", 'mutate(version=v)'),
+            'positional tail': ("def mutate(ignored, *values):\n    values[0].release = (3, 6, 0)", 'mutate(None, v)'),
+            'keyword tail': ("def mutate(ignored, **values):\n    values['version'].release = (3, 6, 0)", 'mutate(None, version=v)'),
+            'both kinds': ("def mutate(*values, **named):\n    named['version'].release = (3, 6, 0)", 'mutate(None, version=v)'),
+            'indirect': ("def mutate(*values):\n    values[0].release = (3, 6, 0)\ndef relay(value):\n    mutate(value)", 'relay(v)'),
+        }
+        for name, (mutator, call) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                module_tree(root)
+                version_package(root)
+                package(root, 'tc_version', textwrap.dedent("""
+                    from packaging.version import parse
+                    def compatibility(v):
+                        if v < parse('9.0.0'):
+                            import tc_missing_variadic_dependency
+                    """) + '\n' + mutator + "\ndef later():\n    v = parse('18.6.1')\n    " + call
+                        + '\n    compatibility(v)\n')
+                result, checks, _ = self.run_probe(root, requested=['tc_version'])
+                self.assertEqual((result.returncode, checks['mgr-module-load:tc_version']),
+                                 (1, 'failed'), result.stdout + result.stderr)
+                self.assertIn('tc_missing_variadic_dependency', result.stdout)
+                self.assert_callback_missing_dependency(root, 'tc_missing_variadic_dependency')
+
     def test_aliases_mutation_and_shadowing_cannot_preserve_version_facts(self):
         cases = {
             'object alias': "v = parse('18.6.1')\nother = v\nother.release = (3, 6, 0)\ncompatibility(v)",
