@@ -590,12 +590,36 @@ def numeric_version(text):
     return None
 
 
+def binding_names(node):
+    """Names bound by one node, including binders without a Store context.
+    Scope traversal is the caller's responsibility. A star import returns
+    '*', which the module export inventory treats as an open namespace.
+    Pattern/type-parameter node names keep this probe usable on Python 3.9.
+    """
+    if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        return [node.id]
+    if isinstance(node, ast.Import):
+        return [alias.asname or alias.name.split('.')[0] for alias in node.names]
+    if isinstance(node, ast.ImportFrom):
+        return [alias.asname or alias.name for alias in node.names]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)):
+        return [node.name] if node.name else []
+    if isinstance(node, ast.arg):
+        return [node.arg]
+    if type(node).__name__ in ('MatchAs', 'MatchStar', 'TypeVar', 'ParamSpec', 'TypeVarTuple'):
+        return [node.name] if node.name else []
+    if type(node).__name__ == 'MatchMapping':
+        return [node.rest] if node.rest else []
+    return []
+
+
 def stored_names(nodes):
-    """Roots of bindings and attribute/item mutations, in every scope."""
+    """All bindings and roots of attribute/item mutations, in every scope."""
     found = []
     for stmt in nodes:
         for node in ast.walk(stmt):
-            if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            found.extend(binding_names(node))
+            if isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)):
                 while isinstance(node, (ast.Attribute, ast.Subscript)):
                     node = node.value
                 if isinstance(node, ast.Name):
@@ -659,11 +683,12 @@ class VersionProof:
             # Module-level rebinding invalidates exports. Lexical locals are
             # checked at each use instead, so a nested callback with the same
             # name does not replace the module's helper.
-            shadowed = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)
-                        and isinstance(n.ctx, (ast.Store, ast.Del)) and self.scope(n) is None}
+            # Imports/definitions have their own counted symbols above;
+            # every other module-level binder invalidates those symbols.
+            shadowed = {name for n in ast.walk(tree) if self.scope(n) is None
+                        and not isinstance(n, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.arg))
+                        for name in binding_names(n)}
             shadowed.update(name for n in ast.walk(tree) if isinstance(n, ast.Global) for name in n.names)
-            shadowed.update(n.name for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)
-                            and n.name and self.scope(n) is None)
             for name in list(shadowed):
                 stores = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == name
                           and isinstance(n.ctx, (ast.Store, ast.Del)) and self.scope(n) is None]
@@ -837,7 +862,7 @@ class VersionProof:
     def local_names(self, scope):
         if scope in self.local_cache:
             return self.local_cache[scope]
-        names = set()
+        names = {name for parameter in getattr(scope, 'type_params', ()) for name in binding_names(parameter)}
         if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             names.update(a.arg for a in scope.args.posonlyargs + scope.args.args + scope.args.kwonlyargs)
             if scope.args.vararg:
@@ -850,12 +875,7 @@ class VersionProof:
                 return
             if isinstance(node, ast.Lambda):
                 return
-            if isinstance(node, ast.ExceptHandler) and node.name:
-                names.add(node.name)
-            if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-                names.add(node.id)
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                names.update(a.asname or a.name.split('.')[0] for a in node.names)
+            names.update(binding_names(node))
             for child in ast.iter_child_nodes(node):
                 visit(child)
         for node in (scope.body if isinstance(scope.body, list) else [scope.body]):
@@ -881,11 +901,16 @@ class VersionProof:
         return None
 
     def scope(self, node):
-        node = self.parents.get(node)
+        child = node
+        node = self.parents.get(child)
         while node is not None:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            # Definition headers run in the enclosing scope. Only a function,
+            # lambda or class body introduces its own local bindings here.
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and child in node.body:
                 return node
-            node = self.parents.get(node)
+            if isinstance(node, ast.Lambda) and child is node.body:
+                return node
+            child, node = node, self.parents.get(node)
         return None
 
     def external_version(self, module):
@@ -1178,14 +1203,9 @@ def bound(path, cache={}):
             return
         if isinstance(node, ast.Lambda):
             return
-        if isinstance(node, ast.Import):
-            names.update(alias.asname or alias.name.split('.')[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            names.update(None if alias.name == '*' else alias.asname or alias.name for alias in node.names)
-        elif isinstance(node, ast.Name) and (isinstance(node.ctx, ast.Store) or node.id == 'globals'):
-            names.add(node.id if isinstance(node.ctx, ast.Store) else None)
-        elif isinstance(node, ast.ExceptHandler) and node.name:
-            names.add(node.name)
+        names.update(None if name == '*' else name for name in binding_names(node))
+        if isinstance(node, ast.Name) and node.id == 'globals':
+            names.add(None)
         for child in ast.iter_child_nodes(node):
             visit(child)
 
