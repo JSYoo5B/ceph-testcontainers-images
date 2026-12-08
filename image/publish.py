@@ -143,6 +143,21 @@ def verify_image(entry):
             "Uploaded image has the wrong role or extension")
 
 
+def run_identity(value):
+    """The workflow run and positive attempt that staged or promotes images."""
+    require(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*", value) is not None,
+            "Run identity must include a positive run and attempt")
+    run, attempt = value.split("-")
+    return run, int(attempt)
+
+
+def candidate_run_matches(candidate, promotion):
+    """Failed-job retries retain successful candidates from earlier attempts."""
+    run, attempt = run_identity(promotion)
+    staged_run, staged_attempt = run_identity(candidate)
+    return staged_run == run and staged_attempt <= attempt
+
+
 def stage(args):
     require((args.variant, args.architecture) in releases.cohorts(args.release),
             "The catalogue marks this cohort unavailable")
@@ -150,7 +165,7 @@ def stage(args):
     report = json.loads(report_bytes)
     validate_report(report, args.architecture, args.release, args.variant)
     require(re.fullmatch(r"[0-9a-f]{40}", args.revision) is not None, "Revision must be a full commit SHA")
-    require(re.fullmatch(r"[0-9]+-[0-9]+", args.run_id) is not None, "Run identity must include run and attempt")
+    run_identity(args.run_id)
     prepared = {}
     # Check every immutable local identity before uploading the first image.
     for role, checked in report["images"].items():
@@ -206,7 +221,8 @@ def collect_candidates(directory, revision, run_id, release):
         key = (candidate.get("variant"), candidate.get("architecture"))
         require(key not in result, "Duplicate candidate platform")
         require(candidate.get("status") == "passed" and candidate.get("revision") == revision
-                and candidate.get("run_id") == run_id, "Candidates must pass in the same CI run and revision")
+                and candidate_run_matches(candidate.get("run_id"), run_id),
+                "Candidates must pass in the same workflow run and revision, with no future attempt")
         require(candidate.get("contract") == CONTRACT, "Candidate contract differs")
         require(candidate.get("release") == release, "Candidates must be built for release " + release)
         require(set(candidate.get("images", {})) == set(active_roles(key[0])), "Incomplete candidate roles")
@@ -278,7 +294,9 @@ def promote(args):
             print("Functional (auxiliary) " + variant + "/" + architecture + ": "
                   + str(functional[variant][architecture].get("status")), flush=True)
     result = {"status": "promoting", "release": args.release, "revision": args.revision, "run_id": args.run_id,
-              "previous": previous, "functional": functional, "platforms": {}, "indexes": {}}
+              "previous": previous, "functional": functional,
+              "candidate_runs": {v: {a: candidates[(v, a)]["run_id"] for a in architectures[v]} for v in variants},
+              "platforms": {}, "indexes": {}}
     save(args.output, result)
     digests = {v: {a: {} for a in architectures[v]} for v in variants}
     for (variant, architecture), candidate in candidates.items():
@@ -507,7 +525,7 @@ def stage_extension(args):
     if args.extension == "capture":
         require(not raw_captures(args.report.parent), "The report directory holds raw captures")
     require(re.fullmatch(r"[0-9a-f]{40}", args.revision) is not None, "Revision must be a full commit SHA")
-    require(re.fullmatch(r"[0-9]+-[0-9]+", args.run_id) is not None, "Run identity must include run and attempt")
+    run_identity(args.run_id)
     checked = report["image"]
     local = json.loads(run(["docker", "image", "inspect", checked["image_id"]]))[0]
     require(local["Id"] == checked["image_id"] and local["Os"] + "/" + local["Architecture"] == checked["platform"],
@@ -548,7 +566,8 @@ def collect_extension_candidates(directory, revision, run_id, extension):
         key = (candidate.get("extension"), candidate.get("architecture"))
         require(key not in result, "Duplicate extension candidate platform")
         require(candidate.get("status") == "passed" and candidate.get("revision") == revision
-                and candidate.get("run_id") == run_id, "Candidates must pass in the same CI run and revision")
+                and candidate_run_matches(candidate.get("run_id"), run_id),
+                "Candidates must pass in the same workflow run and revision, with no future attempt")
         entry = candidate.get("image", {})
         require(key[0] == extension, "Candidate of another extension: " + repr(key[0]))
         require(entry.get("extension") == key[0] and entry.get("architecture") == key[1],
@@ -568,7 +587,9 @@ def promote_extension(args):
     names = (args.extension,)
     tags = [extension_tag(e, a) for e in names for a in (*ARCHITECTURES, None)]
     result = {"status": "promoting", "extension": args.extension, "revision": args.revision, "run_id": args.run_id,
-              "previous": {tag: previous_manifest(tag) for tag in tags}, "platforms": {}, "indexes": {}}
+              "previous": {tag: previous_manifest(tag) for tag in tags},
+              "candidate_runs": {a: candidates[(args.extension, a)]["run_id"] for a in ARCHITECTURES},
+              "platforms": {}, "indexes": {}}
     save(args.output, result)
     digests = {extension: {} for extension in names}
     for (extension, architecture), candidate in sorted(candidates.items()):

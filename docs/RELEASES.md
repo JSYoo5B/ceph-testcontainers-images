@@ -169,6 +169,10 @@ receipt carries each cohort's functional outcome:
 - a release is promoted only when every available cohort passed the
   requirement check and was staged in the same run and revision, and a cohort
   the catalogue marks unavailable is neither required nor accepted;
+- a retry may reuse successful candidates staged in earlier attempts of the
+  same workflow run and revision; candidates from other runs, revisions or
+  future attempts remain invalid. Promotion records each cohort's staging
+  run/attempt in `candidate_runs`, and the promotion's own identity in `run_id`;
 - a release with a failed cohort stays unpublished without blocking the
   promotion of the others, and the job fails when any selected release is
   incomplete.

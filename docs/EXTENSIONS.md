@@ -771,6 +771,12 @@ Each helper tag lists `linux/amd64` and `linux/arm64`; `<tag>-linux-<architectur
 
 Publication runs only from a manual run of the [checker workflow](../.github/workflows/test.yml) with `publish`; the capture, blockio, clock and insmoder helpers stage candidates only on the default branch. For each architecture, the job that built the helper and passed its publication gate uploads that exact image under a `ci-<run>-<attempt>-` candidate tag. Every gate includes the helper's quick check: each check that its contract names (`QUICK_CHECKS` in [image/extension_check.py](../image/extension_check.py)) must be recorded exactly once and pass. A probe that reports completion without one of them is incomplete, and a report without one is refused before any upload. The clock helper runs no probe; the checker records its file checks under the same rule. Promotion requires the candidates of both architectures from the same run and revision, verifies their configuration, platform, layers and extension label, points the platform tags and then the index at those digests, and checks that the index lists exactly the two tested digests. A platform whose check failed uploads no candidate, so nothing is promoted. [published-extension.yml](../.github/workflows/published-extension.yml) then pulls each platform by the digest that the promotion recorded in the same run and runs the same gate check again. The weekly published image health workflow runs `python3 image/publish.py extension-health`, which fails when a helper tag no longer lists both platform images.
 
+A failed-job retry can retain a passed architecture candidate from an earlier
+attempt of the same workflow run and revision. Candidates from another run,
+another revision or a future attempt are refused. The promotion records each
+architecture's staging run/attempt in `candidate_runs` alongside its own
+`run_id`; the immutable image verification and per-helper gate are unchanged.
+
 ### Selecting a helper
 
 Consumers select a helper by its tag. A compatible rebuild, for example one with updated Debian packages or a packaging correction, is published again under the same tag, so a consumer that selects the tag receives it with no change of its own. This repository does not recommend selecting a helper by digest and keeps no record of helper digests for consumers to read; a consumer that pins one does so on its own responsibility and does not receive later fixes.

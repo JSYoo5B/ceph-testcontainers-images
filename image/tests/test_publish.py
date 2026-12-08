@@ -272,11 +272,42 @@ class PublicationTests(unittest.TestCase):
             publish.verify_image(entry)
         run.assert_not_called()
 
+    def test_retry_accepts_only_current_or_earlier_attempts_of_the_same_run(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            candidates(root)
+            path = root / "official-arm64/candidate.json"
+            value = json.loads(path.read_text())
+            value["run_id"] = "123-3"
+            publish.save(path, value)
+            found = publish.collect_candidates(root, "a" * 40, "123-3", RELEASE)
+            self.assertEqual({v["run_id"] for v in found.values()}, {"123-1", "123-3"})
+            for identity in ("124-1", "123-4", "123-0", "123-01", "123", None, 123):
+                with self.subTest(identity=identity):
+                    value["run_id"] = identity
+                    publish.save(path, value)
+                    with self.assertRaises(publish.PublishError):
+                        publish.collect_candidates(root, "a" * 40, "123-3", RELEASE)
+
+            value["run_id"] = "123-3"
+            publish.save(path, value)
+            publish.save(root / "duplicate/candidate.json", value)
+            with self.assertRaisesRegex(publish.PublishError, "Duplicate candidate"):
+                publish.collect_candidates(root, "a" * 40, "123-3", RELEASE)
+
+    def test_run_identities_reject_malformed_and_nonpositive_attempts(self):
+        for identity in ("0-1", "123-0", "123-01", "0123-1", "123--1", "123-1-2", "123", "123-x", None, 123):
+            with self.subTest(identity=identity), self.assertRaises(publish.PublishError):
+                publish.run_identity(identity)
+        self.assertEqual(publish.run_identity("123-12"), ("123", 12))
+        self.assertTrue(publish.candidate_run_matches("123-9", "123-10"))
+        self.assertFalse(publish.candidate_run_matches("123-10", "123-9"))
+
     def test_incomplete_wrong_run_and_wrong_revision_candidates_cannot_promote(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); candidates(root)
             self.assertEqual(len(publish.collect_candidates(root, "a" * 40, "123-1", RELEASE)), 6)
-            for revision, run_id, release in (("b" * 40, "123-1", RELEASE), ("a" * 40, "123-2", RELEASE),
+            for revision, run_id, release in (("b" * 40, "123-1", RELEASE), ("a" * 40, "124-1", RELEASE),
                                               ("a" * 40, "123-1", "19.2.5")):
                 with self.assertRaises(publish.PublishError):
                     publish.collect_candidates(root, revision, run_id, release)
@@ -289,6 +320,9 @@ class PublicationTests(unittest.TestCase):
     def test_promotion_uses_only_verified_digests_for_all_role_tags(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); candidates(root / "candidates")
+            retried = root / "candidates/official-arm64/candidate.json"
+            candidate = json.loads(retried.read_text()); candidate["run_id"] = "123-3"
+            publish.save(retried, candidate)
             observed = {}; calls = []
             def run(command):
                 calls.append(command)
@@ -306,7 +340,7 @@ class PublicationTests(unittest.TestCase):
                                      ("official-amd64", {"status": "passed", "runs": {}}), ("debian-amd64", "garbage")):
                 path = root / "candidates" / name / "candidate.json"
                 value = json.loads(path.read_text()); value["functional"] = functional; publish.save(path, value)
-            args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-1", release=RELEASE,
+            args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-3", release=RELEASE,
                                    output=root / "promotion.json", github_output=root / "outputs")
             with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                     mock.patch.object(publish, "raw_manifest", side_effect=raw), mock.patch.object(publish, "verify_image") as verify, \
@@ -318,6 +352,8 @@ class PublicationTests(unittest.TestCase):
             self.assertTrue(all(all('@sha256:' in ref for ref in refs) for refs in observed.values()))
             saved = json.loads(args.output.read_text())
             self.assertEqual((saved["status"], len(saved["platforms"]), len(saved["indexes"])), ("passed", 38, 19))
+            self.assertEqual(saved["run_id"], "123-3")
+            self.assertEqual(saved["candidate_runs"]["official"], {"amd64": "123-1", "arm64": "123-3"})
             self.assertIn(publish.release_tag(RELEASE, "official", "mgr-modules"), saved["indexes"])
             self.assertNotIn(publish.release_tag(RELEASE, "debian", "mgr-modules"), saved["indexes"])
             # A failing functional outcome promotes and is carried into the receipt.
