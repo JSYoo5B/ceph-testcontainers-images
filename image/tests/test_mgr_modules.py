@@ -298,6 +298,39 @@ class MGRModuleProbeTests(unittest.TestCase):
                 self.assertIn('tc_missing_header_dependency', result.stdout)
                 self.assert_callback_missing_dependency(root, 'tc_missing_header_dependency')
 
+    def test_nested_definition_headers_rebind_enclosing_local_parser(self):
+        headers = (
+            "def header(value=(parse := low)):\n    pass",
+            "async def header(value=(parse := low)):\n    pass",
+            "header = lambda value=(parse := low): None",
+            "class Header((parse := low) and object):\n    pass",
+            "@(parse := low)\ndef header():\n    pass",
+        )
+        cases = [(header, False) for header in headers]
+        # A nested body's local name must not leak out to the caller scope.
+        cases.extend((
+            ("def header():\n    parse = low", True),
+            ("def header(parse):\n    pass", True),
+            ("header = lambda parse: None", True),
+            ("class Header:\n    parse = low", True),
+        ))
+        for header, passed in cases:
+            with self.subTest(header), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                module_tree(root)
+                version_package(root)
+                package(root, 'tc_version', "from packaging.version import parse, Version\n"
+                        + "def low(text):\n    return Version('3.6.0')\ndef later():\n"
+                        + textwrap.indent(header, '    ')
+                        + "\n    if parse('18.6.1') < Version('9.0.0'):\n"
+                        + "        import tc_missing_nested_header_dependency\n")
+                result, checks, _ = self.run_probe(root, requested=['tc_version'])
+                self.assertEqual((result.returncode, checks['mgr-module-load:tc_version']),
+                                 (0, 'passed') if passed else (1, 'failed'), result.stdout + result.stderr)
+                if not passed:
+                    self.assertIn('tc_missing_nested_header_dependency', result.stdout)
+                    self.assert_callback_missing_dependency(root, 'tc_missing_nested_header_dependency')
+
     def test_exception_target_rebinding_keeps_unknown_fallback_dependencies(self):
         result, checks, _ = self.version_probe("""
             from packaging.version import parse

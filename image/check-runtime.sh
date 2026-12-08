@@ -869,17 +869,15 @@ class VersionProof:
                 names.add(scope.args.vararg.arg)
             if scope.args.kwarg:
                 names.add(scope.args.kwarg.arg)
-        def visit(node):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                names.add(node.name)
-                return
-            if isinstance(node, ast.Lambda):
-                return
-            names.update(binding_names(node))
-            for child in ast.iter_child_nodes(node):
-                visit(child)
-        for node in (scope.body if isinstance(scope.body, list) else [scope.body]):
-            visit(node)
+        # Headers of nested definitions bind in this scope, while their
+        # bodies and formal parameters do not. Use the same scope map as
+        # resolution instead of pruning whole definition subtrees.
+        for statement in (scope.body if isinstance(scope.body, list) else [scope.body]):
+            for node in ast.walk(statement):
+                if isinstance(node, ast.arg) or type(node).__name__ in ('TypeVar', 'ParamSpec', 'TypeVarTuple'):
+                    continue
+                if self.scope(node) is scope:
+                    names.update(binding_names(node))
         self.local_cache[scope] = names
         return names
 
