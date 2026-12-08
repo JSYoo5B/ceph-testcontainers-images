@@ -204,7 +204,7 @@ class BlockioPublicationTests(unittest.TestCase):
             extension_candidates(root / "two", extension="blockio")
             self.assertEqual(set(publish.collect_extension_candidates(root / "two", "a" * 40, "123-1", "blockio")),
                              {("blockio", "amd64"), ("blockio", "arm64")})
-            for revision, run_id in (("b" * 40, "123-1"), ("a" * 40, "123-2")):
+            for revision, run_id in (("b" * 40, "123-1"), ("a" * 40, "124-1")):
                 with self.subTest(revision=revision, run_id=run_id), self.assertRaises(publish.PublishError):
                     publish.collect_extension_candidates(root / "two", revision, run_id, "blockio")
             extension_candidates(root / "mixed", extension="blockio")
@@ -466,6 +466,29 @@ class ExtensionPublicationTests(unittest.TestCase):
                 mock.patch.object(publish, "run", return_value=json.dumps(image)), self.assertRaises(publish.PublishError):
             publish.verify_image(entry)
 
+    def test_extension_retry_keeps_validated_platforms_from_earlier_attempts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            extension_candidates(root)
+            path = root / "netem-arm64/extension-candidate.json"
+            value = json.loads(path.read_text())
+            value["run_id"] = "123-3"
+            publish.save(path, value)
+            found = publish.collect_extension_candidates(root, "a" * 40, "123-3", "netem")
+            self.assertEqual({v["run_id"] for v in found.values()}, {"123-1", "123-3"})
+            for identity in ("124-1", "123-4", "123-0", "123-01", "123", None, 123):
+                with self.subTest(identity=identity):
+                    value["run_id"] = identity
+                    publish.save(path, value)
+                    with self.assertRaises(publish.PublishError):
+                        publish.collect_extension_candidates(root, "a" * 40, "123-3", "netem")
+
+            value["run_id"] = "123-3"
+            publish.save(path, value)
+            publish.save(root / "duplicate/extension-candidate.json", value)
+            with self.assertRaisesRegex(publish.PublishError, "Duplicate extension candidate"):
+                publish.collect_extension_candidates(root, "a" * 40, "123-3", "netem")
+
     def test_extension_promotion_needs_both_platforms_from_one_run(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -475,11 +498,14 @@ class ExtensionPublicationTests(unittest.TestCase):
                 publish.collect_extension_candidates(root / "one", "a" * 40, "123-1", "netem")
             self.assertEqual(len(publish.collect_extension_candidates(root / "two", "a" * 40, "123-1", "netem")), 2)
             with self.assertRaises(publish.PublishError):
-                publish.collect_extension_candidates(root / "two", "a" * 40, "123-2", "netem")
+                publish.collect_extension_candidates(root / "two", "a" * 40, "124-1", "netem")
 
     def test_extension_promotion_uses_only_verified_digests(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); extension_candidates(root / "candidates")
+            retried = root / "candidates/netem-arm64/extension-candidate.json"
+            candidate = json.loads(retried.read_text()); candidate["run_id"] = "123-3"
+            publish.save(retried, candidate)
             observed = {}
             def run(command):
                 observed[command[command.index("--tag") + 1]] = command[command.index("--tag") + 2:]
@@ -491,13 +517,16 @@ class ExtensionPublicationTests(unittest.TestCase):
                 return {"manifests": [{"platform": {"os": "linux", "architecture": architecture},
                                        "digest": reference.split("@", 1)[1]}
                                       for architecture, reference in zip(publish.ARCHITECTURES, observed[tag])]}
-            args = SimpleNamespace(extension="netem", candidates=root / "candidates", revision="a" * 40, run_id="123-1",
+            args = SimpleNamespace(extension="netem", candidates=root / "candidates", revision="a" * 40, run_id="123-3",
                                    output=root / "promotion.json", github_output=root / "outputs")
             with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                     mock.patch.object(publish, "raw_manifest", side_effect=raw), \
                     mock.patch.object(publish, "previous_manifest", return_value=None), \
                     mock.patch.object(publish, "verify_image") as verify:
                 publish.promote_extension(args)
+            saved = json.loads(args.output.read_text())
+            self.assertEqual(saved["run_id"], "123-3")
+            self.assertEqual(saved["candidate_runs"], {"amd64": "123-1", "arm64": "123-3"})
             self.assertEqual(verify.call_count, 2)
             self.assertEqual(set(observed), {publish.extension_tag("netem"), publish.extension_tag("netem", "amd64"),
                                              publish.extension_tag("netem", "arm64")})
