@@ -439,7 +439,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 
 # Observed with `ceph mgr module ls` on a MON of each catalogued release
 # (Squid 19.2.5, Tentacle 20.2.4 and Umbrella 21.2.0), keyed by major release.
@@ -585,41 +584,422 @@ def version_gate(test):
     return COMPARE[type(test.ops[0])](tuple(sys.version_info), bound)
 
 
-def package_version(node, versions, parsers):
-    """A known plain numeric Version argument or literal parser result."""
-    if isinstance(node, ast.Name):
-        return versions.get(node.id)
-    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in parsers \
-            and len(node.args) == 1 and not node.keywords:
-        try:
-            text = ast.literal_eval(node.args[0])
-        except (ValueError, TypeError):
-            return None
-        if isinstance(text, str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', text):
-            return tuple(int(part) for part in text.split('.'))
+def numeric_version(text):
+    if isinstance(text, str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', text):
+        return tuple(int(part) for part in text.split('.'))
     return None
 
 
-def package_version_gate(test, versions, parsers):
-    """Compare only observed, unmodified plain Version values. Unknown
-    expressions retain both branches of the import closure."""
-    if not isinstance(test, ast.Compare) or any(type(op) not in COMPARE for op in test.ops):
-        return None
-    values = [package_version(item, versions, parsers) for item in [test.left] + test.comparators]
-    if any(item is None for item in values):
-        return None
-    def compare(left, op, right):
-        width = max(len(left), len(right))
-        return COMPARE[type(op)](left + (0,) * (width-len(left)), right + (0,) * (width-len(right)))
-    return all(compare(left, op, right) for left, op, right in zip(values, test.ops, values[1:]))
+def stored_names(nodes):
+    """Roots of bindings and attribute/item mutations, in every scope."""
+    found = []
+    for stmt in nodes:
+        for node in ast.walk(stmt):
+            if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                while isinstance(node, (ast.Attribute, ast.Subscript)):
+                    node = node.value
+                if isinstance(node, ast.Name):
+                    found.append(node.id)
+    return found
 
 
-def gated(node, versions=None, parsers=()):
+class VersionProof:
+    """Bounded source provenance, never execution coverage. Only literal
+    numeric strings and an isolated installed package's __version__ can
+    originate facts. Direct calls and one-time local assignments carry them.
+    Every syntactic caller in the runtime tree constrains a function; an
+    escaped helper, unknown expression, mutation or recursive proof cannot
+    specialize it. Methods/nested functions/lambdas are callers too, but
+    their parameters are unknown. This is intentionally not a Python evaluator.
+    """
+    def __init__(self):
+        self.trees, self.functions, self.symbols, self.parents = {}, {}, {}, {}
+        self.calls, self.escaped, self.cache, self.installed = {}, set(), {}, {}
+        self.local_cache = {}
+        self.complete = True
+        self.forbidden_packages = set()
+        for path in root.rglob('*.py'):
+            parts = path.relative_to(root).parts
+            if any(part in ('tests', 'test', '__pycache__') for part in parts[:-1]) \
+                    or path.name.startswith('test_') or path.name == 'conftest.py':
+                continue
+            try:
+                tree = ast.parse(path.read_bytes(), str(path))
+            except (SyntaxError, OSError):
+                self.complete = False
+                continue
+            self.trees[path] = tree
+            self.parents.update({child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)})
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    self.functions[(path, node.name)] = node
+                    if node.decorator_list:
+                        self.escaped.add((path, node.name))
+        for path, tree in self.trees.items():
+            symbols = {name: ('function', (p, name)) for (p, name) in self.functions if p == path}
+            counts = {}
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and self.scope(node) is None:
+                    counts[node.name] = counts.get(node.name, 0) + 1
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.Import, ast.ImportFrom)) or self.scope(node) is not None:
+                    continue
+                for alias in node.names:
+                    name = alias.asname or alias.name.split('.')[0]
+                    counts[name] = counts.get(name, 0) + 1
+                    if isinstance(node, ast.Import):
+                        symbols[name] = ('module', alias.name if alias.asname else alias.name.split('.')[0])
+                    else:
+                        module = self.module_name(path, node.level, node.module)
+                        if (module, alias.name) in (('pkg_resources', 'parse_version'),
+                                ('packaging.version', 'parse'), ('packaging.version', 'Version')):
+                            symbols[name] = ('parser', None)
+                        else:
+                            symbols[name] = ('member', (module, alias.name))
+            # Module-level rebinding invalidates exports. Lexical locals are
+            # checked at each use instead, so a nested callback with the same
+            # name does not replace the module's helper.
+            shadowed = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)
+                        and isinstance(n.ctx, (ast.Store, ast.Del)) and self.scope(n) is None}
+            shadowed.update(name for n in ast.walk(tree) if isinstance(n, ast.Global) for name in n.names)
+            shadowed.update(n.name for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)
+                            and n.name and self.scope(n) is None)
+            for name in list(shadowed):
+                stores = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == name
+                          and isinstance(n.ctx, (ast.Store, ast.Del)) and self.scope(n) is None]
+                if symbols.get(name, (None,))[0] == 'module' and stores and all(self.import_fallback(n, name) for n in stores):
+                    symbols[name] = ('optional_module', symbols[name][1])
+                    shadowed.remove(name)
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Attribute) and n.attr == '__version__' and isinstance(n.ctx, (ast.Store, ast.Del)):
+                    if isinstance(n.value, ast.Name) and symbols.get(n.value.id, (None,))[0] in ('module', 'optional_module'):
+                        self.forbidden_packages.add(symbols[n.value.id][1])
+            self.symbols[path] = {name: value for name, value in symbols.items()
+                                  if counts[name] == 1 and name not in shadowed}
+        for path, tree in self.trees.items():
+            # Imports inside callbacks can mutate the same installed package
+            # used by another file. Audit these explicit package aliases too,
+            # even though local imports are not supported as provenance edges.
+            aliases = {}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        aliases.setdefault(alias.asname or alias.name.split('.')[0], set()).add(
+                            alias.name if alias.asname else alias.name.split('.')[0])
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Name) or node.id not in aliases or not isinstance(node.ctx, ast.Load):
+                    continue
+                parent = self.parents.get(node)
+                safe = isinstance(parent, ast.Attribute) and parent.value is node and parent.attr not in (
+                    '__dict__', '__getattribute__', '__class__') and not (
+                    parent.attr == '__version__' and isinstance(parent.ctx, (ast.Store, ast.Del)))
+                safe = safe or isinstance(parent, ast.Compare) and all(isinstance(op, (ast.Is, ast.IsNot)) for op in parent.ops)
+                if not safe:
+                    self.forbidden_packages.update(aliases[node.id])
+        for path, tree in self.trees.items():
+            if bound(path) is None:
+                # Dynamic namespace access or star imports destroy a closed
+                # set of bindings in this file, including imported helpers.
+                self.escaped.update(key for key in self.functions if key[0] == path)
+                for name, symbol in list(self.symbols[path].items()):
+                    target = self.member(*symbol[1]) if symbol[0] == 'member' else symbol
+                    if target and target[0] == 'function':
+                        self.escaped.add(target[1])
+                    elif target and target[0] in ('module', 'optional_module'):
+                        self.escaped.update(key for key in self.functions if self.file_module(key[0]) == target[1]
+                                            or self.file_module(key[0]).startswith(target[1] + '.'))
+                        self.forbidden_packages.add(target[1])
+                    if symbol[0] == 'parser':
+                        self.symbols[path].pop(name)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom) and any(a.name == '*' for a in node.names):
+                        module = self.module_name(path, node.level, node.module)
+                        self.escaped.update(key for key in self.functions if self.file_module(key[0]) == module
+                                            or self.file_module(key[0]).startswith(module + '.'))
+        for path, tree in self.trees.items():
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    target = self.resolve(path, node.func)
+                    if target and target[0] == 'function':
+                        self.calls.setdefault(target[1], []).append((path, self.scope(node), node))
+                if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+                    parent = self.parents.get(node)
+                    if isinstance(parent, ast.Attribute) and parent.value is node:
+                        receiver = self.resolve(path, node)
+                        if receiver and receiver[0] == 'function':
+                            self.escaped.add(receiver[1])
+                        if receiver and receiver[0] == 'module' and parent.attr in ('__dict__', '__getattribute__', '__class__'):
+                            if self.internal_path(receiver[1]):
+                                self.escaped.update(key for key in self.functions if self.file_module(key[0]) == receiver[1]
+                                                    or self.file_module(key[0]).startswith(receiver[1] + '.'))
+                            else:
+                                self.forbidden_packages.add(receiver[1])
+                        continue  # Resolve the complete attribute instead.
+                    if isinstance(parent, ast.Compare) and all(isinstance(op, (ast.Is, ast.IsNot)) for op in parent.ops):
+                        continue  # An identity check neither aliases nor mutates a module/helper.
+                    target = self.resolve(path, node)
+                    if target and target[0] == 'function' and not (isinstance(parent, ast.Call) and parent.func is node):
+                        self.escaped.add(target[1])
+                    elif target and target[0] == 'module' and not self.internal_path(target[1]):
+                        self.forbidden_packages.add(target[1])
+                    elif target and target[0] == 'module' and self.internal_path(target[1]):
+                        # Passing/storing an internal module can expose any of
+                        # its helpers through an unknown alias/getattr later.
+                        self.escaped.update(key for key in self.functions if self.file_module(key[0]) == target[1] or self.file_module(key[0]).startswith(target[1] + '.'))
+            # A function whose name was rebound cannot be proved by call sites.
+            for key in self.functions:
+                if key[0] == path and self.symbols[path].get(key[1]) != ('function', key):
+                    self.escaped.add(key)
+
+    def file_module(self, path):
+        parts = list(path.relative_to(root).with_suffix('').parts)
+        if parts[-1] == '__init__':
+            parts.pop()
+        return '.'.join(parts)
+
+    def module_name(self, path, level, module):
+        if not level:
+            return module or ''
+        package = list(path.relative_to(root).parent.parts)
+        if level > len(package):
+            return ''
+        return '.'.join(package[:len(package)-level+1] + ((module or '').split('.') if module else []))
+
+    def internal_path(self, module):
+        path = root.joinpath(*module.split('.'))
+        for candidate in (path.with_suffix('.py'), path / '__init__.py'):
+            if candidate in self.trees:
+                return candidate
+        return None
+
+    def member(self, module, name, seen=()):
+        path = self.internal_path(module)
+        if not path:
+            return ('module', module + '.' + name) if internal(module.split('.')[0]) else None
+        key = (path, name)
+        if key in seen:
+            return None
+        value = self.symbols.get(path, {}).get(name)
+        if value and value[0] == 'member':
+            return self.member(*value[1], seen + (key,))
+        if value is None and self.internal_path(module + '.' + name):
+            return ('module', module + '.' + name)
+        return value
+
+    def import_fallback(self, node, name):
+        assignment = self.parents.get(node)
+        handler = self.parents.get(assignment)
+        guarded = self.parents.get(handler)
+        return (isinstance(assignment, ast.Assign) and len(assignment.targets) == 1
+                and isinstance(assignment.value, ast.Constant) and assignment.value.value is None
+                and isinstance(handler, ast.ExceptHandler) and isinstance(handler.type, ast.Name)
+                and handler.type.id == 'ImportError' and isinstance(guarded, TRY)
+                and any(isinstance(n, ast.Import) and any((a.asname or a.name.split('.')[0]) == name for a in n.names)
+                        for stmt in guarded.body for n in ast.walk(stmt)))
+
+    def nonnull_guard(self, node, name):
+        child = node
+        parent = self.parents.get(child)
+        while parent is not None:
+            if isinstance(parent, ast.If) and child in parent.body:
+                test = parent.test
+                if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.IsNot) \
+                        and isinstance(test.left, ast.Name) and test.left.id == name \
+                        and isinstance(test.comparators[0], ast.Constant) and test.comparators[0].value is None:
+                    return True
+            child, parent = parent, self.parents.get(parent)
+        return False
+
+    def local_names(self, scope):
+        if scope in self.local_cache:
+            return self.local_cache[scope]
+        names = set()
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            names.update(a.arg for a in scope.args.posonlyargs + scope.args.args + scope.args.kwonlyargs)
+            if scope.args.vararg:
+                names.add(scope.args.vararg.arg)
+            if scope.args.kwarg:
+                names.add(scope.args.kwarg.arg)
+        def visit(node):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(node.name)
+                return
+            if isinstance(node, ast.Lambda):
+                return
+            if isinstance(node, ast.ExceptHandler) and node.name:
+                names.add(node.name)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                names.add(node.id)
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names.update(a.asname or a.name.split('.')[0] for a in node.names)
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+        for node in (scope.body if isinstance(scope.body, list) else [scope.body]):
+            visit(node)
+        self.local_cache[scope] = names
+        return names
+
+    def resolve(self, path, node):
+        if isinstance(node, ast.Name):
+            scope = self.scope(node)
+            while scope is not None:
+                if node.id in self.local_names(scope):
+                    return None
+                scope = self.scope(scope)
+            value = self.symbols.get(path, {}).get(node.id)
+            if value and value[0] == 'optional_module':
+                return ('module', value[1]) if self.nonnull_guard(node, node.id) else None
+            return self.member(*value[1]) if value and value[0] == 'member' else value
+        if isinstance(node, ast.Attribute):
+            value = self.resolve(path, node.value)
+            if value and value[0] == 'module':
+                return self.member(value[1], node.attr)
+        return None
+
+    def scope(self, node):
+        node = self.parents.get(node)
+        while node is not None:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                return node
+            node = self.parents.get(node)
+        return None
+
+    def external_version(self, module):
+        if module in self.forbidden_packages:
+            return None
+        if module in self.installed:
+            return self.installed[module]
+        self.installed[module] = None
+        if not re.fullmatch(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', module) or internal(module.split('.')[0]):
+            return None
+        # A separate interpreter verifies installation; module load output,
+        # crashes, timeout and malformed responses cannot become a fact.
+        program = ('import importlib,json,os,sys\n'
+                   'channel=os.fdopen(int(sys.argv[1]),"w")\n'
+                   'json.dump(getattr(importlib.import_module(sys.argv[2]),"__version__",None),channel)\n'
+                   'channel.close()\n')
+        with tempfile.TemporaryFile() as channel:
+            try:
+                output = subprocess.run([sys.executable, '-I', '-B', '-c', program, str(channel.fileno()), module],
+                        cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=10, pass_fds=(channel.fileno(),))
+                channel.seek(0)
+                value = numeric_version(json.loads(channel.read())) if output.returncode == 0 else None
+            except (subprocess.TimeoutExpired, ValueError):
+                value = None
+        self.installed[module] = value
+        return value
+
+    def exposed_names(self, path, scope, seen=()):
+        """Reject aliases and inputs that may be mutated by their consumers.
+        Project a known helper's unsafe parameters onto its actual arguments;
+        an unknown callable/receiver may mutate every value it receives.
+        """
+        parameters = {a.arg for a in scope.args.posonlyargs + scope.args.args + scope.args.kwonlyargs} \
+                     if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) else set()
+        if scope in seen:
+            return parameters
+        exposed = set()
+        for node in ast.walk(scope):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                parent = self.parents.get(node)
+                if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.Return, ast.Yield,
+                                       ast.List, ast.Tuple, ast.Set, ast.Dict, ast.Attribute, ast.Subscript)):
+                    exposed.add(node.id)
+            if not isinstance(node, ast.Call):
+                continue
+            target = self.resolve(path, node.func)
+            if target == ('parser', None):
+                continue
+            expressions = [node.func] + list(node.args) + [kw.value for kw in node.keywords]
+            if target and target[0] == 'function' and target[1] not in self.escaped:
+                called = self.functions[target[1]]
+                unsafe = set(stored_names(called.body)) | self.exposed_names(target[1][0], called, seen + (scope,))
+                positional = called.args.posonlyargs + called.args.args
+                supplied = {a.arg: value for a, value in zip(positional, node.args)}
+                supplied.update({kw.arg: kw.value for kw in node.keywords if kw.arg is not None})
+                if not any(isinstance(a, ast.Starred) for a in node.args) and not any(kw.arg is None for kw in node.keywords):
+                    expressions = [value for name, value in supplied.items() if name in unsafe]
+            for expression in expressions:
+                exposed.update(n.id for n in ast.walk(expression) if isinstance(n, ast.Name))
+        return exposed
+
+    def arguments(self, key, seen):
+        if not self.complete or key in seen or key in self.escaped:
+            return {}
+        if key in self.cache:
+            return self.cache[key]
+        function = self.functions[key]
+        names = [arg.arg for arg in function.args.posonlyargs + function.args.args + function.args.kwonlyargs]
+        incoming = {name: set() for name in names}
+        for path, scope, call in self.calls.get(key, []):
+            positional = function.args.posonlyargs + function.args.args
+            supplied = {arg.arg: value for arg, value in zip(positional, call.args)}
+            supplied.update({kw.arg: kw.value for kw in call.keywords if kw.arg is not None})
+            unknown = any(isinstance(arg, ast.Starred) for arg in call.args) or any(kw.arg is None for kw in call.keywords)
+            for name in names:
+                value = None if unknown or name not in supplied else self.value(path, scope, supplied[name], seen + (key,))
+                incoming[name].add(value)
+        changed = set(stored_names(function.body))
+        changed.update(self.exposed_names(key[0], function))
+        result = {name: next(iter(values)) for name, values in incoming.items()
+                  if name not in changed and len(values) == 1 and None not in values}
+        # Do not cache a recursion-dependent partial proof.
+        if not seen:
+            self.cache[key] = result
+        return result
+
+    def value(self, path, scope, node, seen=()):
+        if isinstance(node, ast.Constant):
+            value = numeric_version(node.value)
+            return ('text', value) if value is not None else None
+        if isinstance(node, ast.Name) and isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            key = (path, scope.name)
+            if self.functions.get(key) is scope:
+                arguments = self.arguments(key, seen)
+                if node.id in arguments:
+                    return arguments[node.id]
+            # Only a direct, single assignment before this use can carry a
+            # fact. Branch assignments, writes through attrs/items, and closures
+            # remain unknown. This derives the value from its input each time.
+            if stored_names(scope.body).count(node.id) == 1 and node.id not in self.exposed_names(path, scope):
+                for stmt in scope.body:
+                    if isinstance(stmt, ast.Assign) and stmt.lineno < node.lineno and len(stmt.targets) == 1 \
+                            and isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id == node.id:
+                        return self.value(path, scope, stmt.value, seen)
+        if isinstance(node, ast.Call) and self.resolve(path, node.func) == ('parser', None) \
+                and len(node.args) == 1 and not node.keywords:
+            argument = self.value(path, scope, node.args[0], seen)
+            if argument and argument[0] == 'text':
+                return ('version', argument[1])
+        if isinstance(node, ast.Attribute) and node.attr == '__version__':
+            owner = self.resolve(path, node.value)
+            if owner and owner[0] == 'module':
+                value = self.external_version(owner[1])
+                return ('text', value) if value is not None else None
+        return None
+
+    def gate(self, path, node):
+        test = node.test
+        if not isinstance(test, ast.Compare) or any(type(op) not in COMPARE for op in test.ops):
+            return None
+        scope = self.scope(node)
+        values = [self.value(path, scope, expression) for expression in [test.left] + test.comparators]
+        if any(value is None or value[0] != 'version' for value in values):
+            return None
+        versions = [value[1] for value in values]
+        def compare(left, op, right):
+            width = max(len(left), len(right))
+            return COMPARE[type(op)](left + (0,) * (width-len(left)), right + (0,) * (width-len(right)))
+        return all(compare(left, op, right) for left, op, right in zip(versions, test.ops, versions[1:]))
+
+
+def gated(node, package_taken=None):
     """Which branches of an if are type-checking or environment-gated hooks
     (UNITTEST, COVERAGE_ENABLED), or Python-version branches this interpreter
     never takes: (body, orelse)."""
     test = node.test
-    taken = package_version_gate(test, versions or {}, parsers)
+    taken = package_taken
     if taken is None:
         taken = version_gate(test)
     if taken is not None:
@@ -657,125 +1037,29 @@ def requirements(path):
         where = '%s:%d' % (path.relative_to(root), handler.lineno)
         return kind, where + (': the handler re-raises' if kind == RERAISE else ': the handler raises ' + kind)
 
-    tree = ast.parse(path.read_bytes(), str(path))
-    observed = VERSION_ARGUMENTS.get(str(path.relative_to(root)), {})
-    definitions = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    functions = {node.name: node for node in tree.body if node in definitions}
-
-    def writes(nodes):
-        """Names rebound or whose attributes/items can change."""
-        found = []
-        for stmt in nodes:
-            for node in ast.walk(stmt):
-                if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)):
-                    while isinstance(node, (ast.Attribute, ast.Subscript)):
-                        node = node.value
-                    if isinstance(node, ast.Name):
-                        found.append(node.id)
-        return found
-
-    # A parser alias must still mean the imported parser in every scope.
-    parsers = {alias.asname or alias.name for node in tree.body if isinstance(node, ast.ImportFrom)
-               for alias in node.names if (node.module, alias.name) in
-               (('pkg_resources', 'parse_version'), ('packaging.version', 'parse'), ('packaging.version', 'Version'))}
-    imports = [alias.asname or alias.name.split('.')[0] for node in ast.walk(tree)
-               if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names]
-    shadowed = set(writes(tree.body)) | {node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)}
-    shadowed.update(node.name for node in definitions)
-    shadowed.update(node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef))
-    parsers = {name for name in parsers if name not in shadowed and imports.count(name) == 1}
-    observations, parameters, immutable, locals_after = {}, {}, {}, {}
-    for node in definitions:
-        args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
-        parameters[node.lineno] = [arg.arg for arg in args]
-        stored = writes(node.body)
-        immutable[node.lineno] = set(parameters[node.lineno])-set(stored)
-        facts = observed.get('%d:%s' % (node.lineno, node.name), {})
-        observations[node.lineno] = facts
-        # A local Version is useful only after its one direct parser
-        # assignment; branch-local assignments and later mutations are not
-        # resolved. The argument to the parser came from the actual load.
-        local = {}
-        for stmt in node.body:
-            if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name) \
-                    and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name) \
-                    and stmt.value.func.id in parsers:
-                name = stmt.targets[0].id
-                values = facts.get(name, set())
-                if stored.count(name) == 1 and len(values) == 1 and None not in values:
-                    local[stmt.lineno] = (name, next(iter(values)))
-        locals_after[node.lineno] = local
-    bindings = {node.lineno: {name: next(iter(values)) for name, values in observations[node.lineno].items()
-                             if name in immutable[node.lineno] and len(values) == 1 and None not in values}
-                for node in definitions}
-
-    # Same-file helpers can receive an observed version. All syntactic
-    # call sites constrain that inference, including module-level and keyword
-    # calls; an unknown/mixed input invalidates an observed binding too.
-    for _ in range(len(functions) * 2 + 1):
-        incoming = {}
-        def calls(node, environment):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-                return
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in functions:
-                target = functions[node.func.id]
-                positional = target.args.posonlyargs + target.args.args
-                supplied = {arg.arg: value for arg, value in zip(positional, node.args)}
-                supplied.update({kw.arg: kw.value for kw in node.keywords if kw.arg is not None})
-                unknown = any(isinstance(arg, ast.Starred) for arg in node.args) or any(kw.arg is None for kw in node.keywords)
-                for name in parameters[target.lineno]:
-                    value = None if unknown or name not in supplied else package_version(supplied[name], environment, parsers)
-                    incoming.setdefault((target.lineno, name), set()).add(value)
-            for child in ast.iter_child_nodes(node):
-                calls(child, environment)
-        def body_calls(nodes, environment, local):
-            environment = dict(environment)
-            for stmt in nodes:
-                calls(stmt, environment)
-                if stmt.lineno in local:
-                    name, value = local[stmt.lineno]
-                    environment[name] = value
-        body_calls(tree.body, {}, {})
-        for function in functions.values():
-            body_calls(function.body, bindings[function.lineno], locals_after[function.lineno])
-        updated = {line: dict(values) for line, values in bindings.items()}
-        for (line, name), values in incoming.items():
-            facts = observations[line].get(name, set())
-            if name not in immutable[line] or None in values or len(values) != 1 \
-                    or (facts and (None in facts or len(facts) != 1 or facts != values)):
-                updated[line].pop(name, None)
-            elif not facts or facts == values:
-                updated[line][name] = next(iter(values))
-        if updated == bindings:
-            break
-        bindings = updated
-
-    def block(nodes, environment=None, local=None):
+    tree = version_proof.trees.get(path) or ast.parse(path.read_bytes(), str(path))
+    def block(nodes):
         items = []
-        environment = dict(environment or {})
         for node in nodes:
-            visit(node, items, environment)
-            if local and node.lineno in local:
-                name, value = local[node.lineno]
-                environment[name] = value
+            visit(node, items)
         return ('all', items)
 
-    def visit(node, out, environment):
+    def visit(node, out):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            out.extend(block(node.body, bindings.get(node.lineno, {}), locals_after.get(node.lineno))[1])
+            out.extend(block(node.body)[1])
             return
         if isinstance(node, TRY):
-            out.append(('try', block(node.body, environment),
-                        [(caught(h), block(h.body, environment), ended(h)) for h in node.handlers], block(node.orelse, environment)))
-            out.extend(block(node.finalbody, environment)[1])
+            out.append(('try', block(node.body),
+                        [(caught(h), block(h.body), ended(h)) for h in node.handlers], block(node.orelse)))
+            out.extend(block(node.finalbody)[1])
             return
         if isinstance(node, ast.If):
-            body, orelse = gated(node, environment, parsers)
-            visit(node.test, out, environment)
+            body, orelse = gated(node, version_proof.gate(path, node))
+            visit(node.test, out)
             if not body:
-                out.extend(block(node.body, environment)[1])
+                out.extend(block(node.body)[1])
             if not orelse:
-                out.extend(block(node.orelse, environment)[1])
+                out.extend(block(node.orelse)[1])
             return
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -789,7 +1073,7 @@ def requirements(path):
                 out.append(relative(package, node.level, node.module,
                                     None if alias.name == '*' else alias.name))
         for child in ast.iter_child_nodes(node):
-            visit(child, out, environment)
+            visit(child, out)
 
     return block(tree.body)
 
@@ -1064,41 +1348,6 @@ native = types.ModuleType("ceph_module")
 native.__getattr__ = lambda attribute: type(attribute, (), {})
 sys.modules["ceph_module"] = native
 sys.path.insert(0, root)
-versions, unknown = {}, set()
-def capture(frame, event, arg):
-    if event not in ("call", "return") or not frame.f_code.co_filename.startswith(root + os.sep):
-        return
-    code = frame.f_code
-    if not code.co_name.isidentifier():
-        return
-    file = os.path.relpath(code.co_filename, root)
-    function = "%d:%s" % (code.co_firstlineno, code.co_name)
-    names = code.co_varnames[:code.co_argcount + code.co_kwonlyargcount] if event == "call" else frame.f_locals
-    for name in names:
-        value = frame.f_locals.get(name)
-        kind = type(value)
-        plain = False
-        if kind.__name__ == "Version" and kind.__module__.endswith("packaging.version"):
-            try:
-                plain = (not value.epoch and value.pre is None and value.post is None and value.dev is None
-                         and value.local is None)
-            except AttributeError:
-                pass  # An argument may be the Version being initialized.
-        key = (file, function, name)
-        target = versions.get(file, {}).get(function, {})
-        if not plain:
-            unknown.add(key)
-            if name in target and None not in target[name]:
-                target[name].append(None)
-        else:
-            entries = versions.setdefault(file, {}).setdefault(function, {}).setdefault(name, [])
-            if key in unknown and None not in entries:
-                entries.append(None)
-            release = list(value.release)
-            if release not in entries:
-                entries.append(release)
-
-sys.setprofile(capture)
 try:
     base = importlib.import_module("mgr_module").MgrModule
     package = importlib.import_module(name)
@@ -1110,37 +1359,12 @@ try:
         outcome, reason = ("runs", "") if runs else ("refuses", str(reason) or "can_run() returned false")
 except (Exception, SystemExit) as e:
     outcome, reason = "fails", "%s: %s" % (type(e).__name__, str(e).splitlines()[0] if str(e) else "")
-sys.setprofile(None)
-json.dump({"module": name, "outcome": outcome, "reason": reason, "versions": versions}, channel)
+json.dump({"module": name, "outcome": outcome, "reason": reason}, channel)
 channel.close()
 """
 # The longest a single module may take to load before its probe is
 # inconclusive; a slow builder makes the check fail, never pass or exempt.
 RUN_TIMEOUT = 120
-VERSION_ARGUMENTS = {}
-VERSION_LOCK = threading.Lock()
-
-
-def version_arguments(data):
-    """Validate optional observations; malformed evidence is inconclusive."""
-    if not isinstance(data, dict):
-        return None
-    result = {}
-    for file, functions in data.items():
-        if not isinstance(file, str) or Path(file).is_absolute() or '..' in Path(file).parts or not isinstance(functions, dict):
-            return None
-        result[file] = {}
-        for function, arguments in functions.items():
-            if not isinstance(function, str) or not re.fullmatch(r'[1-9][0-9]*:[A-Za-z_]\w*', function) or not isinstance(arguments, dict):
-                return None
-            result[file][function] = {}
-            for name, values in arguments.items():
-                if not isinstance(name, str) or not name.isidentifier() or not isinstance(values, list) or not values:
-                    return None
-                if any(v is not None and (not isinstance(v, list) or not v or any(type(part) is not int or part < 0 for part in v)) for v in values):
-                    return None
-                result[file][function][name] = {tuple(value) if value is not None else None for value in values}
-    return result
 
 
 def one_line(text):
@@ -1173,25 +1397,12 @@ def can_run(name):
         report = json.loads(written)
     except ValueError:
         report = None
-    if not isinstance(report, dict) or set(report) not in ({'module', 'outcome', 'reason'}, {'module', 'outcome', 'reason', 'versions'}) \
+    if not isinstance(report, dict) or set(report) != {'module', 'outcome', 'reason'} \
             or not isinstance(report['reason'], str):
         return 'inconclusive', 'the module probe wrote no valid report: %r' % written[:200]
     if report['module'] != name:
         return 'inconclusive', 'the module probe reported %r, not this module' % (report['module'],)
-    arguments = version_arguments(report.get('versions', {}))
-    if arguments is None:
-        return 'inconclusive', 'the module probe wrote invalid version observations'
     outcome = report['outcome']
-    if not ((outcome == 'runs' and not report['reason'])
-            or (outcome in ('refuses', 'fails') and report['reason'])):
-        return 'inconclusive', 'the module probe reported an invalid outcome: %r' % (report,)
-    if outcome in ('runs', 'refuses'):
-        with VERSION_LOCK:
-            for file, functions in arguments.items():
-                for function, values in functions.items():
-                    target = VERSION_ARGUMENTS.setdefault(file, {}).setdefault(function, {})
-                    for name, versions in values.items():
-                        target.setdefault(name, set()).update(versions)
     if outcome == 'runs' and not report['reason']:
         return outcome, ''
     if outcome in ('refuses', 'fails') and report['reason']:
@@ -1224,15 +1435,16 @@ result('mgr-module-names', not invalid, 'quick_failure',
 if present:
     selected = sorted(set(always_on or ()) | set(BASELINE) | {n for n in requested if NAME.match(n)})
     available = [name for name in selected if (root / name / 'module.py').is_file()]
-    # Loading first provides version arguments from the module's actual
-    # initialization. The static closure remains a separate requirement,
-    # including imports inside functions the load never called.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(8, os.cpu_count() or 1))) as pool:
-        runs = dict(zip(available, pool.map(can_run, available)))
+    # Actual load and static closure are independent requirements. Version
+    # provenance is derived from source, including functions never called by
+    # this load; execution coverage cannot specialize their dependencies.
+    version_proof = VersionProof()
     closure = Closure(['mgr_module'] + available)
     problems = closure.problems('mgr_module')
     result('mgr-module-load:mgr_module', not problems, 'loading_failure', '\n'.join(problems))
     loadable = [name for name in available if not problems and not closure.problems(name)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(8, os.cpu_count() or 1))) as pool:
+        runs = dict(zip(loadable, pool.map(can_run, loadable)))
     for name in selected:
         exists = (root / name / 'module.py').is_file()
         result('mgr-module:' + name, exists, 'missing_file',
