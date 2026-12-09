@@ -160,6 +160,22 @@ class EntrypointAliasTests(unittest.TestCase):
             self.assertEqual(contract.permits_path(role, str(linux_target_alias), bins),
                              role == 'essential')
 
+    def test_files_of_an_unselected_executable_stay_out_of_every_role(self):
+        bins = {'ceph-post-file', 'ceph'}
+        data = sorted(contract.EXECUTABLE_DATA['ceph-post-file'])
+        self.assertIn('/usr/share/ceph/id_rsa_drop.ceph.com', data)
+        for role in contract.ROLES + tuple(contract.OPTIONAL_ROLES):
+            self.assertNotIn('ceph-post-file', contract.executables(role, bins))
+            for path in data + ['/usr/bin/ceph-post-file']:
+                with self.subTest(role=role, path=path):
+                    self.assertFalse(contract.permits_path(role, path, bins))
+            # Neighbouring files of the same directory stay.
+            self.assertTrue(contract.permits_path(role, '/usr/share/ceph/mgr/mgr_module.py', bins))
+        # A role that selected the executable would keep its files.
+        selected = {'ceph', 'ceph-post-file'}
+        for path in data:
+            self.assertTrue(contract.permits_path('client', path, bins, selected))
+
 
 class SplitMGRPackageRootsTests(unittest.TestCase):
     def test_split_installed_modules_are_selected_only_for_essential(self):
