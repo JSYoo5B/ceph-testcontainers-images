@@ -84,6 +84,84 @@ def load(kind, analyze):
     return inventory, closure, ('ca-certificates','coreutils','procps')
 
 
+# Where the package manager of a backend records installed packages. The
+# source's record lists every package of the source image, so no role copies
+# it; each role image carries its own subset (write_package_database). The
+# experimental apk backend writes none.
+RPM_DATABASES = ('/var/lib/rpm', '/usr/lib/sysimage/rpm')
+DPKG_STATUS = '/var/lib/dpkg/status'
+
+
+def in_package_database(kind, path):
+    """Whether a source path belongs to the source's package database."""
+    if kind == 'rpm':
+        return any(path.startswith(database + '/') for database in RPM_DATABASES)
+    if kind == 'deb':
+        return path in (DPKG_STATUS, DPKG_STATUS + '-old')
+    return False
+
+
+def write_rpm_database(selected, root):
+    """Write the source RPM database reduced to the selected packages under
+    root, at the source's database path; return that path. Only database
+    records are removed: no package script, trigger or file is touched."""
+    source = os.path.realpath(run(['rpm', '--eval', '%_dbpath'])[0].strip())
+    selected = sorted(set(selected))
+    with tempfile.TemporaryDirectory() as scratch:
+        database = os.path.join(scratch, 'rpm')
+        shutil.copytree(source, database, symlinks=True)
+        query = ['rpm', '--dbpath', database, '-qa', '--qf', '%{NAME}\n']
+        installed = set(run(query))
+        if set(selected) - installed:
+            raise RuntimeError('RPM database lacks role packages: ' + ', '.join(sorted(set(selected) - installed)))
+        drop = sorted(installed - set(selected))
+        if drop:
+            subprocess.run(['rpm', '--dbpath', database, '-e', '--justdb', '--nodeps', '--noscripts',
+                            '--notriggers', '--allmatches', *drop], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(['rpmdb', '--dbpath', database, '--rebuilddb'], check=True)
+        kept = sorted(run(query))
+        if kept != selected:
+            raise RuntimeError('Reduced RPM database differs from the role packages')
+        target = Path(root) / source.lstrip('/')
+        target.mkdir(parents=True)
+        for name in sorted(os.listdir(database)):
+            entry = os.path.join(database, name)
+            if not os.path.isfile(entry) or os.path.islink(entry):
+                raise RuntimeError('Unexpected RPM database entry: ' + name)
+            shutil.copyfile(entry, target / name)
+            (target / name).chmod(0o644)
+    return source
+
+
+def write_dpkg_status(selected, root, status=DPKG_STATUS):
+    """Write dpkg's status reduced to the selected installed packages under
+    root; return its path."""
+    kept, names = [], []
+    for stanza in re.split(r'\n[ \t]*\n', Path(status).read_text()):
+        name = re.search(r'^Package:[ \t]*(\S+)[ \t]*$', stanza, re.M)
+        state = re.search(r'^Status:[ \t]*(.+?)[ \t]*$', stanza, re.M)
+        if name and name.group(1) in selected and state and state.group(1) == 'install ok installed':
+            kept.append(stanza.strip('\n'))
+            names.append(name.group(1))
+    if sorted(names) != sorted(set(selected)):
+        raise RuntimeError('dpkg status differs from the role packages: ' + ', '.join(
+            sorted(set(selected).symmetric_difference(names))[:20]))
+    target = Path(root) / status.lstrip('/')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text('\n\n'.join(kept) + '\n')
+    target.chmod(0o644)
+    return status
+
+
+def write_package_database(kind, selected, root):
+    """Write the role's own package database under root; return its path."""
+    if kind == 'rpm':
+        return write_rpm_database(selected, root)
+    if kind == 'deb':
+        return write_dpkg_status(selected, root)
+    raise RuntimeError('No package database for backend ' + kind)
+
+
 def mgr_modules(inventory):
     """The MGR modules an installed source ships, by the package that owns each.
 

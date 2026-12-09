@@ -37,6 +37,7 @@ docs/TEST_SCENARIOS.md       Checker usage and test pass criteria
 docs/ROLE_IMAGES.md          Role images extracted from the official image
 docs/RELEASES.md             Catalogued releases, their inputs and publication
 docs/EXTENSIONS.md           Opt-in extension images and their contracts
+docs/RUNTIME_CONTROLS.md     Image contents, package scanning and runtime controls
 image/check.py               Checker for any local image
 image/check-runtime.sh       Quick check probe, run inside each image
 image/extension_check.py     Checker for opt-in extension images

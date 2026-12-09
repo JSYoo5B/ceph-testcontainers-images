@@ -98,6 +98,9 @@ class Build:
     require_metadata_probes: bool = True
     source_columns: tuple = ("source-rpm", "vendor")
     source_notice: object = source_notice
+    # package_database(packages, root) writes the role's own package database
+    # under root and returns its path; None writes none.
+    package_database: object = None
 
 
 def canonical_destination(source_path, materializer):
@@ -424,6 +427,9 @@ def main(build):
         manifest_root = output / "manifests" / role
         manifest_directory = manifest_root / MANIFEST_DIRECTORY
         manifest_directory.mkdir(parents=True)
+        if build.package_database is not None:
+            # Package scanners read the role's own packages, not the source's.
+            metadata["package_database"] = build.package_database(selected[role], manifest_root)
         (manifest_directory / "runtime-packages.txt").write_text(
             "# source-image: " + source_image + "\n" + "\n".join(versions) + "\n",
         )

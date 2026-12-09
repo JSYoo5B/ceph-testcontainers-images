@@ -27,6 +27,13 @@ OPTIONAL_EXECUTABLES = {"client": {"ceph-dencoder"}, "mgr-modules": {"cephadm"}}
 # same set (cache_utilities) and checks the forms the lease uses.
 UTILITIES = {"rbd-aux": {"flock", "realpath", "stat", "sha256sum", "readlink", "ln", "mv", "dirname",
                          "cut", "head", "tail", "touch", "rmdir", "ls", "tr", "find", "grep"}}
+# Files that only one Ceph executable reads stay with that executable. The
+# ceph-common payload of ceph-post-file includes the SSH identity (a private
+# key) and known hosts it uses to upload to an external service; no role
+# keeps that command, so no role keeps them either.
+EXECUTABLE_DATA = {"ceph-post-file": frozenset({
+    "/usr/share/ceph/id_rsa_drop.ceph.com", "/usr/share/ceph/id_rsa_drop.ceph.com.pub",
+    "/usr/share/ceph/known_hosts_drop.ceph.com"})}
 
 
 def roles(backend):
@@ -69,6 +76,8 @@ def permits_path(role, path, ceph_bins, selected=None):
     """RPM build-id/debug symlinks must not reintroduce excluded executables."""
     selected = executables(role, ceph_bins) if selected is None else selected
     for candidate in (path, os.path.realpath(path)):
+        if any(candidate in files for name, files in EXECUTABLE_DATA.items() if name not in selected):
+            return False
         candidate = Path(candidate)
         if str(candidate.parent) in ('/usr/bin','/usr/sbin','/bin','/sbin'):
             if candidate.name in ceph_bins - (selected | implementation_names(role, ceph_bins)):

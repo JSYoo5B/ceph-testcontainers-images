@@ -128,7 +128,10 @@ def configure(kind):
     extras = analyze.extra_paths() | utility_paths | entrypoint_aliases
     settings = dict(inventory=inventory, closure=closure, base=base, root_packages=root_packages, roles=roles,
                     required_executables=required, excluded_executables=excluded,
-                    include_path=lambda role, p: contract.permits_path(role, p, ceph_bins, executables[role]),
+                    include_path=lambda role, p: contract.permits_path(role, p, ceph_bins, executables[role])
+                    and not backend.in_package_database(kind, p),
+                    package_database=functools.partial(backend.write_package_database, kind)
+                    if kind in ('rpm', 'deb') else None,
                     role_metadata=role_metadata, copying=copying, metadata_probe_paths=probe_paths, notices=notices)
     if kind == 'rpm':
         # RPM materialization reads its own extra files, whereas planning
