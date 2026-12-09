@@ -11,7 +11,9 @@ ARG BASE_NAME=debian:bookworm-slim
 FROM ${BASE_IMAGE}
 ARG BASE_NAME
 COPY write-sources.sh /usr/local/lib/ceph-testcontainers/write-sources.sh
+# The pinned base is upgraded to the distribution's current package updates.
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && apt-get install -y --no-install-recommends tcpdump python3 libcap2-bin \
     && setcap cap_net_raw+ep "$(command -v tcpdump)" \
     && apt-get purge -y libcap2-bin && apt-get autoremove -y \

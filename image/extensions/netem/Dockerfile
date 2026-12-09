@@ -8,7 +8,9 @@ ARG BASE_NAME=debian:bookworm-slim
 FROM ${BASE_IMAGE}
 ARG BASE_NAME
 COPY write-sources.sh /usr/local/lib/ceph-testcontainers/write-sources.sh
+# The pinned base is upgraded to the distribution's current package updates.
 RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
     && apt-get install -y --no-install-recommends iproute2 python3 \
     && rm -rf /var/lib/apt/lists/* && sh /usr/local/lib/ceph-testcontainers/write-sources.sh
 LABEL org.opencontainers.image.source="https://github.com/JSYoo5B/ceph-testcontainers-images" \

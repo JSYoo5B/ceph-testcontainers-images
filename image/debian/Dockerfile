@@ -16,7 +16,10 @@ ENV CEPH_RELEASE=${CEPH_RELEASE} CEPH_SUITE=${CEPH_SUITE} CEPH_PACKAGE_VERSION=$
 ADD --chmod=644 --checksum=sha256:46207b03a3645e7d6f83790dc6c0fddb6bd08fd5a21843845cb1f294d96d8c3e \
     https://download.ceph.com/keys/release.asc /etc/apt/keyrings/ceph.asc
 COPY write-sources.sh /usr/local/lib/ceph-testcontainers/write-sources.sh
+# The pinned base is upgraded to the distribution's current package updates
+# before the Ceph repository is added.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends ca-certificates \
     && echo "deb [signed-by=/etc/apt/keyrings/ceph.asc] https://download.ceph.com/debian-${CEPH_RELEASE} ${CEPH_SUITE} main" \
         > /etc/apt/sources.list.d/ceph.list \
