@@ -36,7 +36,7 @@ MON and OSD continue to use essential.
 
 These apply to every role. The official image meets all of them.
 
-- Platform: Linux `arm64` or `amd64`. Containers run as root.
+- Platform: Linux `arm64` or `amd64`. Containers run as root. [Runtime Contents and Controls](RUNTIME_CONTROLS.md) lists the restrictions that each operation supports.
 - Entry: the module overrides entrypoint and command. Images must not depend on cephadm, systemd or an image-specific entrypoint, and daemons run in the foreground.
 - Shell and utilities: `/bin/sh` and the core utilities `mkdir`, `cp`, `cat`, `rm`, `test`, `sleep`, `hostname` and `awk` are executables on `PATH`, as in the official image. `hostname -i` prints the container address, and `sleep infinity` keeps an idle container running.
 - Filesystem: the standard Ceph paths `/etc/ceph`, `/var/lib/ceph`, `/var/run/ceph` (a symlink to `/run/ceph` is fine) and `/var/log/ceph` are writable, `/tmp` is sticky (normally `1777`), and new directories can be created for files the module copies in.

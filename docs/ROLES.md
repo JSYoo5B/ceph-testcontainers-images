@@ -300,7 +300,8 @@ python3 image/check.py \
 ```
 
 Installed RPM/deb/APK closures are resolved offline from the complete pinned
-source runtime. Ceph executable placement is explicit even when a distribution
+source runtime. RPM and deb role images carry a package database of their own
+packages only ([Package databases](RUNTIME_CONTROLS.md#package-databases)). Ceph executable placement is explicit even when a distribution
 package bundles several daemons. License files, corresponding-source notices,
 package inventory and documented Alpine modifications remain in the outputs.
 Identical membership-group tar layers are reused, including in all. Source
