@@ -91,6 +91,13 @@
       "asset": "licenses/COPYING-26f44ffbf74cdf08b3e1fdcaf1d4cfa3893ba62107950e086868a686d5ff86c2.txt",
       "sha256": "26f44ffbf74cdf08b3e1fdcaf1d4cfa3893ba62107950e086868a686d5ff86c2",
       "url": "https://raw.githubusercontent.com/ceph/ceph/7f793731f1b39eb4f465e960113d2363c311b964/COPYING"
+    },
+    "20.2.5": {
+      "release": "20.2.5",
+      "commit": "ed27c686770872022f4c1de04f6b0ac5d5384ded",
+      "asset": "licenses/COPYING-26f44ffbf74cdf08b3e1fdcaf1d4cfa3893ba62107950e086868a686d5ff86c2.txt",
+      "sha256": "26f44ffbf74cdf08b3e1fdcaf1d4cfa3893ba62107950e086868a686d5ff86c2",
+      "url": "https://raw.githubusercontent.com/ceph/ceph/ed27c686770872022f4c1de04f6b0ac5d5384ded/COPYING"
     }
   }
 }
