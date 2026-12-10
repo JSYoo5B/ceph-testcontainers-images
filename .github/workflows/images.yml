@@ -133,3 +133,21 @@ jobs:
           path: ${{ runner.temp }}/promotions/
           retention-days: 30
           if-no-files-found: warn
+  distribute:
+    # Every release that the promote job published and checked is copied to
+    # the role repositories on GHCR and Docker Hub; a release that it left
+    # incomplete is not distributed.
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' && inputs.publish &&
+      (needs.promote.result == 'success' || needs.promote.result == 'failure')
+    needs: promote
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/distribute.yml
+    with:
+      artifact: promotions
+      subject: releases
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

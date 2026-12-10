@@ -1,8 +1,16 @@
 """Keep ordinary CI bounded and review-selected image execution read-only."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+
+def jobs(workflow):
+    """The text of each top-level job of a workflow, by job name."""
+    body=workflow[workflow.index('\njobs:\n')+7:]
+    parts=re.split(r'^  ([a-z0-9-]+):\n',body,flags=re.M)
+    return dict(zip(parts[1::2],parts[2::2]))
+
 
 class ProductionWorkflowTests(unittest.TestCase):
     def test_default_checker_has_no_image_build_matrix(self):
@@ -60,6 +68,34 @@ class ProductionWorkflowTests(unittest.TestCase):
         # Staging writes only run-unique candidate tags, outside the lock.
         stage=(ROOT/'image/publish.py').read_text()
         self.assertIn('":ci-" + args.run_id', stage)
+
+    def test_every_promotion_starts_its_distribution(self):
+        images=jobs((ROOT/'.github/workflows/images.yml').read_text())
+        distribute=images['distribute']
+        self.assertIn('    needs: promote\n',distribute)
+        # One release's failed promotion must not stop the others' distribution.
+        self.assertIn("needs.promote.result == 'failure'",distribute)
+        self.assertIn('    uses: ./.github/workflows/distribute.yml\n',distribute)
+        self.assertIn('      artifact: promotions\n',distribute)
+        test=jobs((ROOT/'.github/workflows/test.yml').read_text())
+        promotions=[name for name in test if name.startswith('promote-')]
+        self.assertEqual(len(promotions),5)
+        for promote in promotions:
+            with self.subTest(job=promote):
+                distribution=[job for job in test.values() if '    needs: '+promote+'\n' in job
+                              and 'distribute.yml' in job]
+                self.assertEqual(len(distribution),1)
+                # It runs exactly when the promotion runs, with the Docker Hub secrets.
+                condition=[line for line in test[promote].splitlines() if line.startswith('    if: ')][0]
+                self.assertIn(condition+'\n',distribution[0])
+                self.assertIn('DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}',distribution[0])
+        workflow=(ROOT/'.github/workflows/distribute.yml').read_text()
+        self.assertIn('    concurrency:\n      group: images-distribution-${{ inputs.subject }}\n'
+                      '      cancel-in-progress: false\n',workflow)
+        self.assertIn('image/distribute.py distribute --promotion',workflow)
+        self.assertIn('incomplete.txt',workflow)
+        self.assertNotIn('docker buildx build',workflow)
+        self.assertIn('image/distribute.py health',(ROOT/'.github/workflows/published-health.yml').read_text())
 
     def test_no_workflow_hard_codes_a_release_list_or_a_separate_channel(self):
         for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
