@@ -14,14 +14,22 @@ Nothing is rebuilt or checked again: a copy is correct when each destination
 reads back as the accepted index with exactly its tested platform images, and
 available when an anonymous client reads the same. Candidate (ci-*), platform
 and other tags of the canonical repository are never distributed.
+
+One distribution handles one subject, a single release or a single helper,
+selected from a promotion artifact that may hold others. A destination that an
+earlier distribution of the same accepted generation verified is reused, not
+read again. HTTP 429 is registry throttling: the request waits within a bound
+and the distribution stops as incomplete when the bound is exhausted.
 """
 import argparse
 from datetime import datetime, timezone
+import email.utils
 import hashlib
 import json
 from pathlib import Path
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -38,6 +46,93 @@ ACCEPT = ", ".join(("application/vnd.oci.image.index.v1+json",
                     "application/vnd.oci.image.manifest.v1+json",
                     "application/vnd.docker.distribution.manifest.v2+json"))
 require = publish.require
+RUN = re.compile(r"[0-9]+\Z")
+# Bounds of waiting on HTTP 429, per registry and distribution: a request is
+# retried at most THROTTLE_RETRIES times, after the delay the registry asks for
+# (Retry-After) or else THROTTLE_BACKOFF seconds doubled per retry, never after
+# more than THROTTLE_WAIT seconds and never beyond THROTTLE_BUDGET seconds of
+# waiting in all. Past a bound the registry is left alone for the rest of the
+# distribution and its remaining destinations are recorded as throttled.
+THROTTLE_RETRIES = 5
+THROTTLE_BACKOFF = 30
+THROTTLE_WAIT = 300
+THROTTLE_BUDGET = 1200
+THROTTLED_TEXT = re.compile(r"429 too many requests|toomanyrequests|too many requests", re.IGNORECASE)
+
+
+class Throttled(publish.PublishError):
+    """The registry answered HTTP 429: neither a missing tag nor a refusal."""
+
+    def __init__(self, message, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class Exhausted(publish.PublishError):
+    """The throttling bound of a registry is exhausted for this distribution."""
+
+
+def retry_after(value, now=None):
+    """The seconds a Retry-After header asks for, or None without a usable one."""
+    value = (value or "").strip()
+    if value.isdigit():
+        return int(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0, int(-(-(when - (now or datetime.now(timezone.utc))).total_seconds() // 1)))
+
+
+class Pacer:
+    """Retries throttled registry requests within the bounds above."""
+
+    def __init__(self, sleep=None):
+        self.sleep = sleep or time.sleep
+        self.state = {}
+
+    def summary(self):
+        return {registry: dict(value) for registry, value in sorted(self.state.items())}
+
+    def call(self, registry, action):
+        state = self.state.setdefault(registry, {"throttled": 0, "waited": 0})
+        if "exhausted" in state:
+            raise Exhausted("Not attempted: " + state["exhausted"])
+        for retry in range(THROTTLE_RETRIES + 1):
+            try:
+                return action()
+            except Throttled as throttled:
+                state["throttled"] += 1
+                asked = throttled.retry_after
+                wait = max(1, asked) if asked is not None else min(THROTTLE_WAIT, THROTTLE_BACKOFF * 2 ** retry)
+                if retry == THROTTLE_RETRIES:
+                    reason = "still throttled after %d retries" % THROTTLE_RETRIES
+                elif wait > THROTTLE_WAIT:
+                    reason = "Retry-After %ds exceeds the %ds wait bound" % (wait, THROTTLE_WAIT)
+                elif state["waited"] + wait > THROTTLE_BUDGET:
+                    reason = "the %ds throttling budget is spent" % THROTTLE_BUDGET
+                else:
+                    state["waited"] += wait
+                    print("Throttled (HTTP 429) by %s, retry %d in %ds: %s"
+                          % (registry, retry + 1, wait, str(throttled).splitlines()[0]), flush=True)
+                    self.sleep(wait)
+                    continue
+                state["exhausted"] = registry + " throttled (HTTP 429): " + reason
+                raise Exhausted(state["exhausted"] + "; last: " + str(throttled).splitlines()[0])
+
+
+def registry_command(function, *args):
+    """A docker registry command whose HTTP 429 failure is throttling."""
+    try:
+        return function(*args)
+    except publish.PublishError as error:
+        if not isinstance(error, Throttled) and THROTTLED_TEXT.search(str(error)):
+            raise Throttled(str(error).strip()[-2000:])
+        raise
 
 
 def release_destinations(release, variant, role):
@@ -143,9 +238,17 @@ def anonymous(reference, method="HEAD"):
                     return (response.status, response.headers.get("Docker-Content-Digest"),
                             response.read() if method == "GET" else b"")
             except urllib.error.HTTPError as error:
+                if error.code == 429:
+                    raise
                 if error.code != 401 or fresh:
                     return error.code, None, b""
                 _tokens[(host, repository)] = _token(error.headers.get("WWW-Authenticate", ""), repository)
+    except urllib.error.HTTPError as error:
+        # The manifest read or its token request was throttled.
+        if error.code == 429:
+            raise Throttled("Anonymous read of " + reference + " throttled: HTTP 429",
+                            retry_after((error.headers or {}).get("Retry-After")))
+        raise publish.PublishError("Anonymous read of " + reference + " failed: " + str(error))
     except (urllib.error.URLError, OSError, ValueError) as error:
         raise publish.PublishError("Anonymous read of " + reference + " failed: " + str(error))
 
@@ -155,85 +258,185 @@ def children_of(index):
             for m in index.get("manifests", [])}
 
 
-def require_public(destination, digest, children):
+def require_public(destination, digest, children, call=None):
     """An anonymous client reads the destination tag as the accepted index and
     every platform image it lists from the destination repository."""
-    status, observed, _ = anonymous(destination)
+    call = call or (lambda function, *args: function(*args))
+    status, observed, _ = call(anonymous, destination)
     require(status == 200, destination + " is not publicly readable (HTTP %d)" % status)
     require(observed == digest, destination + " is publicly read as " + str(observed) + ", not " + digest)
     repository = destination.rsplit(":", 1)[0]
     for (_, architecture), child in sorted(children.items()):
-        status, observed, _ = anonymous(repository + "@" + child)
+        status, observed, _ = call(anonymous, repository + "@" + child)
         require(status == 200 and observed == child,
                 destination + ": the linux/" + architecture + " image is not publicly readable (HTTP %d)" % status)
 
 
-def copy(subject, destination):
+def platforms_of(subject):
+    return {architecture: digest for (_, architecture), digest in sorted(subject["children"].items())}
+
+
+def copy(subject, destination, pacer):
     """Copy one accepted index to one destination and verify it. The record
     names the step that failed; a failure never stops another destination."""
-    record = {"source": subject["source"], "digest": subject["digest"],
-              "platforms": {architecture: digest for (_, architecture), digest in sorted(subject["children"].items())},
+    record = {"source": subject["source"], "digest": subject["digest"], "platforms": platforms_of(subject),
               "copy": "not_run", "readback": "not_run", "public": "not_run", "status": "failed"}
+    registry = destination.split("/", 1)[0]
+
+    def call(function, *args):
+        return pacer.call(registry, lambda: function(*args))
+
     step = "copy"
     try:
-        status, previous, _ = anonymous(destination)
+        # A throttled lookup waits or ends as throttled: it never counts as
+        # an absent tag that would lead to a copy.
+        status, previous, _ = call(anonymous, destination)
         record["previous"] = previous if status == 200 else None
         if previous == subject["digest"]:
             record["copy"] = "present"
         else:
             # One source index by digest: the registry copy keeps its exact
             # bytes, so it cannot mix platforms from another promotion.
-            publish.run(["docker", "buildx", "imagetools", "create", "--tag", destination,
-                         publish.REGISTRY + "@" + subject["digest"]])
+            call(registry_command, publish.run, ["docker", "buildx", "imagetools", "create", "--tag", destination,
+                                                 publish.REGISTRY + "@" + subject["digest"]])
             record["copy"] = "copied"
         step = "readback"
-        index = publish.manifest(destination)
+        index = call(registry_command, publish.manifest, destination)
         require(index.get("digest") == subject["digest"], destination + " reads back as " + str(index.get("digest")))
         require(children_of(index) == subject["children"] and len(index.get("manifests", [])) == len(subject["children"]),
                 destination + " does not list exactly the accepted platform images")
         record["readback"] = "passed"
         step = "public"
-        require_public(destination, subject["digest"], subject["children"])
+        require_public(destination, subject["digest"], subject["children"], call)
         record.update(public="passed", status="passed")
+    except Exhausted as error:
+        record.update({step: "throttled", "status": "throttled", "error": str(error).strip()[-2000:]})
     except publish.PublishError as error:
         record[step] = "failed"
         record["error"] = str(error).strip()[-2000:]
     return record
 
 
+def admit(subject, source_run, progress_run=None, release_only=False):
+    """One subject of a distribution: exactly one catalogued release or one
+    published helper, and the runs it is read from, refused before any
+    artifact or registry is read."""
+    require(isinstance(subject, str) and subject, "Select exactly one release or helper to distribute")
+    if release_only or releases.VERSION.fullmatch(subject) or not re.fullmatch(r"[a-z][a-z0-9-]*", subject):
+        try:
+            releases.single(subject)
+        except ValueError as error:
+            raise publish.PublishError(str(error))
+    else:
+        require(subject in publish.extensions().PUBLISHED, "Not a published helper: " + repr(subject))
+    for name, run in (("promotion", source_run), ("progress", progress_run)):
+        require(run is None or (isinstance(run, str) and RUN.fullmatch(run) is not None),
+                "The " + name + " run must be a workflow run ID, not " + repr(run))
+    return subject
+
+
+def select(directory, subject, source_run):
+    """The one passed promotion of the subject in a promotion artifact of the
+    given run, as its exact bytes and receipt. A missing, repeated, foreign or
+    incomplete promotion is refused."""
+    found = []
+    for path in sorted(Path(directory).rglob("promotion.json")):
+        receipt_bytes = path.read_bytes()
+        receipt = json.loads(receipt_bytes)
+        if receipt.get("release", receipt.get("extension")) == subject:
+            found.append((path, receipt_bytes, receipt))
+    require(found, "The promotion artifact holds no promotion of " + subject)
+    require(len(found) == 1, "The promotion artifact holds %d promotions of %s: %s" % (
+        len(found), subject, ", ".join(str(path.relative_to(directory)) for path, _, _ in found)))
+    path, receipt_bytes, receipt = found[0]
+    incomplete = Path(directory) / "incomplete.txt"
+    require(not incomplete.is_file() or subject not in incomplete.read_text().split(),
+            "The canonical publication of " + subject + " is incomplete in run " + source_run)
+    require(str(receipt.get("run_id", "")).split("-", 1)[0] == source_run,
+            "The promotion of " + subject + " was made by run " + str(receipt.get("run_id")) + ", not " + source_run)
+    require(receipt.get("status") == "passed", "The promotion of " + subject + " has not passed")
+    return receipt_bytes, receipt
+
+
+def progress(directory, sha256):
+    """The destinations that earlier distributions of the same accepted
+    generation (the same promotion receipt) verified, and the records of
+    other generations, which are never used."""
+    reusable, ignored = {}, []
+    if directory is None:
+        return reusable, ignored
+    for path in sorted(Path(directory).rglob("distribution.json")):
+        record = json.loads(path.read_text())
+        if record.get("schema") != 1 or record.get("promotion", {}).get("sha256") != sha256:
+            ignored.append(str(path.relative_to(directory)))
+            continue
+        for destination, value in record.get("destinations", {}).items():
+            if value.get("status") == "passed":
+                origin = value.get("reused_from") or {"distribution_run": record.get("distribution_run"),
+                                                      "started_at": record.get("started_at")}
+                reusable.setdefault(destination, dict(value, reused_from=origin))
+    return reusable, ignored
+
+
 def distribute(args):
-    receipt_bytes = args.promotion.read_bytes()
-    receipt = json.loads(receipt_bytes)
+    subject_name = admit(args.subject, args.source_run)
+    receipt_bytes, receipt = select(args.promotions, subject_name, args.source_run)
     subjects = plan(receipt)
+    sha256 = hashlib.sha256(receipt_bytes).hexdigest()
+    reusable, ignored = progress(args.progress, sha256)
+    pacer = Pacer()
     result = {"schema": 1, "status": "distributing",
-              "promotion": {"sha256": hashlib.sha256(receipt_bytes).hexdigest(), "run_id": receipt.get("run_id"),
-                            "revision": receipt.get("revision"),
+              "promotion": {"sha256": sha256, "run_id": receipt.get("run_id"), "revision": receipt.get("revision"),
                             **({"extension": receipt["extension"]} if "extension" in receipt
                                else {"release": receipt["release"]})},
-              "started_at": datetime.now(timezone.utc).isoformat(), "superseded": {}, "destinations": {}}
+              "distribution_run": args.run_id, "started_at": datetime.now(timezone.utc).isoformat(),
+              "progress": {"reused": [], "ignored": ignored}, "superseded": {}, "unverified": {}, "destinations": {}}
     publish.save(args.output, result)
+    print("Distributing " + subject_name + ": promotion " + str(receipt.get("run_id")) + " of "
+          + str(receipt.get("revision")) + ", receipt sha256 " + sha256, flush=True)
     for subject in subjects:
         # A newer promotion has moved the canonical tag: this generation is
         # never copied over it; that promotion's distribution copies its own.
-        current = publish.manifest(subject["source"]).get("digest")
+        try:
+            current = pacer.call(publish.REGISTRY.split("/", 1)[0],
+                                 lambda: registry_command(publish.manifest, subject["source"])).get("digest")
+        except publish.PublishError as error:
+            result["unverified"][subject["source"]] = str(error).strip()[-2000:]
+            publish.save(args.output, result)
+            print("Canonical tag unreadable, not distributed: " + subject["source"], flush=True)
+            continue
         if current != subject["digest"]:
             result["superseded"][subject["source"]] = {"accepted": subject["digest"], "current": current}
             publish.save(args.output, result)
             print("Superseded, not distributed: " + subject["source"], flush=True)
             continue
         for destination in subject["destinations"]:
-            record = copy(subject, destination)
+            prior = reusable.get(destination)
+            if prior and (prior.get("source"), prior.get("digest"), prior.get("platforms")) == (
+                    subject["source"], subject["digest"], platforms_of(subject)):
+                # Verified by an earlier distribution of this generation.
+                record = prior
+                result["progress"]["reused"].append(destination)
+                print("Reused: " + destination, flush=True)
+            else:
+                record = copy(subject, destination, pacer)
+                print({"passed": "Distributed: ", "throttled": "Throttled: "}.get(
+                    record["status"], "Distribution failed: ") + destination + " <- " + subject["source"] + "@"
+                    + subject["digest"], flush=True)
             result["destinations"][destination] = record
             publish.save(args.output, result)
-            print(("Distributed: " if record["status"] == "passed" else "Distribution failed: ") + destination
-                  + " <- " + subject["source"] + "@" + subject["digest"], flush=True)
     failed = sorted(d for d, record in result["destinations"].items() if record["status"] != "passed")
-    result.update(status="incomplete" if failed else "complete", finished_at=datetime.now(timezone.utc).isoformat())
+    incomplete = failed or result["unverified"]
+    result.update(status="incomplete" if incomplete else "complete", throttling=pacer.summary(),
+                  finished_at=datetime.now(timezone.utc).isoformat())
     publish.save(args.output, result)
     for destination in failed:
         print(destination + ": " + result["destinations"][destination].get("error", ""), file=sys.stderr)
-    require(not failed, "Distribution incomplete: %d of %d destinations failed; the canonical publication is unchanged"
-            % (len(failed), len(result["destinations"])))
+    for source, error in sorted(result["unverified"].items()):
+        print(source + ": " + error, file=sys.stderr)
+    require(not incomplete, "Distribution of %s incomplete: %d of %d destinations failed or were throttled, %d "
+            "canonical tags unread; the canonical publication is unchanged"
+            % (subject_name, len(failed), len(result["destinations"]), len(result["unverified"])))
 
 
 def health(args):
@@ -242,8 +445,13 @@ def health(args):
     platform image present in the destination repository."""
     problems = []
     checked = 0
+    pacer = Pacer()
     for source, value in published_mapping().items():
-        status, digest, body = anonymous(source, "GET")
+        try:
+            status, digest, body = pacer.call(source.split("/", 1)[0], lambda: anonymous(source, "GET"))
+        except publish.PublishError as error:
+            problems.append(source + ": " + str(error).splitlines()[0])
+            continue
         if status != 200:
             problems.append(source + ": canonical tag is not publicly readable (HTTP %d)" % status)
             continue
@@ -254,8 +462,10 @@ def health(args):
             continue
         for destination in value["destinations"]:
             checked += 1
+            registry = destination.split("/", 1)[0]
             try:
-                require_public(destination, digest, children)
+                require_public(destination, digest, children,
+                               lambda function, *a: pacer.call(registry, lambda: function(*a)))
             except publish.PublishError as error:
                 problems.append(str(error).splitlines()[0] + " (canonical " + source + ")")
     for problem in problems:
@@ -267,14 +477,25 @@ def health(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("distribute", help="Copy the indexes of a passed promotion to its destinations")
-    run.add_argument("--promotion", type=Path, required=True, help="promotion.json of a release or helper promotion")
+    check = commands.add_parser("admit", help="Refuse anything but one subject and workflow run IDs")
+    check.add_argument("--subject", required=True, help="one catalogued release, or one published helper")
+    check.add_argument("--release-only", action="store_true", help="the subject must be a release")
+    check.add_argument("--source-run", required=True, help="the run whose promotion artifact is distributed")
+    check.add_argument("--progress-run", help="the run whose distribution records are reused")
+    run = commands.add_parser("distribute", help="Copy the indexes of one passed promotion to its destinations")
+    run.add_argument("--promotions", type=Path, required=True, help="a downloaded promotion artifact")
+    run.add_argument("--subject", required=True, help="the one release or helper to distribute")
+    run.add_argument("--source-run", required=True, help="the run that made the promotion artifact")
+    run.add_argument("--progress", type=Path, help="earlier distribution records of the subject to reuse")
+    run.add_argument("--run-id", help="this distribution's run and attempt, recorded in its result")
     run.add_argument("--output", type=Path, required=True)
     commands.add_parser("health", help="Check every distributed tag of the published releases and helpers")
     commands.add_parser("map", help="Print the destinations of every published release role and helper")
     args = parser.parse_args(argv)
     if args.command == "map":
         print(json.dumps({source: value["destinations"] for source, value in published_mapping().items()}, indent=2))
+    elif args.command == "admit":
+        print("Admitted: " + admit(args.subject, args.source_run, args.progress_run or None, args.release_only))
     elif args.command == "health":
         health(args)
     else:

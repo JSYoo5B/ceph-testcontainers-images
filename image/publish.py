@@ -711,7 +711,8 @@ def main():
     promote_parser.add_argument("--candidates", type=Path, required=True)
     promote_parser.add_argument("--github-output", type=Path)
     for command in (upload, promote_parser):
-        command.add_argument("--release", choices=tuple(releases.RELEASES), default=releases.DEFAULT)
+        # One explicit release per staging or promotion; no default release.
+        command.add_argument("--release", type=releases.single, required=True)
         command.add_argument("--revision", required=True)
         command.add_argument("--run-id", required=True)
         command.add_argument("--output", type=Path, required=True)

@@ -37,23 +37,32 @@ class ProductionWorkflowTests(unittest.TestCase):
         self.assertIn('needs: [unit, build]',workflow)
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.publish",workflow)
 
-    def test_images_select_catalogued_releases_and_promote_each_independently(self):
+    def test_images_publish_exactly_one_release_refused_before_any_build(self):
         workflow=(ROOT/'.github/workflows/images.yml').read_text()
         inputs=workflow[workflow.index('    inputs:'):workflow.index('permissions:')]
-        self.assertIn('      releases:\n        type: string\n',inputs)
-        self.assertIn("default: '20.2.4'",inputs)
-        for removed in ('      release:','      mode:','choice'):
+        release=inputs[inputs.index('      release:'):inputs.index('      publish:')]
+        self.assertIn('      release:\n        type: string\n        required: true\n',release)
+        for removed in ('default:','all','comma'):
+            self.assertNotIn(removed,release)
+        for removed in ('      releases:','      mode:','choice'):
             self.assertNotIn(removed,inputs)
-        self.assertIn('image/releases.py plan --releases "$RELEASES"',workflow)
+        self.assertNotIn('inputs.releases',workflow)
+        self.assertNotIn('--releases',workflow)
+        unit=jobs(workflow)['unit']
+        steps=unit[unit.index('    steps:'):].split('\n      - ')
+        # The first step after checkout refuses all, lists, patterns and empty input.
+        self.assertIn('uses: actions/checkout@v4',steps[1])
+        self.assertIn('python3 image/releases.py plan --release "$RELEASE"',steps[2])
+        self.assertIn('RELEASE: ${{ inputs.release }}',steps[2])
+        self.assertIn('    needs: unit\n',jobs(workflow)['build'])
         self.assertIn('matrix: ${{ fromJSON(needs.unit.outputs.matrix) }}',workflow)
-        promote=workflow[workflow.index('  promote:'):]
-        # A failed cohort of one release must not stop the others' promotion.
+        promote=jobs(workflow)['promote']
         self.assertIn('if: always() &&',promote)
         self.assertIn("needs.unit.result == 'success'",promote)
-        self.assertIn('for release in',promote)
-        self.assertIn('image/publish.py promote --release "$release"',promote)
+        self.assertNotIn('for release in',promote)
+        self.assertIn('image/publish.py promote --release "$RELEASE"',promote)
         self.assertIn('image/publish.py health --promotion',promote)
-        self.assertIn('[ "${#incomplete[@]}" -eq 0 ]',promote)
+        self.assertIn('incomplete.txt',promote)
 
     def test_overlapping_selections_promote_under_one_lock(self):
         workflow=(ROOT/'.github/workflows/images.yml').read_text()
@@ -73,10 +82,13 @@ class ProductionWorkflowTests(unittest.TestCase):
         images=jobs((ROOT/'.github/workflows/images.yml').read_text())
         distribute=images['distribute']
         self.assertIn('    needs: promote\n',distribute)
-        # One release's failed promotion must not stop the others' distribution.
-        self.assertIn("needs.promote.result == 'failure'",distribute)
+        # The one release is distributed only after its promotion passed.
+        self.assertNotIn('always()',distribute)
+        self.assertNotIn("needs.promote.result == 'failure'",distribute)
         self.assertIn('    uses: ./.github/workflows/distribute.yml\n',distribute)
         self.assertIn('      artifact: promotions\n',distribute)
+        self.assertIn('      subject: ${{ inputs.release }}\n      lock: releases\n',distribute)
+        self.assertIn('      actions: read\n',distribute)
         test=jobs((ROOT/'.github/workflows/test.yml').read_text())
         promotions=[name for name in test if name.startswith('promote-')]
         self.assertEqual(len(promotions),5)
@@ -89,13 +101,42 @@ class ProductionWorkflowTests(unittest.TestCase):
                 condition=[line for line in test[promote].splitlines() if line.startswith('    if: ')][0]
                 self.assertIn(condition+'\n',distribution[0])
                 self.assertIn('DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}',distribution[0])
+                # One helper per distribution, under its own lock.
+                subject=re.search(r'      subject: ([a-z]+)\n',distribution[0]).group(1)
+                self.assertIn('      lock: '+subject+'\n',distribution[0])
+                self.assertIn('      actions: read\n',distribution[0])
         workflow=(ROOT/'.github/workflows/distribute.yml').read_text()
-        self.assertIn('    concurrency:\n      group: images-distribution-${{ inputs.subject }}\n'
+        self.assertIn('    concurrency:\n      group: images-distribution-${{ inputs.lock }}\n'
                       '      cancel-in-progress: false\n',workflow)
-        self.assertIn('image/distribute.py distribute --promotion',workflow)
-        self.assertIn('incomplete.txt',workflow)
+        self.assertIn('image/distribute.py distribute --promotions',workflow)
+        self.assertIn('--subject "$SUBJECT"',workflow)
+        self.assertNotIn('find "$root" -name promotion.json',workflow)
+        # The subject and runs are refused before any artifact is downloaded.
+        self.assertLess(workflow.index('image/distribute.py admit'),workflow.index('actions/download-artifact'))
         self.assertNotIn('docker buildx build',workflow)
         self.assertIn('image/distribute.py health',(ROOT/'.github/workflows/published-health.yml').read_text())
+
+    def test_redistribution_takes_one_release_of_an_earlier_run_and_never_rebuilds(self):
+        workflow=(ROOT/'.github/workflows/redistribute.yml').read_text()
+        self.assertIn('  workflow_dispatch:',workflow)
+        for trigger in ('  push:','  pull_request:','  schedule:','  workflow_call:'):
+            self.assertNotIn(trigger,workflow)
+        inputs=workflow[workflow.index('    inputs:'):workflow.index('permissions:')]
+        self.assertIn('      release:\n',inputs)
+        self.assertIn('      run_id:\n',inputs)
+        self.assertNotIn('      releases:',inputs)
+        redistribute=jobs(workflow)
+        self.assertEqual(set(redistribute),{'admit','distribute'})
+        self.assertIn('image/distribute.py admit --subject "$RELEASE" --release-only',redistribute['admit'])
+        self.assertNotIn('packages: write',redistribute['admit'])
+        distribute=redistribute['distribute']
+        self.assertIn('    needs: admit\n',distribute)
+        self.assertIn('    uses: ./.github/workflows/distribute.yml\n',distribute)
+        for line in ('      artifact: promotions\n','      subject: ${{ inputs.release }}\n','      lock: releases\n',
+                     '      run_id: ${{ inputs.run_id }}\n'):
+            self.assertIn(line,distribute)
+        for rebuild in ('image/ci.py','publish.py','docker buildx build'):
+            self.assertNotIn(rebuild,workflow)
 
     def test_no_workflow_hard_codes_a_release_list_or_a_separate_channel(self):
         for path in sorted((ROOT/'.github/workflows').glob('*.yml')):

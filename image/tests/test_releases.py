@@ -103,6 +103,38 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(all(c["runner"] == releases.RUNNERS[c["architecture"]] for c in cells))
         self.assertEqual(len(releases.plan(releases.DEFAULT)["matrix"]["include"]), 6)
 
+    def test_a_publishing_run_selects_exactly_one_catalogued_patch_version(self):
+        self.assertEqual(releases.single("19.2.7"), "19.2.7")
+        self.assertEqual(releases.plan("19.2.7", one=True)["releases"], ["19.2.7"])
+        for bad in ("", "all", "ALL", "19.2.7,20.2.5", "19.2.7 20.2.5", "19.2.*", "*", "19.2", "19",
+                    "19.2.99", " 19.2.7", "19.2.7\n", "latest", "v19.2.7", None):
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                releases.plan(bad, one=True)
+        # The command line refuses before it writes any plan output.
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "github-output"
+            for bad in ("all", "19.2.7,20.2.5", "", "19.2.*"):
+                with self.subTest(argument=bad):
+                    result = subprocess.run([sys.executable, str(ROOT / "image/releases.py"), "plan", "--release", bad,
+                                             "--github-output", str(output)], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("exactly one catalogued Ceph patch version", result.stderr)
+                    self.assertFalse(output.exists())
+            # Staging and promotion name one release; neither has a default.
+            for argv in (["--release", "all"], ["--release", "19.2.7,20.2.5"], []):
+                with self.subTest(promote=argv):
+                    result = subprocess.run([sys.executable, str(ROOT / "image/publish.py"), "promote", *argv,
+                                             "--candidates", str(Path(temporary) / "absent"), "--revision", "a",
+                                             "--run-id", "1-1", "--output", str(output)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn("--release", result.stderr)
+                    self.assertFalse(output.exists())
+            value = subprocess.run([sys.executable, str(ROOT / "image/releases.py"), "plan", "--release", "19.2.7",
+                                    "--github-output", str(output)], capture_output=True, text=True, check=True)
+            self.assertEqual(json.loads(value.stdout)["releases"], ["19.2.7"])
+            self.assertIn('releases=["19.2.7"]', output.read_text())
+
     def test_published_releases_are_those_the_catalogue_marks_published(self):
         self.assertEqual(releases.published()[0], releases.DEFAULT)
         self.assertEqual(set(releases.published()),

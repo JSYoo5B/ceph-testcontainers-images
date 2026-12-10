@@ -132,9 +132,18 @@ def selected(value):
     return chosen
 
 
-def plan(value):
-    """The selected releases and the native matrix of their available cohorts."""
-    chosen = selected(value)
+def single(value):
+    """Exactly one catalogued patch version, as a release-writing entry point
+    requires: never all, a list, a pattern or an empty selection."""
+    if not isinstance(value, str) or not VERSION.fullmatch(value) or value not in RELEASES:
+        raise ValueError("Select exactly one catalogued Ceph patch version, not " + repr(value))
+    return value
+
+
+def plan(value, one=False):
+    """The selected releases and the native matrix of their available cohorts.
+    With one, the selection must be exactly one catalogued patch version."""
+    chosen = [single(value)] if one else selected(value)
     available = {name: cohorts(name) for name in chosen}
     return {"releases": chosen, "matrix": {"include": [
         {"release": name, "variant": variant, "architecture": architecture, "runner": RUNNERS[architecture]}
@@ -205,7 +214,9 @@ def main(argv=None):
     role.add_argument("variant", choices=VARIANTS)
     role.add_argument("role", choices=ROLES + tuple(OPTIONAL_ROLES))
     plan_parser = commands.add_parser("plan", help="Print the releases and native matrix of available cohorts")
-    plan_parser.add_argument("--releases", default=DEFAULT, help="all or comma-separated catalogued releases")
+    selection = plan_parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--releases", help="all or comma-separated catalogued releases, for read-only checks")
+    selection.add_argument("--release", help="exactly one catalogued patch version, for a publishing run")
     plan_parser.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
     if args.command == "list":
@@ -217,7 +228,7 @@ def main(argv=None):
     elif args.command == "role":
         print(published_role(args.release, args.variant, args.role))
     elif args.command == "plan":
-        value = plan(args.releases)
+        value = plan(args.release, one=True) if args.release is not None else plan(args.releases)
         if args.github_output:
             with args.github_output.open("a") as output:
                 for field in ("releases", "matrix"):

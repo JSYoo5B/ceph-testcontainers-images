@@ -54,8 +54,10 @@ catalogued release, default first), `published` (the releases that the
 catalogue marks published, default first),
 `official <release> [<architecture>]` (the index or its pinned native child),
 `build-args <release> <distribution>`, `role <release> <variant> <role>` (the
-tag of a published role) and `plan --releases all|<list>` (the native matrix
-of available cohorts).
+tag of a published role), `plan --releases all|<list>` (the native matrix
+of available cohorts, for read-only checks) and `plan --release <release>`
+(the same for exactly one catalogued patch version, as a publishing run
+requires).
 
 ## Distribution inputs
 
@@ -152,9 +154,14 @@ source runtime with the catalogue's build arguments. `python3 image/ci.py
 quick|full --output <directory>` runs the cohort preflight, the build and the
 requested checks.
 
-The manual [images workflow](../.github/workflows/images.yml) takes `releases`
-(`all` or comma-separated catalogued versions, default `20.2.4`) and
-`publish`. It plans the native matrix of the available cohorts and runs
+The manual [images workflow](../.github/workflows/images.yml) takes `release`,
+exactly one catalogued patch version with no default, and `publish`. Its first
+step refuses `all`, a comma-separated or space-separated list, a pattern, an
+empty value and an uncatalogued version before any build job starts, and
+`image/publish.py stage` and `promote` refuse the same for their required
+`--release`. Several releases are published by separate runs, which an
+operator can spread over time; nothing starts them as a batch. The workflow
+plans the native matrix of the release's available cohorts and runs
 `image/ci.py --scope full` for each one. The build and the image requirement
 (quick) check of every role on the cohort's platform (`quick/check-report.json`)
 are the publication gate. The functional scenarios then run as an auxiliary
@@ -165,8 +172,8 @@ or incomplete functional result does not fail the job and never blocks staging
 or promotion; a published version later found broken is rebuilt and replaced.
 With `publish`, each cohort stages the images that passed the requirement
 check and records the functional outcome in its candidate. The promote job
-then promotes and health-checks every selected release on its own, and its
-receipt carries each cohort's functional outcome:
+then promotes and health-checks the release, and its receipt carries each
+cohort's functional outcome:
 
 - a release is promoted only when every available cohort passed the
   requirement check and was staged in the same run and revision, and a cohort
@@ -175,9 +182,18 @@ receipt carries each cohort's functional outcome:
   same workflow run and revision; candidates from other runs, revisions or
   future attempts remain invalid. Promotion records each cohort's staging
   run/attempt in `candidate_runs`, and the promotion's own identity in `run_id`;
-- a release with a failed cohort stays unpublished without blocking the
-  promotion of the others, and the job fails when any selected release is
-  incomplete.
+- a release with a failed cohort stays unpublished, `incomplete.txt` in the
+  `promotions` artifact names it and the job fails.
+
+For example, to publish 20.2.5:
+
+```sh
+gh workflow run images.yml -R JSYoo5B/ceph-testcontainers-images --ref main \
+  -f release=20.2.5 -f publish=true
+```
+
+The run's `promotions` artifact holds `20.2.5/promotion.json` (the receipt) and
+`20.2.5/promotion.log`.
 
 Reviewers can run the same checks on a pull request with
 `/ci run image-quick [on <release>|all]` (official `amd64`) or
@@ -205,10 +221,12 @@ project image. A release role or helper reaches its own repository only
 through one flow: build, the image requirement (quick) gate, staging,
 promotion and its health check in the canonical repository, then
 distribution. Distribution starts by itself after each passed promotion: the
-`distribute` job of the images workflow for the releases, and one
+`distribute` job of the images workflow for its release, and one
 `distribute-*` job of the checker workflow for each helper, both through the
-[distribute workflow](../.github/workflows/distribute.yml). It copies each
-promoted index to these tags:
+[distribute workflow](../.github/workflows/distribute.yml). The
+[redistribute workflow](../.github/workflows/redistribute.yml) repeats it for
+one release of an earlier run ([Redistribution](#redistribution)). It copies
+each promoted index to these tags:
 
 | Canonical tag | GHCR | Docker Hub |
 | --- | --- | --- |
@@ -226,11 +244,21 @@ images as its canonical tag, so a cohort the catalogue marks unavailable is
 absent there too. The `-linux-<architecture>` platform tags, candidates and
 other uploads stay in the canonical repository only.
 
-`python3 image/distribute.py distribute --promotion promotion.json` reads the
-receipt of a passed promotion and copies each index it promoted, by the digest
-the receipt records, never by tag. Nothing is rebuilt and no check runs again.
-For every destination it records, in `distribution.json` (uploaded as the
-`distributions-<subject>` artifact):
+A distribution has one subject: one catalogued release or one published
+helper. `python3 image/distribute.py distribute --promotions <artifact>
+--subject <release|helper> --source-run <run ID> --output distribution.json`
+first refuses any other subject (`all`, a list, a pattern, an empty value) and
+a run that is not a run ID, then selects the subject's receipt from the
+downloaded promotion artifact, which may hold other releases. The artifact
+must hold exactly one receipt of the subject, made by the given run, passed
+and not listed in `incomplete.txt`; a missing, repeated, foreign or incomplete
+promotion is refused before any registry is read, and the other receipts are
+neither distributed nor changed. The receipt's SHA-256, its run and revision
+identify the accepted generation, recorded under `promotion` in the result.
+It then copies each index the receipt promoted, by the digest the receipt
+records, never by tag. Nothing is rebuilt and no check runs again. For every
+destination it records, in `distribution.json` (uploaded as the
+`distributions-<subject>` artifact, `<subject>/distribution.json`):
 
 - the copy, or `present` when the destination already names the index;
 - the authenticated readback: the destination names the accepted index digest
@@ -240,19 +268,70 @@ For every destination it records, in `distribution.json` (uploaded as the
   readback confirms but that an anonymous client cannot read fails here.
 
 A failed destination does not stop the others and never changes the canonical
-publication. The job then fails and the receipt is `incomplete`. Re-running
-that distribute job alone (not every failed job of the run, which would run
-the promotion again) copies only the destinations that still lack the index.
+publication. The job then fails and the result is `incomplete`.
+
+`--progress <directory>` names earlier `distribution.json` records, from any
+artifact. A destination that one of them records as passed is reused, without
+a registry request, when the record belongs to the same receipt (the same
+SHA-256) and names the same canonical tag, index digest and platform digests;
+the reused record keeps its original evidence and adds `reused_from` (the
+distribution run and start time that verified it). Records of another
+generation are listed under `progress.ignored` and never used. The distribute
+workflow passes the `distributions-*` artifacts of the progress run: an earlier
+attempt of the same run, the promotion run, or the run it is given. Re-running
+a failed distribute job alone (not every failed job of the run, which would
+run the promotion again) therefore requests only the destinations that it has
+not verified.
+
+HTTP 429 from a registry is throttling, never a missing tag or a refusal: an
+anonymous read, the anonymous token request, the copy and the authenticated
+readback all wait and retry. A request waits as long as the registry's
+`Retry-After` asks, or else 30 seconds doubled per retry, for at most 5
+retries; a single wait above 300 seconds is not made, and one registry's
+waits add up to at most 1200 seconds per distribution. Past a bound that
+registry is left alone for the rest of the distribution: its destinations are
+recorded with the step `throttled` and the status `throttled`, the result is
+`incomplete`, and `throttling` records each registry's 429 count, waited
+seconds and the bound it reached. A throttled lookup of a destination never
+leads to a copy. A throttled canonical read is recorded under `unverified` and
+not copied.
 
 A promotion's receipt fixes its generation: a distribution copies only the
 indexes that promotion accepted, each a single index by digest, so platforms of
 different promotions cannot mix. Before copying an index it reads the
 canonical tag; when a newer promotion has replaced it, that tag is recorded as
 `superseded` and not copied, and the newer promotion's distribution copies its
-own. Distributions of the same subject (the releases, or one helper) take one
-lock, `images-distribution-<subject>`, so their copies never interleave; as with
-promotion, a second waiting distribution replaces the first, which is
-cancelled and can be re-run. The promotion locks are unchanged.
+own. Distributions take one lock per set of repositories,
+`images-distribution-releases` for every release, whichever version, and
+`images-distribution-<helper>` for a helper. Their copies never interleave
+and separate version runs never add up to a larger burst against a registry.
+As with promotion, a second waiting distribution replaces the first, which is
+cancelled and can be dispatched again. The promotion locks are unchanged.
+
+### Redistribution
+
+The [redistribute workflow](../.github/workflows/redistribute.yml) distributes
+again the passed promotion of one release from an earlier images run, for
+example after registry throttling left it incomplete. It takes `release`
+(exactly one catalogued patch version), `run_id` (the images run whose
+`promotions` artifact holds the receipt) and optionally `progress_run_id` (the
+run whose distribution records are reused; by default the images run). Its
+first job refuses anything but one catalogued release and run IDs. It does
+not build, check or promote, and it reads only the selected release's
+receipt and destinations. For example, for 19.2.7 from images run
+48452196725:
+
+```sh
+gh workflow run redistribute.yml -R JSYoo5B/ceph-testcontainers-images --ref main \
+  -f release=19.2.7 -f run_id=48452196725
+```
+
+The result is the `distributions-19.2.7` artifact of the redistribute run,
+`19.2.7/distribution.json`, and `gh run view <run> --log` shows each
+destination as distributed, reused or throttled. If that run is still
+incomplete, dispatch again later with `-f progress_run_id=<that run>` so its
+verified destinations are reused. Other releases' results are separate
+artifacts of other runs and are not changed.
 
 The weekly [published image health workflow](../.github/workflows/published-health.yml)
 also runs `python3 image/distribute.py health`: every distributed tag of the
