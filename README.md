@@ -191,7 +191,10 @@ its own role on GHCR and Docker Hub:
 `docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`. Each
 helper likewise appears as `ceph-testcontainers-<helper>:v<contract>` on both
 registries. The canonical repository remains the publication source; see
-[Distribution](docs/RELEASES.md#distribution).
+[Distribution](docs/RELEASES.md#distribution). The
+[redistribute workflow](.github/workflows/redistribute.yml) distributes one
+release's passed promotion from an earlier run again, without rebuilding
+([Redistribution](docs/RELEASES.md#redistribution)).
 
 The [checker workflow](.github/workflows/test.yml) runs the host unit and
 extension checks. It does not build a Ceph release matrix on every PR or push.
@@ -212,18 +215,17 @@ owner, member or collaborator may run a command on an open same-repository
 PR. The head SHA is frozen before checkout; native jobs have a read-only token
 and cannot publish. Results appear as a commit status with the run link.
 
-The manual [images workflow](.github/workflows/images.yml) takes `releases`
-(`all` or comma-separated catalogued versions, default `20.2.4`) and builds
-every available cohort. The image requirement (quick) check of every role on
+The manual [images workflow](.github/workflows/images.yml) takes `release`,
+exactly one catalogued patch version (`all`, lists and an empty value are
+refused before any build), and builds every available cohort of it. The image requirement (quick) check of every role on
 the cohort's platform gates publication. The functional scenarios
 (split/aggregate topologies and RGW multisite without a client image) also run
 for every cohort, but only as auxiliary evidence: their outcome is recorded in
 `functional-summary.json`, in the staged candidate and in the promotion
 receipt, and a failing or incomplete functional result does not block staging
 or promotion. A published version later found broken is rebuilt and replaced.
-Each release is promoted on its own and requires all of its available native
-cohorts to pass the requirement check; a failed cohort blocks that release, not
-the others. Publication and registry health remain separate from downstream
+A release is promoted only when all of its available native cohorts pass the
+requirement check. Publication and registry health remain separate from downstream
 consumer validation.
 
 The extension checks select the published role images by tag, and the weekly
