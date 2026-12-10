@@ -394,6 +394,20 @@ jobs:
       extension: netem
       images: ${{ needs.promote-extension.outputs.images }}
 
+  distribute-extension:
+    if: inputs.publish
+    needs: promote-extension
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/distribute.yml
+    with:
+      artifact: extension-promotion
+      subject: netem
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
   promote-capture-extension:
     # Both architectures' capture jobs must have passed and uploaded their own
     # tested helper; a failed platform uploads nothing and blocks promotion.
@@ -441,6 +455,20 @@ jobs:
     with:
       extension: capture
       images: ${{ needs.promote-capture-extension.outputs.images }}
+
+  distribute-capture-extension:
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: promote-capture-extension
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/distribute.yml
+    with:
+      artifact: extension-capture-promotion
+      subject: capture
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   promote-blockio-extension:
     # Both architectures' blockio jobs must have passed and uploaded their own
@@ -490,6 +518,20 @@ jobs:
       extension: blockio
       images: ${{ needs.promote-blockio-extension.outputs.images }}
 
+  distribute-blockio-extension:
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: promote-blockio-extension
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/distribute.yml
+    with:
+      artifact: extension-blockio-promotion
+      subject: blockio
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
   promote-clock-extension:
     # Both architectures' clock jobs must have passed and uploaded their own
     # tested helper; a failed platform uploads nothing and blocks promotion.
@@ -537,6 +579,20 @@ jobs:
     with:
       extension: clock
       images: ${{ needs.promote-clock-extension.outputs.images }}
+
+  distribute-clock-extension:
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: promote-clock-extension
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/distribute.yml
+    with:
+      artifact: extension-clock-promotion
+      subject: clock
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   insmoder-extension:
     # The insmoder helper is built and quick-checked on both architectures; the
@@ -648,3 +704,17 @@ jobs:
     with:
       extension: insmoder
       images: ${{ needs.promote-insmoder-extension.outputs.images }}
+
+  distribute-insmoder-extension:
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: promote-insmoder-extension
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/distribute.yml
+    with:
+      artifact: extension-insmoder-promotion
+      subject: insmoder
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

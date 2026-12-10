@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Distribute accepted publications to the role and helper repositories.
+
+ghcr.io/jsyoo5b/ceph-testcontainers-images remains the canonical publication:
+every release, helper, candidate and other project image is uploaded there
+first. After a release or helper promotion passes, this copies each index it
+promoted, by the exact digest in its receipt, to one repository per role or
+helper on GHCR and Docker Hub:
+
+  <variant>-<release>-<role>  ->  ceph-testcontainers-<role>:<variant>-<release>
+  extension-<helper>-v<N>     ->  ceph-testcontainers-<helper>:v<N>
+
+Nothing is rebuilt or checked again: a copy is correct when each destination
+reads back as the accepted index with exactly its tested platform images, and
+available when an anonymous client reads the same. Candidate (ci-*), platform
+and other tags of the canonical repository are never distributed.
+"""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import publish
+import releases
+
+NAMESPACES = ("ghcr.io/jsyoo5b", "docker.io/jsyoo5b")
+PREFIX = "ceph-testcontainers-"
+# Registry hosts whose API is served under another name.
+API_HOSTS = {"docker.io": "registry-1.docker.io"}
+ACCEPT = ", ".join(("application/vnd.oci.image.index.v1+json",
+                    "application/vnd.docker.distribution.manifest.list.v2+json",
+                    "application/vnd.oci.image.manifest.v1+json",
+                    "application/vnd.docker.distribution.manifest.v2+json"))
+require = publish.require
+
+
+def release_destinations(release, variant, role):
+    return [namespace + "/" + PREFIX + role + ":" + variant + "-" + release for namespace in NAMESPACES]
+
+
+def extension_destinations(extension):
+    contract = publish.extensions().EXTENSIONS[extension]["contract"]
+    return [namespace + "/" + PREFIX + extension + ":v" + contract for namespace in NAMESPACES]
+
+
+def release_mapping(release, published_only=False):
+    """{canonical index tag: {destinations, architectures}} for a release: its
+    available cohorts and either every contract role (what a promotion
+    publishes) or the roles the catalogue records as published."""
+    platforms = publish.published_architectures(release)
+    roles = (lambda variant: releases.published_roles(release, variant)) if published_only else publish.active_roles
+    return {publish.release_tag(release, variant, role): {
+                "destinations": release_destinations(release, variant, role), "architectures": platforms[variant]}
+            for variant in platforms for role in roles(variant)}
+
+
+def extension_mapping(extension):
+    return {publish.extension_tag(extension): {"destinations": extension_destinations(extension),
+                                               "architectures": list(publish.ARCHITECTURES)}}
+
+
+def published_mapping():
+    """The mapping of every published release role and every published helper."""
+    mapping = {}
+    for release in releases.published():
+        mapping.update(release_mapping(release, published_only=True))
+    for extension in publish.extensions().PUBLISHED:
+        mapping.update(extension_mapping(extension))
+    return mapping
+
+
+def plan(receipt):
+    """The accepted generation of a passed promotion: for each promoted index,
+    its digest, its tested platform digests and its destinations."""
+    if "extension" in receipt:
+        identities = publish.extension_promotion_identities(receipt)
+        mapping = extension_mapping(receipt["extension"])
+    else:
+        identities = publish.promotion_identities(receipt)
+        mapping = release_mapping(receipt["release"])
+    require(set(identities) == set(mapping), "Promotion indexes differ from the distribution mapping")
+    subjects = []
+    for tag, children in identities.items():
+        index = receipt["indexes"][tag]
+        listed = {(m.get("platform", {}).get("os"), m.get("platform", {}).get("architecture")): m.get("digest")
+                  for m in index.get("manifests", [])}
+        require(isinstance(index.get("digest"), str) and publish.DIGEST.fullmatch(index["digest"]) is not None,
+                "The promoted index of " + tag + " has no digest")
+        require(listed == children and len(index["manifests"]) == len(children),
+                "The promoted index of " + tag + " differs from its tested platforms")
+        subjects.append({"source": tag, "digest": index["digest"], "children": children,
+                         "destinations": mapping[tag]["destinations"]})
+    return subjects
+
+
+# Anonymous registry reads: no stored credential is used, so a read that
+# passes shows that anyone can pull the reference. HEAD requests carry the
+# manifest digest and do not count as pulls against registry rate limits.
+_tokens = {}
+
+
+def _split(reference):
+    registry, rest = reference.split("/", 1)
+    repository, separator, ref = rest.partition("@")
+    if not separator:
+        repository, ref = rest.rsplit(":", 1)
+    return API_HOSTS.get(registry, registry), repository, ref
+
+
+def _token(challenge, repository):
+    scheme, _, parameters = challenge.partition(" ")
+    require(scheme.lower() == "bearer", "Unsupported registry challenge: " + challenge)
+    fields = dict(re.findall(r'(\w+)="([^"]*)"', parameters))
+    require("realm" in fields, "Registry challenge without a realm: " + challenge)
+    query = urllib.parse.urlencode({"service": fields.get("service", ""), "scope": "repository:" + repository + ":pull"})
+    with urllib.request.urlopen(fields["realm"] + "?" + query, timeout=60) as response:
+        value = json.load(response)
+    token = value.get("token") or value.get("access_token")
+    require(isinstance(token, str) and token, "The registry issued no anonymous token")
+    return token
+
+
+def anonymous(reference, method="HEAD"):
+    """(HTTP status, manifest digest, body) of an anonymous manifest read."""
+    host, repository, ref = _split(reference)
+    url = "https://" + host + "/v2/" + repository + "/manifests/" + ref
+    try:
+        # A cached token may have expired: a refused read fetches a fresh
+        # token once, and a read refused with a fresh token is not public.
+        for fresh in (False, True):
+            headers = {"Accept": ACCEPT}
+            if (host, repository) in _tokens:
+                headers["Authorization"] = "Bearer " + _tokens[(host, repository)]
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, method=method, headers=headers),
+                                            timeout=60) as response:
+                    return (response.status, response.headers.get("Docker-Content-Digest"),
+                            response.read() if method == "GET" else b"")
+            except urllib.error.HTTPError as error:
+                if error.code != 401 or fresh:
+                    return error.code, None, b""
+                _tokens[(host, repository)] = _token(error.headers.get("WWW-Authenticate", ""), repository)
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        raise publish.PublishError("Anonymous read of " + reference + " failed: " + str(error))
+
+
+def children_of(index):
+    return {(m.get("platform", {}).get("os"), m.get("platform", {}).get("architecture")): m.get("digest")
+            for m in index.get("manifests", [])}
+
+
+def require_public(destination, digest, children):
+    """An anonymous client reads the destination tag as the accepted index and
+    every platform image it lists from the destination repository."""
+    status, observed, _ = anonymous(destination)
+    require(status == 200, destination + " is not publicly readable (HTTP %d)" % status)
+    require(observed == digest, destination + " is publicly read as " + str(observed) + ", not " + digest)
+    repository = destination.rsplit(":", 1)[0]
+    for (_, architecture), child in sorted(children.items()):
+        status, observed, _ = anonymous(repository + "@" + child)
+        require(status == 200 and observed == child,
+                destination + ": the linux/" + architecture + " image is not publicly readable (HTTP %d)" % status)
+
+
+def copy(subject, destination):
+    """Copy one accepted index to one destination and verify it. The record
+    names the step that failed; a failure never stops another destination."""
+    record = {"source": subject["source"], "digest": subject["digest"],
+              "platforms": {architecture: digest for (_, architecture), digest in sorted(subject["children"].items())},
+              "copy": "not_run", "readback": "not_run", "public": "not_run", "status": "failed"}
+    step = "copy"
+    try:
+        status, previous, _ = anonymous(destination)
+        record["previous"] = previous if status == 200 else None
+        if previous == subject["digest"]:
+            record["copy"] = "present"
+        else:
+            # One source index by digest: the registry copy keeps its exact
+            # bytes, so it cannot mix platforms from another promotion.
+            publish.run(["docker", "buildx", "imagetools", "create", "--tag", destination,
+                         publish.REGISTRY + "@" + subject["digest"]])
+            record["copy"] = "copied"
+        step = "readback"
+        index = publish.manifest(destination)
+        require(index.get("digest") == subject["digest"], destination + " reads back as " + str(index.get("digest")))
+        require(children_of(index) == subject["children"] and len(index.get("manifests", [])) == len(subject["children"]),
+                destination + " does not list exactly the accepted platform images")
+        record["readback"] = "passed"
+        step = "public"
+        require_public(destination, subject["digest"], subject["children"])
+        record.update(public="passed", status="passed")
+    except publish.PublishError as error:
+        record[step] = "failed"
+        record["error"] = str(error).strip()[-2000:]
+    return record
+
+
+def distribute(args):
+    receipt_bytes = args.promotion.read_bytes()
+    receipt = json.loads(receipt_bytes)
+    subjects = plan(receipt)
+    result = {"schema": 1, "status": "distributing",
+              "promotion": {"sha256": hashlib.sha256(receipt_bytes).hexdigest(), "run_id": receipt.get("run_id"),
+                            "revision": receipt.get("revision"),
+                            **({"extension": receipt["extension"]} if "extension" in receipt
+                               else {"release": receipt["release"]})},
+              "started_at": datetime.now(timezone.utc).isoformat(), "superseded": {}, "destinations": {}}
+    publish.save(args.output, result)
+    for subject in subjects:
+        # A newer promotion has moved the canonical tag: this generation is
+        # never copied over it; that promotion's distribution copies its own.
+        current = publish.manifest(subject["source"]).get("digest")
+        if current != subject["digest"]:
+            result["superseded"][subject["source"]] = {"accepted": subject["digest"], "current": current}
+            publish.save(args.output, result)
+            print("Superseded, not distributed: " + subject["source"], flush=True)
+            continue
+        for destination in subject["destinations"]:
+            record = copy(subject, destination)
+            result["destinations"][destination] = record
+            publish.save(args.output, result)
+            print(("Distributed: " if record["status"] == "passed" else "Distribution failed: ") + destination
+                  + " <- " + subject["source"] + "@" + subject["digest"], flush=True)
+    failed = sorted(d for d, record in result["destinations"].items() if record["status"] != "passed")
+    result.update(status="incomplete" if failed else "complete", finished_at=datetime.now(timezone.utc).isoformat())
+    publish.save(args.output, result)
+    for destination in failed:
+        print(destination + ": " + result["destinations"][destination].get("error", ""), file=sys.stderr)
+    require(not failed, "Distribution incomplete: %d of %d destinations failed; the canonical publication is unchanged"
+            % (len(failed), len(result["destinations"])))
+
+
+def health(args):
+    """Every distributed tag of the published releases and helpers is publicly
+    readable as exactly the index its canonical tag names now, with every
+    platform image present in the destination repository."""
+    problems = []
+    checked = 0
+    for source, value in published_mapping().items():
+        status, digest, body = anonymous(source, "GET")
+        if status != 200:
+            problems.append(source + ": canonical tag is not publicly readable (HTTP %d)" % status)
+            continue
+        children = children_of(json.loads(body))
+        if set(children) != {("linux", a) for a in value["architectures"]}:
+            problems.append(source + ": canonical tag does not list exactly "
+                            + " and ".join("linux/" + a for a in value["architectures"]))
+            continue
+        for destination in value["destinations"]:
+            checked += 1
+            try:
+                require_public(destination, digest, children)
+            except publish.PublishError as error:
+                problems.append(str(error).splitlines()[0] + " (canonical " + source + ")")
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    print("Distributed tags: %d checked, %d problems" % (checked, len(problems)))
+    require(not problems, "Distributed tags differ from the canonical publication or are not public")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("distribute", help="Copy the indexes of a passed promotion to its destinations")
+    run.add_argument("--promotion", type=Path, required=True, help="promotion.json of a release or helper promotion")
+    run.add_argument("--output", type=Path, required=True)
+    commands.add_parser("health", help="Check every distributed tag of the published releases and helpers")
+    commands.add_parser("map", help="Print the destinations of every published release role and helper")
+    args = parser.parse_args(argv)
+    if args.command == "map":
+        print(json.dumps({source: value["destinations"] for source, value in published_mapping().items()}, indent=2))
+    elif args.command == "health":
+        health(args)
+    else:
+        distribute(args)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (publish.PublishError, OSError, ValueError, KeyError) as error:
+        print("Image distribution failed: " + str(error), file=sys.stderr)
+        sys.exit(1)

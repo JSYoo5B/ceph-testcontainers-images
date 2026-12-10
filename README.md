@@ -44,6 +44,7 @@ image/extension_check.py     Checker for opt-in extension images
 image/capture_experiment*.py Unwired capture file-size-limit experiment supervisor
 image/extensions/            Extension images and their probes
 image/publish.py             Publish CI-tested images and promote release tags
+image/distribute.py          Copy promoted indexes to the role and helper repositories
 image/releases.json          Catalogued releases and their pinned inputs
 image/releases.py            Catalogue loader and release commands
 image/ci.py                  Build and check one native release cohort
@@ -184,6 +185,14 @@ Roles are `essential`, `client`, `cephfs`, `rbd-aux`, `rgw` and the aggregate
 roles required by the feature, as documented in
 [Dependency roles](docs/ROLES.md).
 
+Each promoted role index is also distributed, unchanged, to a repository of
+its own role on GHCR and Docker Hub:
+`ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` and
+`docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`. Each
+helper likewise appears as `ceph-testcontainers-<helper>:v<contract>` on both
+registries. The canonical repository remains the publication source; see
+[Distribution](docs/RELEASES.md#distribution).
+
 The [checker workflow](.github/workflows/test.yml) runs the host unit and
 extension checks. It does not build a Ceph release matrix on every PR or push.
 Reviewers can request additional image checks with a PR comment:
@@ -220,7 +229,8 @@ consumer validation.
 The extension checks select the published role images by tag, and the weekly
 [published image health workflow](.github/workflows/published-health.yml)
 checks that every published role tag and every helper tag still resolves and
-lists its expected platforms. A compatible republication under the same tag
+lists its expected platforms, and that every distributed tag is public and
+names the same index as its canonical tag. A compatible republication under the same tag
 needs no change in this repository for either to cover it.
 
 ### Selecting images by tag

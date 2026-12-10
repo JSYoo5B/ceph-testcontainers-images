@@ -3,7 +3,9 @@ name: published image health
 # A release tag lists the platform images of its available catalogued cohorts
 # (two, unless the catalogue marks one unavailable). Deleting a platform tag or
 # an untagged platform version leaves a release tag that still resolves but can
-# no longer be pulled, which consumers only notice when their CI fails.
+# no longer be pulled, which consumers only notice when their CI fails. The
+# role and helper repositories on GHCR and Docker Hub must also serve, to an
+# anonymous client, exactly the index each canonical tag names.
 on:
   schedule:
     - cron: '23 3 * * 1'
@@ -16,7 +18,7 @@ permissions:
 jobs:
   health:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
@@ -29,3 +31,6 @@ jobs:
       - name: Every extension helper tag still resolves to both platform images
         if: always()
         run: python3 image/publish.py extension-health
+      - name: Every distributed tag is public and equals its canonical tag
+        if: always()
+        run: python3 image/distribute.py health

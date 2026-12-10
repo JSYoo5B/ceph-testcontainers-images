@@ -609,26 +609,49 @@ def published_architectures(release):
             for variant in VARIANTS if any(v == variant for v, _ in expected)}
 
 
+def promotion_identities(receipt):
+    """The index tags of a passed release promotion receipt and, for each, its
+    tested platform digests {(os, architecture): digest}, as the catalogue
+    defines the release's available cohorts and roles."""
+    require(receipt.get('status') == 'passed', 'Promotion must have completed')
+    release = receipt.get('release')
+    require(release in releases.RELEASES, 'Promotion names an uncatalogued release')
+    platforms = published_architectures(release)
+    tags = {release_tag(release, v, r): platforms[v] for v in platforms for r in active_roles(v)}
+    require(set(receipt.get('indexes', {})) == set(tags), 'Promotion indexes differ from the catalogued cohorts')
+    images = receipt.get('images', {})
+    require(isinstance(images, dict) and set(images) == set(platforms)
+            and all(isinstance(images[v], dict) and set(images[v]) == set(platforms[v]) for v in platforms),
+            'Promotion images differ from the catalogued cohorts')
+    require(all(isinstance(roles, dict) and set(roles) == set(active_roles(v))
+                and all(isinstance(d, str) and DIGEST.fullmatch(d) for d in roles.values())
+                for v in platforms for roles in images[v].values()), 'Promotion image digests are incomplete')
+    return {release_tag(release, v, r): {('linux', a): images[v][a][r] for a in platforms[v]}
+            for v in platforms for r in active_roles(v)}
+
+
+def extension_promotion_identities(receipt):
+    """The same for a passed extension promotion receipt: its one helper index
+    tag and the digests of both platforms."""
+    require(receipt.get('status') == 'passed', 'Promotion must have completed')
+    extension = receipt.get('extension')
+    require(extension in extensions().PUBLISHED, 'Promotion names an unpublished extension')
+    tag = extension_tag(extension)
+    require(set(receipt.get('indexes', {})) == {tag}, 'Promotion indexes differ from the helper contract')
+    images = receipt.get('images', {})
+    require(isinstance(images, dict) and set(images) == {extension} and isinstance(images[extension], dict)
+            and set(images[extension]) == set(ARCHITECTURES)
+            and all(isinstance(d, str) and DIGEST.fullmatch(d) for d in images[extension].values()),
+            'Promotion image digests are incomplete')
+    return {tag: {('linux', a): images[extension][a] for a in ARCHITECTURES}}
+
+
 def health(args):
     """Check the native platforms of the selected published role indexes."""
     promotion = getattr(args, 'promotion', None)
     if promotion:
-        receipt = json.loads(promotion.read_text())
-        require(receipt.get('status') == 'passed', 'Promotion must have completed')
-        release = receipt.get('release')
-        require(release in releases.RELEASES, 'Promotion names an uncatalogued release')
-        platforms = published_architectures(release)
-        tags = {release_tag(release, v, r): platforms[v] for v in platforms for r in active_roles(v)}
-        require(set(receipt.get('indexes', {})) == set(tags), 'Promotion indexes differ from the catalogued cohorts')
-        images = receipt.get('images', {})
-        require(isinstance(images, dict) and set(images) == set(platforms)
-                and all(isinstance(images[v], dict) and set(images[v]) == set(platforms[v]) for v in platforms),
-                'Promotion images differ from the catalogued cohorts')
-        require(all(isinstance(roles, dict) and set(roles) == set(active_roles(v))
-                    and all(isinstance(d, str) and DIGEST.fullmatch(d) for d in roles.values())
-                    for v in platforms for roles in images[v].values()), 'Promotion image digests are incomplete')
-        identities = {release_tag(release, v, r): {('linux', a): images[v][a][r] for a in platforms[v]}
-                      for v in platforms for r in active_roles(v)}
+        identities = promotion_identities(json.loads(promotion.read_text()))
+        tags = {tag: [a for _, a in platforms] for tag, platforms in identities.items()}
         check_tags(list(tags), tags, identities)
     else:
         # The published role tags of the selected releases; an optional role

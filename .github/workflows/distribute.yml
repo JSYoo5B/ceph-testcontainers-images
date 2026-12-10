@@ -1,0 +1,87 @@
+name: distribute
+
+# Copies what a passed promotion of the same run published in the canonical
+# repository to the role and helper repositories on GHCR and Docker Hub
+# (docs/RELEASES.md#distribution). Each promoted index is copied by the exact
+# digest its receipt records; nothing is rebuilt or checked again. A failed
+# destination leaves the canonical publication as it is and fails this job;
+# re-running this job alone copies only the destinations still missing.
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: The promotion artifact of this run
+        required: true
+        type: string
+      subject:
+        description: What the promotion published, which names the distribution lock
+        required: true
+        type: string
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  distribute:
+    # Distributions of the same subject run one at a time, and each refuses
+    # a tag whose canonical index a newer promotion has replaced, so an
+    # older generation never overwrites a newer one. A second waiting
+    # distribution replaces the first one, which is cancelled.
+    concurrency:
+      group: images-distribution-${{ inputs.subject }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/promotions
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Without Docker Hub credentials the GHCR destinations are still
+      # distributed; every Docker Hub destination is recorded as failed.
+      - uses: docker/login-action@v3
+        continue-on-error: true
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Distribute every promotion whose canonical publication completed
+        run: |
+          root="$RUNNER_TEMP/promotions"
+          output="$RUNNER_TEMP/distributions"
+          status=0
+          while IFS= read -r receipt; do
+            name="$(dirname "${receipt#"$root"/}")"
+            if [ -f "$root/incomplete.txt" ] && grep -qxF "$name" "$root/incomplete.txt"; then
+              echo "Not distributed, its canonical publication is incomplete: $name"
+              continue
+            fi
+            mkdir -p "$output/$name"
+            if ! python3 image/distribute.py distribute --promotion "$receipt" \
+                --output "$output/$name/distribution.json"; then
+              status=1
+              echo "::error::Distribution incomplete: $name"
+            fi
+          done < <(find "$root" -name promotion.json | sort)
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: distributions-${{ inputs.subject }}
+          # A re-run of this job replaces the receipts of the attempt it retries.
+          overwrite: true
+          path: ${{ runner.temp }}/distributions/
+          retention-days: 30
+          if-no-files-found: warn
