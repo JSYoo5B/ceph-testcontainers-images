@@ -2,35 +2,36 @@ name: images
 on:
   workflow_dispatch:
     inputs:
-      releases:
+      release:
         type: string
-        default: '20.2.4'
-        description: 'all, or comma-separated releases from image/releases.json'
+        required: true
+        description: 'Exactly one Ceph patch version from image/releases.json, for example 20.2.5'
       publish:
         type: boolean
         default: false
 permissions:
   contents: read
 concurrency:
-  # Runs with the same selection queue; other selections build and check in
+  # Runs of the same release queue; other releases build and check in
   # parallel. Staged candidates use run-unique tags, so only promotion shares
   # mutable tags, and the promote job serializes on its own.
-  group: images-${{ github.event_name }}-${{ github.ref }}-${{ inputs.releases }}
+  group: images-${{ github.event_name }}-${{ github.ref }}-${{ inputs.release }}
   cancel-in-progress: false
 jobs:
   unit:
     runs-on: ubuntu-24.04
     outputs:
-      releases: ${{ steps.plan.outputs.releases }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
-      - run: make base-check
-      - name: Plan the available native cohorts of the selected releases
+      # One explicit catalogued patch version per run: all, a list, a
+      # pattern or an empty input is refused here, before any build job.
+      - name: Plan the available native cohorts of exactly one release
         id: plan
         env:
-          RELEASES: ${{ inputs.releases }}
-        run: python3 image/releases.py plan --releases "$RELEASES" --github-output "$GITHUB_OUTPUT"
+          RELEASE: ${{ inputs.release }}
+        run: python3 image/releases.py plan --release "$RELEASE" --github-output "$GITHUB_OUTPUT"
+      - run: make base-check
   build:
     needs: unit
     strategy:
@@ -73,13 +74,13 @@ jobs:
             ${{ runner.temp }}/candidate
           retention-days: 14
   promote:
-    # Each selected release is promoted on its own: a release with a failed
-    # cohort stays unpublished without blocking the others, and the job fails.
+    # The release is promoted only when every available cohort was staged; a
+    # failed cohort leaves it unpublished, and the job fails.
     if: always() && github.event_name == 'workflow_dispatch' && inputs.publish && needs.unit.result == 'success'
     needs: [unit, build]
-    # Selections can overlap ("20.2.4" and "all" both rewrite 20.2.4's
-    # tags), so every promotion, on any branch, takes one lock: a run's tag
-    # writes, readback and health check never interleave with another's.
+    # Runs of the same release, from any branch, rewrite the same tags, so
+    # every promotion takes one lock: a run's tag writes, readback and health
+    # check never interleave with another's.
     # A second waiting promotion replaces the first one, which is cancelled.
     concurrency:
       group: images-promotion
@@ -100,32 +101,31 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Promote each complete release and check its registry indexes
+      - name: Promote the complete release and check its registry indexes
         env:
-          RELEASES: ${{ needs.unit.outputs.releases }}
+          RELEASE: ${{ inputs.release }}
         run: |
           output="$RUNNER_TEMP/promotions"
-          incomplete=()
-          for release in $(jq -r '.[]' <<<"$RELEASES"); do
-            mkdir -p "$output/$release/candidates"
-            for artifact in candidates/images-"$release"-*; do
-              if [ -d "$artifact" ]; then cp -R "$artifact" "$output/$release/candidates/"; fi
-            done
-            if python3 image/publish.py promote --release "$release" --candidates "$output/$release/candidates" \
-                --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-                --output "$output/$release/promotion.json" > "$output/$release/promotion.log" 2>&1 &&
-              python3 image/publish.py health --promotion "$output/$release/promotion.json" \
-                >> "$output/$release/promotion.log" 2>&1; then
-              echo "Published and verified: $release"
-            else
-              incomplete+=("$release")
-              echo "::error::Publication incomplete: $release"
-              tail -n 20 "$output/$release/promotion.log"
-            fi
-            rm -rf "$output/$release/candidates"
+          mkdir -p "$output/$RELEASE/candidates"
+          for artifact in candidates/images-"$RELEASE"-*; do
+            if [ -d "$artifact" ]; then cp -R "$artifact" "$output/$RELEASE/candidates/"; fi
           done
-          printf '%s\n' "${incomplete[@]}" > "$output/incomplete.txt"
-          [ "${#incomplete[@]}" -eq 0 ]
+          status=0
+          if python3 image/publish.py promote --release "$RELEASE" --candidates "$output/$RELEASE/candidates" \
+              --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              --output "$output/$RELEASE/promotion.json" > "$output/$RELEASE/promotion.log" 2>&1 &&
+            python3 image/publish.py health --promotion "$output/$RELEASE/promotion.json" \
+              >> "$output/$RELEASE/promotion.log" 2>&1; then
+            : > "$output/incomplete.txt"
+            echo "Published and verified: $RELEASE"
+          else
+            echo "$RELEASE" > "$output/incomplete.txt"
+            echo "::error::Publication incomplete: $RELEASE"
+            tail -n 20 "$output/$RELEASE/promotion.log"
+            status=1
+          fi
+          rm -rf "$output/$RELEASE/candidates"
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -134,20 +134,21 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
   distribute:
-    # Every release that the promote job published and checked is copied to
-    # the role repositories on GHCR and Docker Hub; a release that it left
-    # incomplete is not distributed.
-    if: >-
-      always() && github.event_name == 'workflow_dispatch' && inputs.publish &&
-      (needs.promote.result == 'success' || needs.promote.result == 'failure')
+    # The release that the promote job published and checked is copied to
+    # the role repositories on GHCR and Docker Hub; an incomplete publication
+    # is not distributed. The redistribute workflow repeats this for the
+    # release of an earlier run.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
     needs: promote
     permissions:
+      actions: read
       contents: read
       packages: write
     uses: ./.github/workflows/distribute.yml
     with:
       artifact: promotions
-      subject: releases
+      subject: ${{ inputs.release }}
+      lock: releases
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

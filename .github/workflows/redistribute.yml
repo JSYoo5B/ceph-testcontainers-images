@@ -1,0 +1,62 @@
+name: redistribute
+
+# Distributes again the passed promotion of exactly one release from an
+# earlier images run (docs/RELEASES.md#redistribution). Nothing is built,
+# checked or promoted: the release's receipt is selected from that run's
+# promotions artifact, which may hold other releases that are not read, and
+# its accepted generation is copied and verified as the images workflow's
+# distribute job does. Destinations that an earlier distribution of the same
+# generation verified are reused; by default that is the promotion run's own
+# distribution, or give the run of a previous redistribution.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Exactly one Ceph patch version from image/releases.json, for example 19.2.7'
+        required: true
+        type: string
+      run_id:
+        description: 'The images run whose promotions artifact holds the passed promotion'
+        required: true
+        type: string
+      progress_run_id:
+        description: 'The run whose distribution records of the same generation are reused; empty for the images run'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  admit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # All, a list, a pattern, an empty or unknown release and a run that
+      # is not a run ID are refused here, before any artifact or registry read.
+      - name: Refuse anything but one catalogued release and workflow run IDs
+        env:
+          RELEASE: ${{ inputs.release }}
+          RUN_ID: ${{ inputs.run_id }}
+          PROGRESS_RUN_ID: ${{ inputs.progress_run_id || inputs.run_id }}
+        run: >-
+          python3 image/distribute.py admit --subject "$RELEASE" --release-only
+          --source-run "$RUN_ID" --progress-run "$PROGRESS_RUN_ID"
+
+  distribute:
+    needs: admit
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    uses: ./.github/workflows/distribute.yml
+    with:
+      artifact: promotions
+      subject: ${{ inputs.release }}
+      lock: releases
+      run_id: ${{ inputs.run_id }}
+      progress_run_id: ${{ inputs.progress_run_id }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

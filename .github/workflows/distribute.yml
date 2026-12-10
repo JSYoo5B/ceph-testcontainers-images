@@ -1,21 +1,39 @@
 name: distribute
 
-# Copies what a passed promotion of the same run published in the canonical
-# repository to the role and helper repositories on GHCR and Docker Hub
-# (docs/RELEASES.md#distribution). Each promoted index is copied by the exact
-# digest its receipt records; nothing is rebuilt or checked again. A failed
-# destination leaves the canonical publication as it is and fails this job;
-# re-running this job alone copies only the destinations still missing.
+# Copies what one passed promotion published in the canonical repository to
+# the role and helper repositories on GHCR and Docker Hub
+# (docs/RELEASES.md#distribution). The subject is exactly one release or one
+# helper, selected from a promotion artifact of this run or of an earlier run
+# (the redistribute workflow); other promotions in that artifact are not read.
+# Each promoted index is copied by the exact digest its receipt records;
+# nothing is rebuilt or checked again. A destination that an earlier
+# distribution of the same accepted generation verified is reused. A failed or
+# throttled destination leaves the canonical publication as it is and fails
+# this job.
 on:
   workflow_call:
     inputs:
       artifact:
-        description: The promotion artifact of this run
+        description: The promotion artifact that holds the subject's promotion
         required: true
         type: string
       subject:
-        description: What the promotion published, which names the distribution lock
+        description: Exactly one catalogued release or one published helper
         required: true
+        type: string
+      lock:
+        description: The distribution lock, shared by every distribution to the same repositories
+        required: true
+        type: string
+      run_id:
+        description: The run that uploaded the promotion artifact; empty for this run
+        required: false
+        default: ''
+        type: string
+      progress_run_id:
+        description: The run whose distribution records of this generation are reused; empty for the promotion run
+        required: false
+        default: ''
         type: string
     secrets:
       DOCKERHUB_USERNAME:
@@ -24,26 +42,60 @@ on:
         required: false
 
 permissions:
+  actions: read
   contents: read
   packages: write
 
 jobs:
   distribute:
-    # Distributions of the same subject run one at a time, and each refuses
-    # a tag whose canonical index a newer promotion has replaced, so an
-    # older generation never overwrites a newer one. A second waiting
-    # distribution replaces the first one, which is cancelled.
+    # Distributions under one lock run one at a time: every release
+    # distribution shares the releases lock, whichever version it copies, so
+    # separate version runs never add up to a larger burst against a
+    # registry. Each refuses a tag whose canonical index a newer promotion has
+    # replaced, so an older generation never overwrites a newer one. A second
+    # waiting distribution replaces the first one, which is cancelled.
     concurrency:
-      group: images-distribution-${{ inputs.subject }}
+      group: images-distribution-${{ inputs.lock }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      SUBJECT: ${{ inputs.subject }}
+      SOURCE_RUN: ${{ inputs.run_id || github.run_id }}
+      PROGRESS_RUN: ${{ inputs.progress_run_id || inputs.run_id || github.run_id }}
     steps:
       - uses: actions/checkout@v4
+      # Before any artifact or registry is read.
+      - name: Refuse anything but one subject and workflow run IDs
+        id: admit
+        run: python3 image/distribute.py admit --subject "$SUBJECT" --source-run "$SOURCE_RUN" --progress-run "$PROGRESS_RUN"
       - uses: actions/download-artifact@v4
+        if: inputs.run_id == ''
         with:
           name: ${{ inputs.artifact }}
           path: ${{ runner.temp }}/promotions
+      - uses: actions/download-artifact@v4
+        if: inputs.run_id != ''
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/promotions
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      # Earlier distribution records: of an earlier attempt of this run, of
+      # the promotion run, or of the given run. Only records of the same
+      # promotion receipt are used; none at all is a first distribution.
+      - uses: actions/download-artifact@v4
+        if: inputs.progress_run_id == '' && inputs.run_id == ''
+        with:
+          pattern: distributions-*
+          path: ${{ runner.temp }}/progress
+      - uses: actions/download-artifact@v4
+        if: inputs.progress_run_id != '' || inputs.run_id != ''
+        with:
+          pattern: distributions-*
+          path: ${{ runner.temp }}/progress
+          run-id: ${{ env.PROGRESS_RUN }}
+          github-token: ${{ github.token }}
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -57,30 +109,17 @@ jobs:
           registry: docker.io
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Distribute every promotion whose canonical publication completed
+      - name: Distribute the subject's promotion
         run: |
-          root="$RUNNER_TEMP/promotions"
-          output="$RUNNER_TEMP/distributions"
-          status=0
-          while IFS= read -r receipt; do
-            name="$(dirname "${receipt#"$root"/}")"
-            if [ -f "$root/incomplete.txt" ] && grep -qxF "$name" "$root/incomplete.txt"; then
-              echo "Not distributed, its canonical publication is incomplete: $name"
-              continue
-            fi
-            mkdir -p "$output/$name"
-            if ! python3 image/distribute.py distribute --promotion "$receipt" \
-                --output "$output/$name/distribution.json"; then
-              status=1
-              echo "::error::Distribution incomplete: $name"
-            fi
-          done < <(find "$root" -name promotion.json | sort)
-          exit "$status"
+          mkdir -p "$RUNNER_TEMP/progress"
+          python3 image/distribute.py distribute --promotions "$RUNNER_TEMP/promotions" --subject "$SUBJECT" \
+            --source-run "$SOURCE_RUN" --progress "$RUNNER_TEMP/progress" \
+            --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/distributions/$SUBJECT/distribution.json"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.admit.outcome == 'success'
         with:
           name: distributions-${{ inputs.subject }}
-          # A re-run of this job replaces the receipts of the attempt it retries.
+          # A re-run of this job replaces the result of the attempt it retries.
           overwrite: true
           path: ${{ runner.temp }}/distributions/
           retention-days: 30
