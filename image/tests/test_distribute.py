@@ -39,11 +39,22 @@ class Registries:
         self.failing = set()
         self.drop = set()
         self.creates = []
-        # Every registry request, as (kind, reference).
+        # Every registry request, as (kind, reference), and the HTTP 429
+        # answers to give: per (kind, reference) a list of Retry-After values
+        # (None for none), or every request to a registry in always_429.
         self.requests = []
+        self.throttle = {}
+        self.always_429 = set()
 
     def answer(self, kind, reference):
         self.requests.append((kind, reference))
+        pending = self.throttle.get((kind, reference))
+        if reference.split("/", 1)[0] in self.always_429 or pending:
+            after = pending.pop(0) if pending else None
+            if kind == "anonymous":
+                raise distribute.Throttled("Anonymous read of " + reference + " throttled: HTTP 429", after)
+            raise publish.PublishError("Command failed: docker buildx imagetools " + kind + " " + reference
+                                       + "\nERROR: unexpected status from HEAD request: 429 Too Many Requests")
 
     def add_index(self, repository, tag, value, children):
         self.indexes[value] = children
@@ -135,24 +146,28 @@ def subject_of(receipt):
 def run_distribution(registries, root, subject, name="distribution.json", progress=None, source_run="123",
                      promotions=None):
     """Distribute one subject from the promotion artifact under root, as the
-    distribute workflow does. Returns the error and the saved result (or None)."""
+    distribute workflow does. Returns the error, the saved result (or None)
+    and the waits the throttling bound slept."""
     args = SimpleNamespace(promotions=promotions or root / "promotions", subject=subject, source_run=source_run,
                            progress=progress, run_id="900-1", output=root / name)
+    sleeps = []
     patches = registries.patches()
-    with patches[0], patches[1], patches[2], mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+    with patches[0], patches[1], patches[2], mock.patch.object(distribute.time, "sleep", side_effect=sleeps.append), \
+            mock.patch("sys.stdout"), mock.patch("sys.stderr"):
         try:
             distribute.distribute(args)
             error = None
         except publish.PublishError as raised:
             error = raised
     saved = json.loads(args.output.read_text()) if args.output.exists() else None
-    return error, saved
+    return error, saved, sleeps
 
 
 class DistributionTests(unittest.TestCase):
     def distribute(self, registries, receipt, root, name="distribution.json"):
         publish.save(root / "promotions" / subject_of(receipt) / "promotion.json", receipt)
-        return run_distribution(registries, root, subject_of(receipt), name)
+        error, saved, _ = run_distribution(registries, root, subject_of(receipt), name)
+        return error, saved
 
     def test_mapping_follows_the_documented_tag_scheme(self):
         self.assertEqual(distribute.release_mapping("20.2.4")[REGISTRY + ":official-20.2.4-essential"]["destinations"],
@@ -395,7 +410,7 @@ def destinations(release):
 
 class SingleVersionTests(unittest.TestCase):
     """One release per distribution, chosen from an artifact that may hold
-    several, reusing what earlier distributions of it verified."""
+    several, with bounded handling of registry throttling."""
 
     def test_bulk_empty_or_unknown_subjects_are_refused_before_any_artifact_or_registry_read(self):
         registries = Registries()
@@ -404,7 +419,7 @@ class SingleVersionTests(unittest.TestCase):
             with self.subTest(subject=bad), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 # The artifact does not even exist: admission fails first.
-                error, saved = run_distribution(registries, root, bad, promotions=root / "absent")
+                error, saved, _ = run_distribution(registries, root, bad, promotions=root / "absent")
                 self.assertIsInstance(error, publish.PublishError)
                 self.assertIsNone(saved)
         for bad in ("all", "19.2.7,20.2.5", "netem"):
@@ -432,7 +447,7 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, selected, other)
-            error, saved = run_distribution(registries, root, RELEASE)
+            error, saved, _ = run_distribution(registries, root, RELEASE)
         self.assertIsNone(error)
         self.assertEqual(saved["status"], "complete")
         self.assertEqual(saved["promotion"]["release"], RELEASE)
@@ -460,13 +475,13 @@ class SingleVersionTests(unittest.TestCase):
             with self.subTest(case=name), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 prepare(root)
-                error, saved = run_distribution(registries, root, RELEASE, source_run=source_run)
+                error, saved, _ = run_distribution(registries, root, RELEASE, source_run=source_run)
                 self.assertIsInstance(error, publish.PublishError)
                 self.assertIn(message, str(error))
                 self.assertIsNone(saved)
         self.assertEqual(registries.requests, [])
 
-    def test_a_failed_release_is_retried_alone_and_reuses_its_verified_destinations(self):
+    def test_a_throttled_release_is_retried_alone_and_reuses_its_verified_destinations(self):
         registries = Registries()
         receipt = release_receipt(registries)
         other = release_receipt(registries, OTHER_RELEASE, start=3000)
@@ -474,18 +489,29 @@ class SingleVersionTests(unittest.TestCase):
             root = Path(temporary)
             artifact(root, receipt, other)
             # The other release was distributed by the same run before.
-            error, other_saved = run_distribution(registries, root, OTHER_RELEASE, "other.json")
+            error, other_saved, _ = run_distribution(registries, root, OTHER_RELEASE, "other.json")
             self.assertIsNone(error)
             other_bytes = (root / "other.json").read_bytes()
-            # Every Docker Hub copy of the release fails.
-            hub = {d for d in destinations(RELEASE) if d.startswith("docker.io/")}
-            registries.failing |= hub
+            # Docker Hub answers every request with HTTP 429 and no Retry-After.
+            registries.always_429.add("docker.io")
             registries.requests.clear()
-            error, first = run_distribution(registries, root, RELEASE, "first.json")
-            self.assertIsInstance(error, publish.PublishError)
+            registries.creates.clear()
+            error, first, sleeps = run_distribution(registries, root, RELEASE, "first.json")
+            self.assertIn("throttled", str(error))
             self.assertEqual(first["status"], "incomplete")
+            hub = {d for d in destinations(RELEASE) if d.startswith("docker.io/")}
             self.assertEqual({d for d, r in first["destinations"].items() if r["status"] == "passed"},
                              destinations(RELEASE) - hub)
+            self.assertEqual({(r["copy"], r["status"]) for d, r in first["destinations"].items() if d in hub},
+                             {("throttled", "throttled")})
+            # A throttled lookup never became a copy, and once the bound was
+            # exhausted no further Docker Hub request was made.
+            self.assertFalse([c for c in registries.creates if c[5].startswith("docker.io/")])
+            self.assertEqual(len([r for r in registries.requests if r[1].startswith("docker.io/")]),
+                             distribute.THROTTLE_RETRIES + 1)
+            self.assertEqual(sleeps, [30, 60, 120, 240, 300])
+            self.assertEqual(first["throttling"]["docker.io"]["waited"], 750)
+            self.assertIn("exhausted", first["throttling"]["docker.io"])
             # A record of another generation names the same destinations as passed.
             foreign = json.loads(json.dumps(first))
             foreign["promotion"]["sha256"] = "0" * 64
@@ -495,18 +521,19 @@ class SingleVersionTests(unittest.TestCase):
             publish.save(progress / "distributions-releases" / RELEASE / "distribution.json", first)
             publish.save(progress / "distributions-old" / RELEASE / "distribution.json", foreign)
             publish.save(progress / "distributions-releases" / OTHER_RELEASE / "distribution.json", other_saved)
-            # The retry selects the same release only.
-            registries.failing.clear()
+            # The retry selects the same release only, after the limit cleared.
+            registries.always_429.clear()
             registries.requests.clear()
             registries.creates.clear()
-            error, retried = run_distribution(registries, root, RELEASE, "retry.json", progress)
+            error, retried, sleeps = run_distribution(registries, root, RELEASE, "retry.json", progress)
             self.assertIsNone(error)
+            self.assertEqual(sleeps, [])
             self.assertEqual(retried["status"], "complete")
             self.assertEqual(set(retried["progress"]["reused"]), destinations(RELEASE) - hub)
             self.assertEqual(sorted(retried["progress"]["ignored"]),
                              ["distributions-old/" + RELEASE + "/distribution.json",
                               "distributions-releases/" + OTHER_RELEASE + "/distribution.json"])
-            # Only the failed destinations were requested and copied; the
+            # Only the throttled destinations were requested and copied; the
             # canonical tags were read again to refuse a newer generation.
             self.assertEqual(registries.targets(), {d.rsplit(":", 1)[0] for d in hub} | hub)
             self.assertEqual({c[5] for c in registries.creates}, hub)
@@ -526,14 +553,14 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, older)
-            error, first = run_distribution(registries, root, RELEASE, "first.json")
+            error, first, _ = run_distribution(registries, root, RELEASE, "first.json")
             self.assertIsNone(error)
             progress = root / "progress"
             publish.save(progress / RELEASE / "distribution.json", first)
             # A newer promotion moves every canonical tag of the release.
             release_receipt(registries, start=3000)
             registries.creates.clear()
-            error, stale = run_distribution(registries, root, RELEASE, "stale.json", progress)
+            error, stale, _ = run_distribution(registries, root, RELEASE, "stale.json", progress)
         self.assertIsNone(error)
         self.assertEqual(registries.creates, [])
         self.assertEqual(set(stale["superseded"]), set(older["indexes"]))
@@ -544,15 +571,83 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, receipt)
-            error, first = run_distribution(registries, root, RELEASE, "first.json")
+            error, first, _ = run_distribution(registries, root, RELEASE, "first.json")
             altered = next(iter(first["destinations"]))
             first["destinations"][altered]["digest"] = digest(1)
             publish.save(root / "progress" / "distribution.json", first)
-            error, retried = run_distribution(registries, root, RELEASE, "retry.json", root / "progress")
+            error, retried, _ = run_distribution(registries, root, RELEASE, "retry.json", root / "progress")
         self.assertIsNone(error)
         self.assertNotIn(altered, retried["progress"]["reused"])
         self.assertEqual(len(retried["progress"]["reused"]), len(destinations(RELEASE)) - 1)
         self.assertEqual(retried["destinations"][altered]["copy"], "present")
+
+    def test_throttling_waits_as_the_registry_asks_and_then_recovers(self):
+        registries = Registries()
+        receipt = release_receipt(registries)
+        lookup = "docker.io/jsyoo5b/ceph-testcontainers-essential:official-" + RELEASE
+        readback = "docker.io/jsyoo5b/ceph-testcontainers-client:official-" + RELEASE
+        registries.throttle[("anonymous", lookup)] = [7, 7]
+        # The readback failure of the 19.2.7 distribution: imagetools inspect.
+        registries.throttle[("inspect", readback)] = [None]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact(root, receipt)
+            error, saved, sleeps = run_distribution(registries, root, RELEASE)
+        self.assertIsNone(error)
+        self.assertEqual(sleeps, [7, 7, 30])
+        self.assertEqual(saved["throttling"]["docker.io"], {"throttled": 3, "waited": 44})
+        self.assertEqual(saved["destinations"][lookup]["copy"], "copied")
+        self.assertEqual(saved["destinations"][readback]["readback"], "passed")
+        # The lookup was repeated, not turned into a copy while throttled.
+        self.assertEqual([r for r in registries.requests if r[1] == lookup][:4],
+                         [("anonymous", lookup)] * 3 + [("create", lookup)])
+
+    def test_a_retry_after_beyond_the_bound_or_a_spent_budget_ends_as_throttled(self):
+        registries = Registries()
+        receipt = release_receipt(registries)
+        first = "docker.io/jsyoo5b/ceph-testcontainers-essential:official-" + RELEASE
+        registries.throttle[("anonymous", first)] = [distribute.THROTTLE_WAIT + 1]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact(root, receipt)
+            error, saved, sleeps = run_distribution(registries, root, RELEASE)
+        self.assertIsInstance(error, publish.PublishError)
+        self.assertEqual(sleeps, [])
+        self.assertIn("exceeds the 300s wait bound", saved["destinations"][first]["error"])
+        hub = {d for d in saved["destinations"] if d.startswith("docker.io/")}
+        self.assertEqual({saved["destinations"][d]["status"] for d in hub}, {"throttled"})
+        # Only the first Docker Hub destination was requested; GHCR went on.
+        self.assertEqual([r for r in registries.requests if r[1].startswith("docker.io/")], [("anonymous", first)])
+        self.assertEqual({r["status"] for d, r in saved["destinations"].items() if d not in hub}, {"passed"})
+        # A budget smaller than the next wait stops at once as well.
+        registries = Registries()
+        receipt = release_receipt(registries)
+        registries.throttle[("anonymous", first)] = [60, 60]
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(distribute, "THROTTLE_BUDGET", 100):
+            root = Path(temporary)
+            artifact(root, receipt)
+            error, saved, sleeps = run_distribution(registries, root, RELEASE)
+        self.assertEqual(sleeps, [60])
+        self.assertIn("throttling budget is spent", saved["destinations"][first]["error"])
+        # A throttled canonical read is unverified, never copied.
+        registries = Registries()
+        receipt = release_receipt(registries)
+        registries.always_429.add("ghcr.io")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact(root, receipt)
+            error, saved, _ = run_distribution(registries, root, RELEASE)
+        self.assertEqual(saved["status"], "incomplete")
+        self.assertEqual(set(saved["unverified"]), set(receipt["indexes"]))
+        self.assertEqual((registries.creates, saved["destinations"]), ([], {}))
+
+    def test_retry_after_values(self):
+        now = distribute.datetime(2026, 12, 10, 5, 25, tzinfo=distribute.timezone.utc)
+        self.assertEqual(distribute.retry_after("120", now), 120)
+        self.assertEqual(distribute.retry_after("Thu, 10 Dec 2026 05:26:30 GMT", now), 90)
+        self.assertEqual(distribute.retry_after("Thu, 10 Dec 2026 05:20:00 GMT", now), 0)
+        for value in (None, "", "soon", "-5", "1.5"):
+            self.assertIsNone(distribute.retry_after(value, now))
 
 
 class Response(io.BytesIO):
@@ -621,6 +716,36 @@ class AnonymousReadTests(unittest.TestCase):
                 self.assertRaises(publish.PublishError):
             distribute.anonymous("ghcr.io/jsyoo5b/ceph-testcontainers-rgw:none")
 
+
+    def test_http_429_is_throttling_not_a_missing_tag(self):
+        def throttled(request, timeout):
+            raise urllib.error.HTTPError(getattr(request, "full_url", request), 429, "Too Many Requests",
+                                         {"Retry-After": "42"}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=throttled), \
+                self.assertRaises(distribute.Throttled) as raised:
+            distribute.anonymous("docker.io/jsyoo5b/ceph-testcontainers-rgw:official-20.2.4")
+        self.assertEqual(raised.exception.retry_after, 42)
+        # The anonymous token request can be throttled too.
+        def token_throttled(request, timeout):
+            if isinstance(request, str):
+                raise urllib.error.HTTPError(request, 429, "Too Many Requests", {}, None)
+            raise refused(request.full_url)
+        with mock.patch("urllib.request.urlopen", side_effect=token_throttled), \
+                self.assertRaises(distribute.Throttled) as raised:
+            distribute.anonymous("docker.io/jsyoo5b/ceph-testcontainers-rgw:official-20.2.4")
+        self.assertIsNone(raised.exception.retry_after)
+
+    def test_a_registry_command_answering_429_is_throttling(self):
+        def inspect(reference):
+            raise publish.PublishError("Command failed: docker buildx imagetools inspect " + reference
+                                       + "\nERROR: toomanyrequests: You have reached your pull rate limit")
+        with self.assertRaises(distribute.Throttled):
+            distribute.registry_command(inspect, "docker.io/jsyoo5b/ceph-testcontainers-rgw:official-20.2.4")
+        def denied(reference):
+            raise publish.PublishError("Command failed: denied: requested access to the resource is denied")
+        with self.assertRaises(publish.PublishError) as raised:
+            distribute.registry_command(denied, "docker.io/jsyoo5b/ceph-testcontainers-rgw:official-20.2.4")
+        self.assertNotIsInstance(raised.exception, distribute.Throttled)
 
 if __name__ == "__main__":
     unittest.main()
