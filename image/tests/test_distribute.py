@@ -39,6 +39,11 @@ class Registries:
         self.failing = set()
         self.drop = set()
         self.creates = []
+        # Every registry request, as (kind, reference).
+        self.requests = []
+
+    def answer(self, kind, reference):
+        self.requests.append((kind, reference))
 
     def add_index(self, repository, tag, value, children):
         self.indexes[value] = children
@@ -52,6 +57,7 @@ class Registries:
         return self.tags.get(reference)
 
     def manifest(self, reference):
+        self.answer("inspect", reference)
         value = self.resolve(reference)
         if value is None:
             raise publish.PublishError("ERROR: " + reference + ": not found")
@@ -61,6 +67,7 @@ class Registries:
         self.creates.append(command)
         assert command[:5] == ["docker", "buildx", "imagetools", "create", "--tag"], command
         destination, sources = command[5], command[6:]
+        self.answer("create", destination)
         if destination in self.failing:
             raise publish.PublishError("Command failed: denied: requested access to the resource is denied")
         value = self.resolve(sources[0])
@@ -73,6 +80,7 @@ class Registries:
         return ""
 
     def anonymous(self, reference, method="HEAD"):
+        self.answer("anonymous", reference)
         repository = reference.split("@", 1)[0] if "@" in reference else reference.rsplit(":", 1)[0]
         if repository in self.private:
             return 401, None, b""
@@ -84,8 +92,13 @@ class Registries:
 
     def patches(self):
         return (mock.patch.object(publish, "manifest", side_effect=self.manifest),
-                mock.patch.object(publish, "run", side_effect=self.run),
+                mock.patch.object(publish, "run", side_effect=lambda command: self.run(command)),
                 mock.patch.object(distribute, "anonymous", side_effect=self.anonymous))
+
+    def targets(self):
+        """The repositories, other than the canonical one, that were requested."""
+        return {reference.split("@", 1)[0] if "@" in reference else reference
+                for _, reference in self.requests if not reference.startswith(REGISTRY)}
 
 
 def release_receipt(registries, release=RELEASE, start=1000):
@@ -115,18 +128,30 @@ def extension_receipt(registries, extension="netem", start=5000):
             "images": {extension: children}, "indexes": {tag: dict(index(children), digest=digest(start + 9))}}
 
 
+def subject_of(receipt):
+    return receipt.get("release", receipt.get("extension"))
+
+
+def run_distribution(registries, root, subject, name="distribution.json", source_run="123", promotions=None):
+    """Distribute one subject from the promotion artifact under root, as the
+    distribute workflow does. Returns the error and the saved result (or None)."""
+    args = SimpleNamespace(promotions=promotions or root / "promotions", subject=subject, source_run=source_run,
+                           run_id="900-1", output=root / name)
+    patches = registries.patches()
+    with patches[0], patches[1], patches[2], mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+        try:
+            distribute.distribute(args)
+            error = None
+        except publish.PublishError as raised:
+            error = raised
+    saved = json.loads(args.output.read_text()) if args.output.exists() else None
+    return error, saved
+
+
 class DistributionTests(unittest.TestCase):
     def distribute(self, registries, receipt, root, name="distribution.json"):
-        publish.save(root / "promotion.json", receipt)
-        args = SimpleNamespace(promotion=root / "promotion.json", output=root / name)
-        patches = registries.patches()
-        with patches[0], patches[1], patches[2], mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-            try:
-                distribute.distribute(args)
-                error = None
-            except publish.PublishError as raised:
-                error = raised
-        return error, json.loads(args.output.read_text())
+        publish.save(root / "promotions" / subject_of(receipt) / "promotion.json", receipt)
+        return run_distribution(registries, root, subject_of(receipt), name)
 
     def test_mapping_follows_the_documented_tag_scheme(self):
         self.assertEqual(distribute.release_mapping("20.2.4")[REGISTRY + ":official-20.2.4-essential"]["destinations"],
@@ -348,6 +373,95 @@ class DistributionTests(unittest.TestCase):
         self.assertIn("ghcr.io/jsyoo5b/ceph-testcontainers-all:debian-" + RELEASE
                       + ": the linux/arm64 image is not publicly readable (HTTP 404) (canonical "
                       + publish.release_tag(RELEASE, "debian", "all") + ")", problems)
+
+
+OTHER_RELEASE = UNAVAILABLE_RELEASE
+
+
+def artifact(root, *receipts, incomplete=()):
+    """A promotions artifact as the images workflow uploads it: one directory
+    per release with its promotion.json, and incomplete.txt."""
+    for receipt in receipts:
+        publish.save(root / "promotions" / subject_of(receipt) / "promotion.json", receipt)
+    (root / "promotions").mkdir(parents=True, exist_ok=True)
+    (root / "promotions" / "incomplete.txt").write_text("".join(name + "\n" for name in incomplete))
+    return root / "promotions"
+
+
+def destinations(release):
+    return {d for value in distribute.release_mapping(release).values() for d in value["destinations"]}
+
+
+class SingleVersionTests(unittest.TestCase):
+    """One release per distribution, chosen from an artifact that may hold
+    several."""
+
+    def test_bulk_empty_or_unknown_subjects_are_refused_before_any_artifact_or_registry_read(self):
+        registries = Registries()
+        for bad in ("", "all", "ALL", "19.2.7,20.2.5", "19.2.7 20.2.5", "19.2.*", "*", "19.2", "19.2.99",
+                    " 19.2.7", "19.2.7\n", "latest", "netem,capture", "clock-probe"):
+            with self.subTest(subject=bad), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                # The artifact does not even exist: admission fails first.
+                error, saved = run_distribution(registries, root, bad, promotions=root / "absent")
+                self.assertIsInstance(error, publish.PublishError)
+                self.assertIsNone(saved)
+        for bad in ("all", "19.2.7,20.2.5", "netem"):
+            with self.subTest(release_only=bad), self.assertRaises(publish.PublishError):
+                distribute.admit(bad, "1", release_only=True)
+        for run in ("", "latest", "123-1", "1 2", "$(true)"):
+            with self.subTest(run=run), self.assertRaises(publish.PublishError):
+                distribute.admit(RELEASE, run)
+        self.assertEqual(distribute.admit(RELEASE, "48452196725", True), RELEASE)
+        self.assertEqual(distribute.admit("netem", "1"), "netem")
+        self.assertEqual(registries.requests, [])
+        # The command line refuses the same before reading anything.
+        for argv in (["admit", "--subject", "all", "--release-only", "--source-run", "1"],
+                     ["admit", "--subject", "19.2.7,20.2.5", "--source-run", "1"],
+                     ["admit", "--subject", RELEASE, "--source-run", "x"]):
+            with self.subTest(argv=argv), self.assertRaises(publish.PublishError), mock.patch("sys.stdout"):
+                distribute.main(argv)
+
+    def test_one_release_is_selected_from_a_multi_release_artifact(self):
+        registries = Registries()
+        selected = release_receipt(registries)
+        other = release_receipt(registries, OTHER_RELEASE, start=3000)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact(root, selected, other)
+            error, saved = run_distribution(registries, root, RELEASE)
+        self.assertIsNone(error)
+        self.assertEqual(saved["status"], "complete")
+        self.assertEqual(saved["promotion"]["release"], RELEASE)
+        self.assertEqual(saved["distribution_run"], "900-1")
+        # Only the selected release's destinations are read, copied and verified.
+        self.assertEqual(set(saved["destinations"]), destinations(RELEASE))
+        self.assertEqual({c[5] for c in registries.creates}, destinations(RELEASE))
+        self.assertEqual(registries.targets() - destinations(RELEASE),
+                         {d.rsplit(":", 1)[0] for d in destinations(RELEASE)})
+        self.assertFalse([r for _, r in registries.requests if "-" + OTHER_RELEASE in r or ":" + OTHER_RELEASE in r])
+        self.assertFalse(destinations(OTHER_RELEASE) & set(registries.tags))
+
+    def test_missing_ambiguous_foreign_incomplete_or_unpassed_promotions_are_refused(self):
+        registries = Registries()
+        receipt = release_receipt(registries)
+        other = release_receipt(registries, OTHER_RELEASE, start=3000)
+        cases = {"missing": (lambda root: artifact(root, other), "123", "holds no promotion"),
+                 "ambiguous": (lambda root: (artifact(root, receipt), publish.save(
+                     root / "promotions" / "copy" / "promotion.json", receipt)), "123", "2 promotions"),
+                 "another run": (lambda root: artifact(root, receipt), "124", "was made by run 123-1"),
+                 "incomplete": (lambda root: artifact(root, receipt, incomplete=[RELEASE]), "123", "incomplete"),
+                 "not passed": (lambda root: artifact(root, dict(receipt, status="promoting")), "123",
+                                "has not passed")}
+        for name, (prepare, source_run, message) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                prepare(root)
+                error, saved = run_distribution(registries, root, RELEASE, source_run=source_run)
+                self.assertIsInstance(error, publish.PublishError)
+                self.assertIn(message, str(error))
+                self.assertIsNone(saved)
+        self.assertEqual(registries.requests, [])
 
 
 class Response(io.BytesIO):

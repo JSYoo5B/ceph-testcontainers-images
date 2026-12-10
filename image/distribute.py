@@ -14,6 +14,9 @@ Nothing is rebuilt or checked again: a copy is correct when each destination
 reads back as the accepted index with exactly its tested platform images, and
 available when an anonymous client reads the same. Candidate (ci-*), platform
 and other tags of the canonical repository are never distributed.
+
+One distribution handles one subject, a single release or a single helper,
+selected from a promotion artifact that may hold others.
 """
 import argparse
 from datetime import datetime, timezone
@@ -38,6 +41,7 @@ ACCEPT = ", ".join(("application/vnd.oci.image.index.v1+json",
                     "application/vnd.oci.image.manifest.v1+json",
                     "application/vnd.docker.distribution.manifest.v2+json"))
 require = publish.require
+RUN = re.compile(r"[0-9]+\Z")
 
 
 def release_destinations(release, variant, role):
@@ -168,11 +172,14 @@ def require_public(destination, digest, children):
                 destination + ": the linux/" + architecture + " image is not publicly readable (HTTP %d)" % status)
 
 
+def platforms_of(subject):
+    return {architecture: digest for (_, architecture), digest in sorted(subject["children"].items())}
+
+
 def copy(subject, destination):
     """Copy one accepted index to one destination and verify it. The record
     names the step that failed; a failure never stops another destination."""
-    record = {"source": subject["source"], "digest": subject["digest"],
-              "platforms": {architecture: digest for (_, architecture), digest in sorted(subject["children"].items())},
+    record = {"source": subject["source"], "digest": subject["digest"], "platforms": platforms_of(subject),
               "copy": "not_run", "readback": "not_run", "public": "not_run", "status": "failed"}
     step = "copy"
     try:
@@ -201,17 +208,60 @@ def copy(subject, destination):
     return record
 
 
+def admit(subject, source_run, release_only=False):
+    """One subject of a distribution: exactly one catalogued release or one
+    published helper, and the runs it is read from, refused before any
+    artifact or registry is read."""
+    require(isinstance(subject, str) and subject, "Select exactly one release or helper to distribute")
+    if release_only or releases.VERSION.fullmatch(subject) or not re.fullmatch(r"[a-z][a-z0-9-]*", subject):
+        try:
+            releases.single(subject)
+        except ValueError as error:
+            raise publish.PublishError(str(error))
+    else:
+        require(subject in publish.extensions().PUBLISHED, "Not a published helper: " + repr(subject))
+    require(isinstance(source_run, str) and RUN.fullmatch(source_run) is not None,
+            "The promotion run must be a workflow run ID, not " + repr(source_run))
+    return subject
+
+
+def select(directory, subject, source_run):
+    """The one passed promotion of the subject in a promotion artifact of the
+    given run, as its exact bytes and receipt. A missing, repeated, foreign or
+    incomplete promotion is refused."""
+    found = []
+    for path in sorted(Path(directory).rglob("promotion.json")):
+        receipt_bytes = path.read_bytes()
+        receipt = json.loads(receipt_bytes)
+        if receipt.get("release", receipt.get("extension")) == subject:
+            found.append((path, receipt_bytes, receipt))
+    require(found, "The promotion artifact holds no promotion of " + subject)
+    require(len(found) == 1, "The promotion artifact holds %d promotions of %s: %s" % (
+        len(found), subject, ", ".join(str(path.relative_to(directory)) for path, _, _ in found)))
+    path, receipt_bytes, receipt = found[0]
+    incomplete = Path(directory) / "incomplete.txt"
+    require(not incomplete.is_file() or subject not in incomplete.read_text().split(),
+            "The canonical publication of " + subject + " is incomplete in run " + source_run)
+    require(str(receipt.get("run_id", "")).split("-", 1)[0] == source_run,
+            "The promotion of " + subject + " was made by run " + str(receipt.get("run_id")) + ", not " + source_run)
+    require(receipt.get("status") == "passed", "The promotion of " + subject + " has not passed")
+    return receipt_bytes, receipt
+
+
 def distribute(args):
-    receipt_bytes = args.promotion.read_bytes()
-    receipt = json.loads(receipt_bytes)
+    subject_name = admit(args.subject, args.source_run)
+    receipt_bytes, receipt = select(args.promotions, subject_name, args.source_run)
     subjects = plan(receipt)
+    sha256 = hashlib.sha256(receipt_bytes).hexdigest()
     result = {"schema": 1, "status": "distributing",
-              "promotion": {"sha256": hashlib.sha256(receipt_bytes).hexdigest(), "run_id": receipt.get("run_id"),
-                            "revision": receipt.get("revision"),
+              "promotion": {"sha256": sha256, "run_id": receipt.get("run_id"), "revision": receipt.get("revision"),
                             **({"extension": receipt["extension"]} if "extension" in receipt
                                else {"release": receipt["release"]})},
-              "started_at": datetime.now(timezone.utc).isoformat(), "superseded": {}, "destinations": {}}
+              "distribution_run": args.run_id, "started_at": datetime.now(timezone.utc).isoformat(),
+              "superseded": {}, "destinations": {}}
     publish.save(args.output, result)
+    print("Distributing " + subject_name + ": promotion " + str(receipt.get("run_id")) + " of "
+          + str(receipt.get("revision")) + ", receipt sha256 " + sha256, flush=True)
     for subject in subjects:
         # A newer promotion has moved the canonical tag: this generation is
         # never copied over it; that promotion's distribution copies its own.
@@ -232,8 +282,8 @@ def distribute(args):
     publish.save(args.output, result)
     for destination in failed:
         print(destination + ": " + result["destinations"][destination].get("error", ""), file=sys.stderr)
-    require(not failed, "Distribution incomplete: %d of %d destinations failed; the canonical publication is unchanged"
-            % (len(failed), len(result["destinations"])))
+    require(not failed, "Distribution of %s incomplete: %d of %d destinations failed; the canonical publication "
+            "is unchanged" % (subject_name, len(failed), len(result["destinations"])))
 
 
 def health(args):
@@ -267,14 +317,23 @@ def health(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("distribute", help="Copy the indexes of a passed promotion to its destinations")
-    run.add_argument("--promotion", type=Path, required=True, help="promotion.json of a release or helper promotion")
+    check = commands.add_parser("admit", help="Refuse anything but one subject and workflow run IDs")
+    check.add_argument("--subject", required=True, help="one catalogued release, or one published helper")
+    check.add_argument("--release-only", action="store_true", help="the subject must be a release")
+    check.add_argument("--source-run", required=True, help="the run whose promotion artifact is distributed")
+    run = commands.add_parser("distribute", help="Copy the indexes of one passed promotion to its destinations")
+    run.add_argument("--promotions", type=Path, required=True, help="a downloaded promotion artifact")
+    run.add_argument("--subject", required=True, help="the one release or helper to distribute")
+    run.add_argument("--source-run", required=True, help="the run that made the promotion artifact")
+    run.add_argument("--run-id", help="this distribution's run and attempt, recorded in its result")
     run.add_argument("--output", type=Path, required=True)
     commands.add_parser("health", help="Check every distributed tag of the published releases and helpers")
     commands.add_parser("map", help="Print the destinations of every published release role and helper")
     args = parser.parse_args(argv)
     if args.command == "map":
         print(json.dumps({source: value["destinations"] for source, value in published_mapping().items()}, indent=2))
+    elif args.command == "admit":
+        print("Admitted: " + admit(args.subject, args.source_run, release_only=args.release_only))
     elif args.command == "health":
         health(args)
     else:
