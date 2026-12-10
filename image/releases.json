@@ -493,6 +493,33 @@
     },
     "19.2.7": {
       "codename": "squid",
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
+      },
       "official": {
         "source": "quay.io/ceph/ceph:v19.2.7@sha256:3fc0a79f1c671f0e75be24ba77a4ab32227e5ea080e16dfc0840a1dc6c30bf7e",
         "architectures": [
@@ -904,6 +931,33 @@
     },
     "20.2.5": {
       "codename": "tentacle",
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
+      },
       "official": {
         "source": "quay.io/ceph/ceph:v20.2.5@sha256:4337ac8ac81d40df136e5eac92ca53bb52360a5e039f3d1f7935e729eb5ef42c",
         "architectures": [
