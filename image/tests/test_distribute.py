@@ -1,0 +1,421 @@
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+import urllib.error
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import distribute
+import publish
+
+RELEASE = publish.releases.DEFAULT
+# The catalogue has no Debian arm64 input for this release.
+UNAVAILABLE_RELEASE = "19.2.0"
+REGISTRY = publish.REGISTRY
+
+
+def digest(number):
+    return "sha256:" + ("%064x" % number)
+
+
+def index(children):
+    return {"digest": None, "manifests": [{"platform": {"os": "linux", "architecture": a}, "digest": d}
+                                          for a, d in children.items()]}
+
+
+class Registries:
+    """GHCR and Docker Hub as tags and the manifests each repository holds.
+    An index copy by digest keeps the index and its platform images."""
+
+    def __init__(self):
+        self.tags = {}
+        self.indexes = {}
+        self.present = set()
+        self.private = set()
+        self.failing = set()
+        self.drop = set()
+        self.creates = []
+
+    def add_index(self, repository, tag, value, children):
+        self.indexes[value] = children
+        self.tags[repository + ":" + tag] = value
+        self.present |= {(repository, value)} | {(repository, child) for child in children.values()}
+
+    def resolve(self, reference):
+        if "@" in reference:
+            repository, value = reference.split("@", 1)
+            return value if (repository, value) in self.present else None
+        return self.tags.get(reference)
+
+    def manifest(self, reference):
+        value = self.resolve(reference)
+        if value is None:
+            raise publish.PublishError("ERROR: " + reference + ": not found")
+        return dict(index(self.indexes[value]), digest=value)
+
+    def run(self, command):
+        self.creates.append(command)
+        assert command[:5] == ["docker", "buildx", "imagetools", "create", "--tag"], command
+        destination, sources = command[5], command[6:]
+        if destination in self.failing:
+            raise publish.PublishError("Command failed: denied: requested access to the resource is denied")
+        value = self.resolve(sources[0])
+        repository = destination.rsplit(":", 1)[0]
+        self.tags[destination] = value
+        self.present.add((repository, value))
+        for architecture, child in self.indexes[value].items():
+            if (destination, architecture) not in self.drop:
+                self.present.add((repository, child))
+        return ""
+
+    def anonymous(self, reference, method="HEAD"):
+        repository = reference.split("@", 1)[0] if "@" in reference else reference.rsplit(":", 1)[0]
+        if repository in self.private:
+            return 401, None, b""
+        value = self.resolve(reference)
+        if value is None:
+            return 404, None, b""
+        body = json.dumps(index(self.indexes[value]) if value in self.indexes else {}).encode()
+        return 200, value, body if method == "GET" else b""
+
+    def patches(self):
+        return (mock.patch.object(publish, "manifest", side_effect=self.manifest),
+                mock.patch.object(publish, "run", side_effect=self.run),
+                mock.patch.object(distribute, "anonymous", side_effect=self.anonymous))
+
+
+def release_receipt(registries, release=RELEASE, start=1000):
+    """A passed release promotion, published in the canonical repository."""
+    platforms = publish.published_architectures(release)
+    images, indexes, number = {}, {}, start
+    for variant, architectures in platforms.items():
+        images[variant] = {a: {} for a in architectures}
+        for role in publish.active_roles(variant):
+            children = {}
+            for architecture in architectures:
+                number += 1
+                images[variant][architecture][role] = children[architecture] = digest(number)
+            number += 1
+            tag = publish.release_tag(release, variant, role)
+            registries.add_index(REGISTRY, tag.split(":", 1)[1], digest(number), children)
+            indexes[tag] = dict(index(children), digest=digest(number))
+    return {"status": "passed", "release": release, "revision": "a" * 40, "run_id": "123-1",
+            "images": images, "indexes": indexes}
+
+
+def extension_receipt(registries, extension="netem", start=5000):
+    children = {a: digest(start + n) for n, a in enumerate(publish.ARCHITECTURES)}
+    tag = publish.extension_tag(extension)
+    registries.add_index(REGISTRY, tag.split(":", 1)[1], digest(start + 9), children)
+    return {"status": "passed", "extension": extension, "revision": "a" * 40, "run_id": "123-1",
+            "images": {extension: children}, "indexes": {tag: dict(index(children), digest=digest(start + 9))}}
+
+
+class DistributionTests(unittest.TestCase):
+    def distribute(self, registries, receipt, root, name="distribution.json"):
+        publish.save(root / "promotion.json", receipt)
+        args = SimpleNamespace(promotion=root / "promotion.json", output=root / name)
+        patches = registries.patches()
+        with patches[0], patches[1], patches[2], mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            try:
+                distribute.distribute(args)
+                error = None
+            except publish.PublishError as raised:
+                error = raised
+        return error, json.loads(args.output.read_text())
+
+    def test_mapping_follows_the_documented_tag_scheme(self):
+        self.assertEqual(distribute.release_mapping("20.2.4")[REGISTRY + ":official-20.2.4-essential"]["destinations"],
+                         ["ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-20.2.4",
+                          "docker.io/jsyoo5b/ceph-testcontainers-essential:official-20.2.4"])
+        self.assertEqual(distribute.release_mapping("20.2.4")[REGISTRY + ":debian-20.2.4-client"]["destinations"],
+                         ["ghcr.io/jsyoo5b/ceph-testcontainers-client:debian-20.2.4",
+                          "docker.io/jsyoo5b/ceph-testcontainers-client:debian-20.2.4"])
+        self.assertEqual(distribute.extension_mapping("netem"),
+                         {REGISTRY + ":extension-netem-v1": {
+                             "destinations": ["ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1",
+                                              "docker.io/jsyoo5b/ceph-testcontainers-netem:v1"],
+                             "architectures": ["amd64", "arm64"]}})
+        mapping = distribute.release_mapping(RELEASE)
+        # The optional mgr-modules role only where the catalogue publishes it.
+        self.assertIn(REGISTRY + ":official-" + RELEASE + "-mgr-modules", mapping)
+        self.assertNotIn(REGISTRY + ":debian-" + RELEASE + "-mgr-modules", mapping)
+        self.assertEqual(len(mapping), sum(len(publish.active_roles(v)) for v in publish.VARIANTS))
+        # An unavailable architecture is not expected in the destination either.
+        unavailable = distribute.release_mapping(UNAVAILABLE_RELEASE)
+        self.assertEqual(unavailable[REGISTRY + ":debian-" + UNAVAILABLE_RELEASE + "-all"]["architectures"], ["amd64"])
+        self.assertEqual(unavailable[REGISTRY + ":ubuntu-" + UNAVAILABLE_RELEASE + "-all"]["architectures"],
+                         ["amd64", "arm64"])
+        published = distribute.published_mapping()
+        helpers = {source for source in published if ":extension-" in source}
+        self.assertEqual(helpers, {publish.extension_tag(e) for e in publish.extensions().PUBLISHED})
+        self.assertNotIn(REGISTRY + ":extension-clock-probe-v1", published)
+        # Only release role and helper indexes: no candidate or platform tag.
+        self.assertFalse([source for source in published if ":ci-" in source or "-linux-" in source])
+        self.assertEqual(published, distribute.published_mapping())
+
+    def test_promotion_copies_each_accepted_index_by_digest_to_both_registries(self):
+        registries = Registries()
+        receipt = release_receipt(registries)
+        canonical = dict(registries.tags)
+        with tempfile.TemporaryDirectory() as temporary:
+            error, saved = self.distribute(registries, receipt, Path(temporary))
+        self.assertIsNone(error)
+        self.assertEqual(saved["status"], "complete")
+        self.assertEqual(len(saved["destinations"]), 2 * len(receipt["indexes"]))
+        for command in registries.creates:
+            source = receipt["indexes"][saved["destinations"][command[5]]["source"]]["digest"]
+            # One source: the accepted index, by digest, never a tag or children.
+            self.assertEqual(command[6:], [REGISTRY + "@" + source])
+            self.assertFalse(command[5].startswith(REGISTRY + ":"))
+        for destination, record in saved["destinations"].items():
+            self.assertEqual((record["copy"], record["readback"], record["public"], record["status"]),
+                             ("copied", "passed", "passed", "passed"))
+            self.assertEqual(registries.tags[destination], record["digest"])
+        self.assertEqual({d.split("/")[0] for d in saved["destinations"]}, {"ghcr.io", "docker.io"})
+        self.assertEqual({tag: registries.tags[tag] for tag in canonical}, canonical)
+
+    def test_a_failed_destination_is_recorded_and_its_retry_copies_only_it(self):
+        registries = Registries()
+        receipt = release_receipt(registries)
+        failed = "docker.io/jsyoo5b/ceph-testcontainers-essential:official-" + RELEASE
+        private = "ghcr.io/jsyoo5b/ceph-testcontainers-rgw"
+        registries.failing.add(failed)
+        registries.private.add(private)
+        canonical = {tag: value for tag, value in registries.tags.items() if tag.startswith(REGISTRY)}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            error, saved = self.distribute(registries, receipt, root)
+            self.assertIsInstance(error, publish.PublishError)
+            self.assertIn("canonical publication is unchanged", str(error))
+            self.assertEqual(saved["status"], "incomplete")
+            self.assertEqual((saved["destinations"][failed]["copy"], saved["destinations"][failed]["readback"]),
+                             ("failed", "not_run"))
+            self.assertIn("denied", saved["destinations"][failed]["error"])
+            # An authenticated push that reads back is not public availability.
+            rgw = saved["destinations"][private + ":official-" + RELEASE]
+            self.assertEqual((rgw["copy"], rgw["readback"], rgw["public"]), ("copied", "passed", "failed"))
+            self.assertIn("HTTP 401", rgw["error"])
+            passed = [d for d, r in saved["destinations"].items() if r["status"] == "passed"]
+            self.assertEqual(len(passed), len(saved["destinations"]) - 1 - sum(
+                1 for d in saved["destinations"] if d.startswith(private + ":")))
+            self.assertEqual({tag: registries.tags[tag] for tag in canonical}, canonical)
+            # The retry copies the failed destination only; a destination that
+            # already holds the accepted index is verified, not written.
+            registries.failing.clear()
+            registries.private.clear()
+            registries.creates.clear()
+            error, retried = self.distribute(registries, receipt, root, "retry.json")
+        self.assertIsNone(error)
+        self.assertEqual(retried["status"], "complete")
+        self.assertEqual([command[5] for command in registries.creates], [failed])
+        self.assertEqual(retried["destinations"][failed]["copy"], "copied")
+        self.assertEqual({r["copy"] for d, r in retried["destinations"].items() if d != failed}, {"present"})
+        self.assertEqual({tag: registries.tags[tag] for tag in canonical}, canonical)
+
+    def test_an_older_generation_is_never_copied_over_a_newer_promotion(self):
+        registries = Registries()
+        older = release_receipt(registries)
+        newer = release_receipt(registries, start=3000)
+        moved = publish.release_tag(RELEASE, "official", "client")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            error, saved = self.distribute(registries, newer, root, "newer.json")
+            self.assertIsNone(error)
+            distributed = dict(registries.tags)
+            registries.creates.clear()
+            # A retry of the older run after the newer one has moved every tag.
+            error, stale = self.distribute(registries, older, root, "older.json")
+            self.assertIsNone(error)
+            self.assertEqual(registries.creates, [])
+            self.assertEqual(registries.tags, distributed)
+            self.assertEqual(set(stale["superseded"]), set(older["indexes"]))
+            self.assertEqual(stale["superseded"][moved], {"accepted": older["indexes"][moved]["digest"],
+                                                          "current": newer["indexes"][moved]["digest"]})
+            self.assertEqual(stale["destinations"], {})
+        # Only the tags a newer promotion moved are refused; the rest still copy.
+        registries = Registries()
+        receipt = release_receipt(registries)
+        registries.add_index(REGISTRY, moved.split(":", 1)[1], digest(9999),
+                             {"amd64": digest(9997), "arm64": digest(9998)})
+        with tempfile.TemporaryDirectory() as temporary:
+            error, saved = self.distribute(registries, receipt, Path(temporary))
+        self.assertIsNone(error)
+        self.assertEqual(set(saved["superseded"]), {moved})
+        self.assertFalse([c for c in registries.creates if "ceph-testcontainers-client:official-" in c[5]])
+        self.assertEqual(len(saved["destinations"]), 2 * (len(receipt["indexes"]) - 1))
+
+    def test_destinations_keep_exactly_the_promoted_platforms(self):
+        registries = Registries()
+        receipt = release_receipt(registries, UNAVAILABLE_RELEASE)
+        debian = "ghcr.io/jsyoo5b/ceph-testcontainers-all:debian-" + UNAVAILABLE_RELEASE
+        source = publish.release_tag(UNAVAILABLE_RELEASE, "debian", "all")
+        self.assertEqual(len(receipt["indexes"][source]["manifests"]), 1)
+        # A destination whose platform image did not arrive is not public.
+        registries.drop.add(("docker.io/jsyoo5b/ceph-testcontainers-all:ubuntu-" + UNAVAILABLE_RELEASE, "arm64"))
+        with tempfile.TemporaryDirectory() as temporary:
+            error, saved = self.distribute(registries, receipt, Path(temporary))
+        self.assertIsInstance(error, publish.PublishError)
+        self.assertEqual(saved["destinations"][debian]["platforms"], {"amd64": receipt["images"]["debian"]["amd64"]["all"]})
+        self.assertEqual(saved["destinations"][debian]["status"], "passed")
+        dropped = saved["destinations"]["docker.io/jsyoo5b/ceph-testcontainers-all:ubuntu-" + UNAVAILABLE_RELEASE]
+        self.assertEqual((dropped["readback"], dropped["public"]), ("passed", "failed"))
+        self.assertIn("linux/arm64", dropped["error"])
+        # A destination that reads back as another index fails its readback.
+        registries = Registries()
+        receipt = release_receipt(registries)
+        rewritten = "ghcr.io/jsyoo5b/ceph-testcontainers-cephfs:ubuntu-" + RELEASE
+        original = registries.run
+        def rewrite(command):
+            original(command)
+            if command[5] == rewritten:
+                registries.add_index("ghcr.io/jsyoo5b/ceph-testcontainers-cephfs", "ubuntu-" + RELEASE, digest(7777),
+                                     {"amd64": digest(7778), "arm64": digest(7779), "s390x": digest(7780)})
+            return ""
+        registries.run = rewrite
+        with tempfile.TemporaryDirectory() as temporary:
+            error, saved = self.distribute(registries, receipt, Path(temporary))
+        self.assertIsInstance(error, publish.PublishError)
+        self.assertEqual((saved["destinations"][rewritten]["readback"], saved["destinations"][rewritten]["public"]),
+                         ("failed", "not_run"))
+
+    def test_inconsistent_or_unpassed_receipts_are_refused_before_any_registry_access(self):
+        registries = Registries()
+        good = release_receipt(registries)
+        tag = publish.release_tag(RELEASE, "official", "essential")
+        mutations = (lambda r: r.update(status="promoting"),
+                     lambda r: r["indexes"][tag]["manifests"].pop(),
+                     lambda r: r["indexes"][tag]["manifests"][0].update(digest=digest(1)),
+                     lambda r: r["indexes"][tag].update(digest="latest"),
+                     lambda r: r["indexes"].pop(tag),
+                     lambda r: r["images"]["debian"].pop("arm64"))
+        for mutation in mutations:
+            receipt = json.loads(json.dumps(good)); mutation(receipt)
+            with self.subTest(receipt=mutation), self.assertRaises(publish.PublishError):
+                distribute.plan(receipt)
+        helper = extension_receipt(registries)
+        helper["images"]["netem"].pop("arm64")
+        with self.assertRaises(publish.PublishError):
+            distribute.plan(helper)
+        helper = extension_receipt(registries)
+        helper["extension"] = "clock-probe"
+        with self.assertRaises(publish.PublishError):
+            distribute.plan(helper)
+
+    def test_a_helper_promotion_is_distributed_under_its_contract_version(self):
+        registries = Registries()
+        receipt = extension_receipt(registries, "capture")
+        with tempfile.TemporaryDirectory() as temporary:
+            error, saved = self.distribute(registries, receipt, Path(temporary))
+        self.assertIsNone(error)
+        self.assertEqual(set(saved["destinations"]), {"ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1",
+                                                      "docker.io/jsyoo5b/ceph-testcontainers-capture:v1"})
+        self.assertEqual(saved["promotion"]["extension"], "capture")
+
+    def test_health_compares_every_distributed_tag_with_its_canonical_tag(self):
+        registries = Registries()
+        for release in publish.releases.published():
+            release_receipt(registries, release, start=10000 * (1 + publish.releases.published().index(release)))
+        for n, extension in enumerate(publish.extensions().PUBLISHED):
+            extension_receipt(registries, extension, start=50000 + 100 * n)
+        for source, value in distribute.published_mapping().items():
+            for destination in value["destinations"]:
+                registries.run(["docker", "buildx", "imagetools", "create", "--tag", destination,
+                                REGISTRY + "@" + registries.tags[source]])
+        with mock.patch.object(distribute, "anonymous", side_effect=registries.anonymous), mock.patch("sys.stdout"):
+            distribute.health(SimpleNamespace())
+        # A republished canonical tag whose distribution has not followed, a
+        # private destination and a missing platform image are each reported.
+        stale = publish.extension_tag("netem")
+        registries.add_index(REGISTRY, stale.split(":", 1)[1], digest(99999), {"amd64": digest(99997),
+                                                                               "arm64": digest(99998)})
+        registries.private.add("docker.io/jsyoo5b/ceph-testcontainers-rgw")
+        child = registries.indexes[registries.tags["ghcr.io/jsyoo5b/ceph-testcontainers-all:debian-" + RELEASE]]["arm64"]
+        registries.present.discard(("ghcr.io/jsyoo5b/ceph-testcontainers-all", child))
+        stderr = io.StringIO()
+        with mock.patch.object(distribute, "anonymous", side_effect=registries.anonymous), mock.patch("sys.stdout"), \
+                mock.patch("sys.stderr", stderr), self.assertRaises(publish.PublishError):
+            distribute.health(SimpleNamespace())
+        problems = stderr.getvalue().splitlines()
+        self.assertEqual(len([p for p in problems if "ceph-testcontainers-netem:v1 is publicly read as" in p]), 2)
+        self.assertEqual(len([p for p in problems if p.startswith("docker.io/jsyoo5b/ceph-testcontainers-rgw:")]),
+                         sum(len(publish.releases.published_roles(r, v)) > 0 for r in publish.releases.published()
+                             for v in publish.VARIANTS))
+        self.assertIn("ghcr.io/jsyoo5b/ceph-testcontainers-all:debian-" + RELEASE
+                      + ": the linux/arm64 image is not publicly readable (HTTP 404) (canonical "
+                      + publish.release_tag(RELEASE, "debian", "all") + ")", problems)
+
+
+class Response(io.BytesIO):
+    def __init__(self, body=b"", headers=None, status=200):
+        super().__init__(body)
+        self.status = status
+        self.headers = headers or {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def refused(url, challenge='Bearer realm="https://auth.example/token",service="registry.example"'):
+    return urllib.error.HTTPError(url, 401, "Unauthorized", {"WWW-Authenticate": challenge}, None)
+
+
+class AnonymousReadTests(unittest.TestCase):
+    def setUp(self):
+        distribute._tokens.clear()
+        self.addCleanup(distribute._tokens.clear)
+
+    def test_an_anonymous_token_is_requested_for_the_repository_and_reused(self):
+        requests = []
+        tokens = iter(["first"])
+        def urlopen(request, timeout):
+            if isinstance(request, str):
+                requests.append(("token", request))
+                return Response(json.dumps({"token": next(tokens)}).encode())
+            requests.append((request.get_method(), request.full_url, request.headers.get("Authorization")))
+            if request.headers.get("Authorization") is None:
+                raise refused(request.full_url)
+            return Response(headers={"Docker-Content-Digest": digest(1)})
+        with mock.patch("urllib.request.urlopen", side_effect=urlopen):
+            self.assertEqual(distribute.anonymous("docker.io/jsyoo5b/ceph-testcontainers-netem:v1")[:2], (200, digest(1)))
+            self.assertEqual(distribute.anonymous("docker.io/jsyoo5b/ceph-testcontainers-netem@" + digest(1))[:2],
+                             (200, digest(1)))
+        self.assertEqual(requests[0], ("HEAD", "https://registry-1.docker.io/v2/jsyoo5b/ceph-testcontainers-netem/manifests/v1", None))
+        self.assertEqual(requests[1], ("token", "https://auth.example/token?service=registry.example&scope="
+                                       "repository%3Ajsyoo5b%2Fceph-testcontainers-netem%3Apull"))
+        self.assertEqual(requests[2][2], "Bearer first")
+        # The token is reused, and no credential beyond it is ever sent.
+        self.assertEqual(requests[3], ("HEAD", "https://registry-1.docker.io/v2/jsyoo5b/ceph-testcontainers-netem/manifests/"
+                                       + digest(1), "Bearer first"))
+        self.assertEqual(len(requests), 4)
+
+    def test_an_expired_token_is_renewed_once_and_a_private_repository_is_refused(self):
+        distribute._tokens[("ghcr.io", "jsyoo5b/ceph-testcontainers-rgw")] = "expired"
+        issued = []
+        def urlopen(request, timeout):
+            if isinstance(request, str):
+                issued.append(request)
+                return Response(json.dumps({"token": "renewed"}).encode())
+            raise refused(request.full_url, 'Bearer realm="https://ghcr.io/token",service="ghcr.io"')
+        with mock.patch("urllib.request.urlopen", side_effect=urlopen):
+            self.assertEqual(distribute.anonymous("ghcr.io/jsyoo5b/ceph-testcontainers-rgw:official-20.2.4"),
+                             (401, None, b""))
+        self.assertEqual(len(issued), 1)
+        def missing(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)
+        with mock.patch("urllib.request.urlopen", side_effect=missing):
+            self.assertEqual(distribute.anonymous("ghcr.io/jsyoo5b/ceph-testcontainers-rgw:none")[0], 404)
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")), \
+                self.assertRaises(publish.PublishError):
+            distribute.anonymous("ghcr.io/jsyoo5b/ceph-testcontainers-rgw:none")
+
+
+if __name__ == "__main__":
+    unittest.main()
