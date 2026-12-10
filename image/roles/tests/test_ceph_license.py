@@ -96,7 +96,7 @@ class LicenseRestorationTests(unittest.TestCase):
     def test_vendored_records_bind_each_patch_to_its_immutable_asset(self):
         directory = Path(__file__).resolve().parents[1]
         records = json.loads((directory / 'ceph-licenses.json').read_text())['releases']
-        self.assertEqual(set(records), {f'19.2.{p}' for p in range(8)} | {f'20.2.{p}' for p in range(5)})
+        self.assertEqual(set(records), {f'19.2.{p}' for p in range(8)} | {f'20.2.{p}' for p in range(6)})
         for release, record in records.items():
             version = 'ceph version ' + release + ' (' + record['commit'] + ') release (stable)'
             loaded, content = ceph_license.load_record(release, version, directory)

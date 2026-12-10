@@ -902,6 +902,70 @@
         }
       }
     },
+    "20.2.5": {
+      "codename": "tentacle",
+      "official": {
+        "source": "quay.io/ceph/ceph:v20.2.5@sha256:4337ac8ac81d40df136e5eac92ca53bb52360a5e039f3d1f7935e729eb5ef42c",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:b2f0255d0e2626473e72f2ded7e67dfaf546272f1c6fa699e1aaffce288b6e57",
+          "arm64": "sha256:049acd51a7a9a6e10051ed60ae3ee2d8d4b3988a90b62487eeea2897b5d90f0d"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "20.2.5-1bookworm",
+        "mgr_packages": "",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-20.2.5/dists/bookworm/Release",
+          "release_sha256": "893303fa09657912d279dfd89d8f9df9f964257fb6f7d76b24395af8409964aa",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-20.2.5/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "e098da0de64abe2feea93ad3a8cde7779137d775c875391bba303b700e4d3015"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-20.2.5/dists/bookworm/main/binary-arm64/Packages.gz",
+              "sha256": "4bcb1fa8dba0ae6ffdc4a124b1c736448bb4006f5946d26c443f98a54257f3df"
+            }
+          }
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55",
+        "base_name": "ubuntu:24.04",
+        "suite": "noble",
+        "package": "20.2.5-1noble",
+        "mgr_packages": "",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-20.2.5/dists/noble/Release",
+          "release_sha256": "5174bbb3d3540e3f0168867f6394720d65c601678be41b1eb0efa52ce1b14c22",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-20.2.5/dists/noble/main/binary-amd64/Packages.gz",
+              "sha256": "7faedeb4d6b037285f65d3c8d58896ebf7abd6c47440d558b1f90d0449816db6"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-20.2.5/dists/noble/main/binary-arm64/Packages.gz",
+              "sha256": "f26278bcf4230a0e47eb68f5e305cb48301baaac97e0c789a4495ef661cbb745"
+            }
+          }
+        }
+      }
+    },
     "21.2.0": {
       "codename": "umbrella",
       "published": {
