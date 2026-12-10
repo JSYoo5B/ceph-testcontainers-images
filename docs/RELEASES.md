@@ -20,7 +20,9 @@ out to be broken is rebuilt and its tags are replaced by a later publication.
 Each promotion receipt records the manifests the tags pointed to before.
 Consumers select these images by tag; see
 [Selecting images by tag](../README.md#selecting-images-by-tag) for what a
-republication under an existing tag may and may not change.
+republication under an existing tag may and may not change. Each promoted
+role index is then distributed, unchanged, to one repository per role on GHCR
+and Docker Hub ([Distribution](#distribution)).
 
 ## Catalogue
 
@@ -194,3 +196,83 @@ checks that every published role tag still resolves and lists exactly its
 available platforms, without comparing it with any recorded digest. A release
 published before its variant gained mgr-modules lists no mgr-modules role
 until a publication adds it, and the health check covers the roles listed.
+
+## Distribution
+
+The canonical repository `ghcr.io/jsyoo5b/ceph-testcontainers-images` holds
+every upload: release roles, helpers, staged `ci-` candidates and any other
+project image. A release role or helper reaches its own repository only
+through one flow: build, the image requirement (quick) gate, staging,
+promotion and its health check in the canonical repository, then
+distribution. Distribution starts by itself after each passed promotion: the
+`distribute` job of the images workflow for the releases, and one
+`distribute-*` job of the checker workflow for each helper, both through the
+[distribute workflow](../.github/workflows/distribute.yml). It copies each
+promoted index to these tags:
+
+| Canonical tag | GHCR | Docker Hub |
+| --- | --- | --- |
+| `<variant>-<release>-<role>` | `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` | `docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` |
+| `extension-<helper>-v<N>` | `ghcr.io/jsyoo5b/ceph-testcontainers-<helper>:v<N>` | `docker.io/jsyoo5b/ceph-testcontainers-<helper>:v<N>` |
+
+For example `official-20.2.4-essential` becomes
+`ceph-testcontainers-essential:official-20.2.4` and `extension-netem-v1`
+becomes `ceph-testcontainers-netem:v1`. The roles are those the catalogue
+gives each variant, `mgr-modules` included for `official`; the helpers are the
+published ones, with their contract version. `python3 image/distribute.py map`
+prints every destination of the published releases and helpers. Only role and
+helper indexes are distributed: a distributed index lists the same platform
+images as its canonical tag, so a cohort the catalogue marks unavailable is
+absent there too. The `-linux-<architecture>` platform tags, candidates and
+other uploads stay in the canonical repository only.
+
+`python3 image/distribute.py distribute --promotion promotion.json` reads the
+receipt of a passed promotion and copies each index it promoted, by the digest
+the receipt records, never by tag. Nothing is rebuilt and no check runs again.
+For every destination it records, in `distribution.json` (uploaded as the
+`distributions-<subject>` artifact):
+
+- the copy, or `present` when the destination already names the index;
+- the authenticated readback: the destination names the accepted index digest
+  and lists exactly its tested platform digests;
+- the anonymous read: a client without credentials reads the tag as that index
+  and every platform image from the destination repository. A push that the
+  readback confirms but that an anonymous client cannot read fails here.
+
+A failed destination does not stop the others and never changes the canonical
+publication. The job then fails and the receipt is `incomplete`. Re-running
+that distribute job alone (not every failed job of the run, which would run
+the promotion again) copies only the destinations that still lack the index.
+
+A promotion's receipt fixes its generation: a distribution copies only the
+indexes that promotion accepted, each a single index by digest, so platforms of
+different promotions cannot mix. Before copying an index it reads the
+canonical tag; when a newer promotion has replaced it, that tag is recorded as
+`superseded` and not copied, and the newer promotion's distribution copies its
+own. Distributions of the same subject (the releases, or one helper) take one
+lock, `images-distribution-<subject>`, so their copies never interleave; as with
+promotion, a second waiting distribution replaces the first, which is
+cancelled and can be re-run. The promotion locks are unchanged.
+
+The weekly [published image health workflow](../.github/workflows/published-health.yml)
+also runs `python3 image/distribute.py health`: every distributed tag of the
+published releases and helpers must be anonymously readable as exactly the
+index its canonical tag names, with every platform image present. A
+republication whose distribution failed is reported there until a
+distribution succeeds.
+
+### Repository provisioning
+
+Each registry has one public repository per role and per published helper,
+`ceph-testcontainers-<name>` under `jsyoo5b`. A new role or helper needs its
+two repositories before its first distribution:
+
+- GHCR: the `ceph-testcontainers-<name>` package is public, and its
+  Manage Actions access settings give this repository the Write role, so that
+  the workflow token can push to it.
+- Docker Hub: the `jsyoo5b/ceph-testcontainers-<name>` repository is public.
+  The repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` hold the
+  account name and an access token with read and write permission. Without
+  them the GHCR destinations are still distributed and every Docker Hub
+  destination is recorded as failed.
+
