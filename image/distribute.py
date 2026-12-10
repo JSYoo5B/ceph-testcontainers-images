@@ -16,7 +16,9 @@ available when an anonymous client reads the same. Candidate (ci-*), platform
 and other tags of the canonical repository are never distributed.
 
 One distribution handles one subject, a single release or a single helper,
-selected from a promotion artifact that may hold others.
+selected from a promotion artifact that may hold others. A destination that an
+earlier distribution of the same accepted generation verified is reused, not
+read again.
 """
 import argparse
 from datetime import datetime, timezone
@@ -208,7 +210,7 @@ def copy(subject, destination):
     return record
 
 
-def admit(subject, source_run, release_only=False):
+def admit(subject, source_run, progress_run=None, release_only=False):
     """One subject of a distribution: exactly one catalogued release or one
     published helper, and the runs it is read from, refused before any
     artifact or registry is read."""
@@ -220,8 +222,9 @@ def admit(subject, source_run, release_only=False):
             raise publish.PublishError(str(error))
     else:
         require(subject in publish.extensions().PUBLISHED, "Not a published helper: " + repr(subject))
-    require(isinstance(source_run, str) and RUN.fullmatch(source_run) is not None,
-            "The promotion run must be a workflow run ID, not " + repr(source_run))
+    for name, run in (("promotion", source_run), ("progress", progress_run)):
+        require(run is None or (isinstance(run, str) and RUN.fullmatch(run) is not None),
+                "The " + name + " run must be a workflow run ID, not " + repr(run))
     return subject
 
 
@@ -248,17 +251,38 @@ def select(directory, subject, source_run):
     return receipt_bytes, receipt
 
 
+def progress(directory, sha256):
+    """The destinations that earlier distributions of the same accepted
+    generation (the same promotion receipt) verified, and the records of
+    other generations, which are never used."""
+    reusable, ignored = {}, []
+    if directory is None:
+        return reusable, ignored
+    for path in sorted(Path(directory).rglob("distribution.json")):
+        record = json.loads(path.read_text())
+        if record.get("schema") != 1 or record.get("promotion", {}).get("sha256") != sha256:
+            ignored.append(str(path.relative_to(directory)))
+            continue
+        for destination, value in record.get("destinations", {}).items():
+            if value.get("status") == "passed":
+                origin = value.get("reused_from") or {"distribution_run": record.get("distribution_run"),
+                                                      "started_at": record.get("started_at")}
+                reusable.setdefault(destination, dict(value, reused_from=origin))
+    return reusable, ignored
+
+
 def distribute(args):
     subject_name = admit(args.subject, args.source_run)
     receipt_bytes, receipt = select(args.promotions, subject_name, args.source_run)
     subjects = plan(receipt)
     sha256 = hashlib.sha256(receipt_bytes).hexdigest()
+    reusable, ignored = progress(args.progress, sha256)
     result = {"schema": 1, "status": "distributing",
               "promotion": {"sha256": sha256, "run_id": receipt.get("run_id"), "revision": receipt.get("revision"),
                             **({"extension": receipt["extension"]} if "extension" in receipt
                                else {"release": receipt["release"]})},
               "distribution_run": args.run_id, "started_at": datetime.now(timezone.utc).isoformat(),
-              "superseded": {}, "destinations": {}}
+              "progress": {"reused": [], "ignored": ignored}, "superseded": {}, "destinations": {}}
     publish.save(args.output, result)
     print("Distributing " + subject_name + ": promotion " + str(receipt.get("run_id")) + " of "
           + str(receipt.get("revision")) + ", receipt sha256 " + sha256, flush=True)
@@ -272,11 +296,19 @@ def distribute(args):
             print("Superseded, not distributed: " + subject["source"], flush=True)
             continue
         for destination in subject["destinations"]:
-            record = copy(subject, destination)
+            prior = reusable.get(destination)
+            if prior and (prior.get("source"), prior.get("digest"), prior.get("platforms")) == (
+                    subject["source"], subject["digest"], platforms_of(subject)):
+                # Verified by an earlier distribution of this generation.
+                record = prior
+                result["progress"]["reused"].append(destination)
+                print("Reused: " + destination, flush=True)
+            else:
+                record = copy(subject, destination)
+                print(("Distributed: " if record["status"] == "passed" else "Distribution failed: ") + destination
+                      + " <- " + subject["source"] + "@" + subject["digest"], flush=True)
             result["destinations"][destination] = record
             publish.save(args.output, result)
-            print(("Distributed: " if record["status"] == "passed" else "Distribution failed: ") + destination
-                  + " <- " + subject["source"] + "@" + subject["digest"], flush=True)
     failed = sorted(d for d, record in result["destinations"].items() if record["status"] != "passed")
     result.update(status="incomplete" if failed else "complete", finished_at=datetime.now(timezone.utc).isoformat())
     publish.save(args.output, result)
@@ -321,10 +353,12 @@ def main(argv=None):
     check.add_argument("--subject", required=True, help="one catalogued release, or one published helper")
     check.add_argument("--release-only", action="store_true", help="the subject must be a release")
     check.add_argument("--source-run", required=True, help="the run whose promotion artifact is distributed")
+    check.add_argument("--progress-run", help="the run whose distribution records are reused")
     run = commands.add_parser("distribute", help="Copy the indexes of one passed promotion to its destinations")
     run.add_argument("--promotions", type=Path, required=True, help="a downloaded promotion artifact")
     run.add_argument("--subject", required=True, help="the one release or helper to distribute")
     run.add_argument("--source-run", required=True, help="the run that made the promotion artifact")
+    run.add_argument("--progress", type=Path, help="earlier distribution records of the subject to reuse")
     run.add_argument("--run-id", help="this distribution's run and attempt, recorded in its result")
     run.add_argument("--output", type=Path, required=True)
     commands.add_parser("health", help="Check every distributed tag of the published releases and helpers")
@@ -333,7 +367,7 @@ def main(argv=None):
     if args.command == "map":
         print(json.dumps({source: value["destinations"] for source, value in published_mapping().items()}, indent=2))
     elif args.command == "admit":
-        print("Admitted: " + admit(args.subject, args.source_run, release_only=args.release_only))
+        print("Admitted: " + admit(args.subject, args.source_run, args.progress_run or None, args.release_only))
     elif args.command == "health":
         health(args)
     else:

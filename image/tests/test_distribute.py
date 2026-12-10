@@ -132,11 +132,12 @@ def subject_of(receipt):
     return receipt.get("release", receipt.get("extension"))
 
 
-def run_distribution(registries, root, subject, name="distribution.json", source_run="123", promotions=None):
+def run_distribution(registries, root, subject, name="distribution.json", progress=None, source_run="123",
+                     promotions=None):
     """Distribute one subject from the promotion artifact under root, as the
     distribute workflow does. Returns the error and the saved result (or None)."""
     args = SimpleNamespace(promotions=promotions or root / "promotions", subject=subject, source_run=source_run,
-                           run_id="900-1", output=root / name)
+                           progress=progress, run_id="900-1", output=root / name)
     patches = registries.patches()
     with patches[0], patches[1], patches[2], mock.patch("sys.stdout"), mock.patch("sys.stderr"):
         try:
@@ -394,7 +395,7 @@ def destinations(release):
 
 class SingleVersionTests(unittest.TestCase):
     """One release per distribution, chosen from an artifact that may hold
-    several."""
+    several, reusing what earlier distributions of it verified."""
 
     def test_bulk_empty_or_unknown_subjects_are_refused_before_any_artifact_or_registry_read(self):
         registries = Registries()
@@ -412,13 +413,15 @@ class SingleVersionTests(unittest.TestCase):
         for run in ("", "latest", "123-1", "1 2", "$(true)"):
             with self.subTest(run=run), self.assertRaises(publish.PublishError):
                 distribute.admit(RELEASE, run)
-        self.assertEqual(distribute.admit(RELEASE, "48452196725", True), RELEASE)
+            with self.subTest(progress=run), self.assertRaises(publish.PublishError):
+                distribute.admit(RELEASE, "1", run)
+        self.assertEqual(distribute.admit(RELEASE, "48452196725", "48452196725", True), RELEASE)
         self.assertEqual(distribute.admit("netem", "1"), "netem")
         self.assertEqual(registries.requests, [])
         # The command line refuses the same before reading anything.
         for argv in (["admit", "--subject", "all", "--release-only", "--source-run", "1"],
                      ["admit", "--subject", "19.2.7,20.2.5", "--source-run", "1"],
-                     ["admit", "--subject", RELEASE, "--source-run", "x"]):
+                     ["admit", "--subject", RELEASE, "--source-run", "1", "--progress-run", "x"]):
             with self.subTest(argv=argv), self.assertRaises(publish.PublishError), mock.patch("sys.stdout"):
                 distribute.main(argv)
 
@@ -462,6 +465,94 @@ class SingleVersionTests(unittest.TestCase):
                 self.assertIn(message, str(error))
                 self.assertIsNone(saved)
         self.assertEqual(registries.requests, [])
+
+    def test_a_failed_release_is_retried_alone_and_reuses_its_verified_destinations(self):
+        registries = Registries()
+        receipt = release_receipt(registries)
+        other = release_receipt(registries, OTHER_RELEASE, start=3000)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact(root, receipt, other)
+            # The other release was distributed by the same run before.
+            error, other_saved = run_distribution(registries, root, OTHER_RELEASE, "other.json")
+            self.assertIsNone(error)
+            other_bytes = (root / "other.json").read_bytes()
+            # Every Docker Hub copy of the release fails.
+            hub = {d for d in destinations(RELEASE) if d.startswith("docker.io/")}
+            registries.failing |= hub
+            registries.requests.clear()
+            error, first = run_distribution(registries, root, RELEASE, "first.json")
+            self.assertIsInstance(error, publish.PublishError)
+            self.assertEqual(first["status"], "incomplete")
+            self.assertEqual({d for d, r in first["destinations"].items() if r["status"] == "passed"},
+                             destinations(RELEASE) - hub)
+            # A record of another generation names the same destinations as passed.
+            foreign = json.loads(json.dumps(first))
+            foreign["promotion"]["sha256"] = "0" * 64
+            for record in foreign["destinations"].values():
+                record.update(status="passed", copy="copied", readback="passed", public="passed")
+            progress = root / "progress"
+            publish.save(progress / "distributions-releases" / RELEASE / "distribution.json", first)
+            publish.save(progress / "distributions-old" / RELEASE / "distribution.json", foreign)
+            publish.save(progress / "distributions-releases" / OTHER_RELEASE / "distribution.json", other_saved)
+            # The retry selects the same release only.
+            registries.failing.clear()
+            registries.requests.clear()
+            registries.creates.clear()
+            error, retried = run_distribution(registries, root, RELEASE, "retry.json", progress)
+            self.assertIsNone(error)
+            self.assertEqual(retried["status"], "complete")
+            self.assertEqual(set(retried["progress"]["reused"]), destinations(RELEASE) - hub)
+            self.assertEqual(sorted(retried["progress"]["ignored"]),
+                             ["distributions-old/" + RELEASE + "/distribution.json",
+                              "distributions-releases/" + OTHER_RELEASE + "/distribution.json"])
+            # Only the failed destinations were requested and copied; the
+            # canonical tags were read again to refuse a newer generation.
+            self.assertEqual(registries.targets(), {d.rsplit(":", 1)[0] for d in hub} | hub)
+            self.assertEqual({c[5] for c in registries.creates}, hub)
+            for destination in hub:
+                self.assertEqual((retried["destinations"][destination]["copy"],
+                                  retried["destinations"][destination]["public"]), ("copied", "passed"))
+            for destination in destinations(RELEASE) - hub:
+                self.assertEqual(retried["destinations"][destination]["reused_from"],
+                                 {"distribution_run": "900-1", "started_at": first["started_at"]})
+            # The other release's result is untouched.
+            self.assertEqual((root / "other.json").read_bytes(), other_bytes)
+            self.assertFalse(registries.targets() & destinations(OTHER_RELEASE))
+
+    def test_reused_progress_never_crosses_a_newer_generation(self):
+        registries = Registries()
+        older = release_receipt(registries)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact(root, older)
+            error, first = run_distribution(registries, root, RELEASE, "first.json")
+            self.assertIsNone(error)
+            progress = root / "progress"
+            publish.save(progress / RELEASE / "distribution.json", first)
+            # A newer promotion moves every canonical tag of the release.
+            release_receipt(registries, start=3000)
+            registries.creates.clear()
+            error, stale = run_distribution(registries, root, RELEASE, "stale.json", progress)
+        self.assertIsNone(error)
+        self.assertEqual(registries.creates, [])
+        self.assertEqual(set(stale["superseded"]), set(older["indexes"]))
+        self.assertEqual((stale["destinations"], stale["progress"]["reused"]), ({}, []))
+        # A same-generation record whose digest differs from the receipt is not reused.
+        registries = Registries()
+        receipt = release_receipt(registries)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            artifact(root, receipt)
+            error, first = run_distribution(registries, root, RELEASE, "first.json")
+            altered = next(iter(first["destinations"]))
+            first["destinations"][altered]["digest"] = digest(1)
+            publish.save(root / "progress" / "distribution.json", first)
+            error, retried = run_distribution(registries, root, RELEASE, "retry.json", root / "progress")
+        self.assertIsNone(error)
+        self.assertNotIn(altered, retried["progress"]["reused"])
+        self.assertEqual(len(retried["progress"]["reused"]), len(destinations(RELEASE)) - 1)
+        self.assertEqual(retried["destinations"][altered]["copy"], "present")
 
 
 class Response(io.BytesIO):
