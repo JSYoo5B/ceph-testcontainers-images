@@ -29,9 +29,10 @@ class ReleaseTests(unittest.TestCase):
                 self.assertRegex(values["package"], r"^" + re.escape(name) + r"-1(?:" + values["suite"] + r"|~bpo12\+1)$")
 
     def test_catalogue_cohorts_and_unavailable_inputs(self):
-        self.assertEqual(len(releases.RELEASES), 14)
-        self.assertEqual(sum(len(releases.cohorts(name)) for name in releases.RELEASES), 79)
+        self.assertEqual(len(releases.RELEASES), 15)
+        self.assertEqual(sum(len(releases.cohorts(name)) for name in releases.RELEASES), 85)
         self.assertEqual(releases.cohorts("20.2.4"), ALL_COHORTS)
+        self.assertEqual(releases.cohorts("20.2.5"), ALL_COHORTS)
         self.assertEqual(releases.cohorts("21.2.0"), ALL_COHORTS)
         for name in ("19.2.0", "19.2.1", "19.2.2", "19.2.3"):
             self.assertEqual(releases.cohorts(name), ALL_COHORTS - {("debian", "arm64")})
@@ -54,7 +55,8 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual((args["CEPH_RELEASE"], args["CEPH_SUITE"], args["CEPH_PACKAGE_VERSION"], args["CEPH_MGR_PACKAGES"]),
                          ("19.2.5", "jammy", "19.2.5-1jammy", "python3-distutils"))
         for name, suite in (("19.2.0", "jammy"), ("20.2.0", "jammy"),
-                            ("20.2.3", "jammy"), ("20.2.4", "noble"), ("21.2.0", "noble")):
+                            ("20.2.3", "jammy"), ("20.2.4", "noble"), ("20.2.5", "noble"),
+                            ("21.2.0", "noble")):
             args = releases.build_args(name, "ubuntu")
             self.assertEqual((args["CEPH_RELEASE"], args["CEPH_SUITE"], args["CEPH_PACKAGE_VERSION"]),
                              (name, suite, name + "-1" + suite))
@@ -94,8 +96,8 @@ class ReleaseTests(unittest.TestCase):
         value = releases.plan("all")
         self.assertEqual(value["releases"], list(releases.RELEASES))
         cells = value["matrix"]["include"]
-        self.assertEqual(len(cells), 79)
-        self.assertEqual(len({(c["release"], c["variant"], c["architecture"]) for c in cells}), 79)
+        self.assertEqual(len(cells), 85)
+        self.assertEqual(len({(c["release"], c["variant"], c["architecture"]) for c in cells}), 85)
         self.assertNotIn({"release": "19.2.6", "variant": "ubuntu", "architecture": "arm64",
                           "runner": "ubuntu-24.04-arm"}, cells)
         self.assertTrue(all(c["runner"] == releases.RUNNERS[c["architecture"]] for c in cells))

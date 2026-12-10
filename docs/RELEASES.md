@@ -26,10 +26,10 @@ and Docker Hub ([Distribution](#distribution)).
 
 ## Catalogue
 
-The catalogue holds 14 releases:
+The catalogue holds 15 releases:
 
 - Squid: 19.2.0 through 19.2.7.
-- Tentacle: 20.2.0 through 20.2.4. 20.2.4 is the default.
+- Tentacle: 20.2.0 through 20.2.5. 20.2.4 is the default.
 - Umbrella: 21.2.0.
 
 For every release it pins:
@@ -64,7 +64,7 @@ Debian images use Bookworm. The Debian packages of 19.2.0 to 19.2.3 carry the
 
 download.ceph.com has no Noble build of Squid, so Squid's Ubuntu images use
 Jammy. Tentacle 20.2.0 and 20.2.3 also use Jammy because their Noble
-repositories are absent; 20.2.1, 20.2.2 and 20.2.4 use Noble. Umbrella uses
+repositories are absent; 20.2.1, 20.2.2, 20.2.4 and 20.2.5 use Noble. Umbrella uses
 Noble.
 
 Squid's MGR `volumes` module imports `distutils.util`, which Bookworm and Jammy
@@ -94,7 +94,7 @@ executable is changed and the assembly stays offline.
 
 ## Unavailable cohorts
 
-Of the 84 release/variant/architecture cohorts, 79 have usable inputs. The
+Of the 90 release/variant/architecture cohorts, 85 have usable inputs. The
 other five are marked unavailable in the catalogue with their reason. They are
 never built or substituted with another distribution or release, and promotion
 publishes those releases without that child: the variant's role indexes list
