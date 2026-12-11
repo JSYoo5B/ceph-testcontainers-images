@@ -214,7 +214,9 @@ class Audit:
         return report, data, files
 
     def candidate(self, arch, original):
-        job = self.job("capture-extension (" + arch + ")", "Upload the exact tested helper", True)
+        # The stage job uploads the image and report that the read-only
+        # capture-extension job checked.
+        job = self.job("stage-capture-extension (" + arch + ")", "Upload the exact tested helper")
         self.candidate_jobs[arch] = job
         _, files = self.archive("extension-candidate-capture-" + arch, job)
         candidate = loads(self.member(files, "extension-candidate.json"))
