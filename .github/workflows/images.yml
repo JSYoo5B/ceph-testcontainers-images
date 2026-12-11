@@ -40,7 +40,42 @@ jobs:
           RELEASE: ${{ inputs.release }}
         run: python3 image/releases.py plan --release "$RELEASE" --github-output "$GITHUB_OUTPUT"
       - run: make base-check
+  check:
+    # A run without publish builds and checks every cohort with a read-only
+    # token; only the build job of a publication can write (docs/CI_ACCESS.md).
+    if: ${{ !inputs.publish }}
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.unit.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Every attempt, a re-run of this job alone included, is authorized
+      # before anything is built.
+      - name: Require the repository owner
+        run: python3 image/authorize.py require --scope build
+      # The build and the image requirement check gate the cohort. The
+      # functional scenarios run too, as auxiliary evidence recorded in
+      # functional-summary.json; their failure does not fail this step.
+      - run: python3 image/ci.py --release ${{ matrix.release }} --variant ${{ matrix.variant }} --architecture ${{ matrix.architecture }} --scope full --output "$RUNNER_TEMP/images"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: images-${{ matrix.release }}-${{ matrix.variant }}-${{ matrix.architecture }}
+          path: |
+            artifacts/**/build-report.json
+            artifacts/**/check-report.json
+            artifacts/**/*.log
+            ${{ runner.temp }}/images
+          retention-days: 14
   build:
+    # Only the owner's publication from the default branch runs this job,
+    # which holds a writable package token (docs/CI_ACCESS.md).
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: unit
     strategy:
       fail-fast: false
@@ -56,22 +91,18 @@ jobs:
           persist-credentials: false
       # Every attempt, a re-run of this job alone included, is authorized
       # before anything is built or any registry credential is used.
-      - name: Require the repository owner, and the default branch to publish
-        env:
-          PUBLISH: ${{ inputs.publish }}
-        run: python3 image/authorize.py require --scope build --publish "$PUBLISH"
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       # The build and the image requirement check gate the cohort. The
       # functional scenarios run too, as auxiliary evidence recorded in
       # functional-summary.json; their failure does not fail this step.
       - run: python3 image/ci.py --release ${{ matrix.release }} --variant ${{ matrix.variant }} --architecture ${{ matrix.architecture }} --scope full --output "$RUNNER_TEMP/images"
       - uses: docker/login-action@v3
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Stage exact tested image identities
-        if: github.event_name == 'workflow_dispatch' && inputs.publish
         run: >-
           python3 image/publish.py stage --release ${{ matrix.release }}
           --report "$RUNNER_TEMP/images/quick/check-report.json"
@@ -92,7 +123,7 @@ jobs:
   promote:
     # The release is promoted only when every available cohort was staged; a
     # failed cohort leaves it unpublished, and the job fails.
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.publish && needs.unit.result == 'success'
+    if: always() && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && needs.unit.result == 'success'
     needs: [unit, build]
     # Runs of the same release rewrite the same tags, so every promotion
     # takes one lock: a run's tag writes, readback and health check never
@@ -158,7 +189,7 @@ jobs:
     # the role repositories on GHCR and Docker Hub; an incomplete publication
     # is not distributed. The redistribute workflow repeats this for the
     # release of an earlier run.
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: promote
     permissions:
       actions: read
