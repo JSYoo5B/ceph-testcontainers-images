@@ -35,11 +35,6 @@ on:
         required: false
         default: ''
         type: string
-    secrets:
-      DOCKERHUB_USERNAME:
-        required: false
-      DOCKERHUB_TOKEN:
-        required: false
 
 permissions:
   actions: read
@@ -59,12 +54,21 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    # The Docker Hub credentials are secrets of this environment, which only
+    # the default branch may use (docs/CI_ACCESS.md).
+    environment: publication
     env:
       SUBJECT: ${{ inputs.subject }}
       SOURCE_RUN: ${{ inputs.run_id || github.run_id }}
       PROGRESS_RUN: ${{ inputs.progress_run_id || inputs.run_id || github.run_id }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Every attempt, a re-run of this job alone included, before any
+      # registry credential is used.
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       # Before any artifact or registry is read.
       - name: Refuse anything but one subject and workflow run IDs
         id: admit

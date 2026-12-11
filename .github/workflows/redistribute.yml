@@ -33,6 +33,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       # All, a list, a pattern, an empty or unknown release and a run that
       # is not a run ID are refused here, before any artifact or registry read.
       - name: Refuse anything but one catalogued release and workflow run IDs
@@ -57,6 +61,3 @@ jobs:
       lock: releases
       run_id: ${{ inputs.run_id }}
       progress_run_id: ${{ inputs.progress_run_id }}
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

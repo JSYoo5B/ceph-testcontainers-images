@@ -24,6 +24,14 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Only the owner may start or retry a build; a publication also needs
+      # the default branch (docs/CI_ACCESS.md). Refused before any build job.
+      - name: Require the repository owner, and the default branch to publish
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 image/authorize.py require --scope build --publish "$PUBLISH"
       # One explicit catalogued patch version per run: all, a list, a
       # pattern or an empty input is refused here, before any build job.
       - name: Plan the available native cohorts of exactly one release
@@ -44,6 +52,14 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Every attempt, a re-run of this job alone included, is authorized
+      # before anything is built or any registry credential is used.
+      - name: Require the repository owner, and the default branch to publish
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 image/authorize.py require --scope build --publish "$PUBLISH"
       # The build and the image requirement check gate the cohort. The
       # functional scenarios run too, as auxiliary evidence recorded in
       # functional-summary.json; their failure does not fail this step.
@@ -78,9 +94,9 @@ jobs:
     # failed cohort leaves it unpublished, and the job fails.
     if: always() && github.event_name == 'workflow_dispatch' && inputs.publish && needs.unit.result == 'success'
     needs: [unit, build]
-    # Runs of the same release, from any branch, rewrite the same tags, so
-    # every promotion takes one lock: a run's tag writes, readback and health
-    # check never interleave with another's.
+    # Runs of the same release rewrite the same tags, so every promotion
+    # takes one lock: a run's tag writes, readback and health check never
+    # interleave with another's.
     # A second waiting promotion replaces the first one, which is cancelled.
     concurrency:
       group: images-promotion
@@ -92,6 +108,10 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       - uses: actions/download-artifact@v4
         with:
           pattern: images-*
@@ -149,6 +169,3 @@ jobs:
       artifact: promotions
       subject: ${{ inputs.release }}
       lock: releases
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
