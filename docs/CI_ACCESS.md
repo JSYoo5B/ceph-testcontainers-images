@@ -12,12 +12,12 @@ them, with a read-only token.
 
 | Operation | Workflow and trigger | Who may start or retry it | Registry access |
 | --- | --- | --- | --- |
-| Host unit tests and helper image checks | [checker](../.github/workflows/test.yml), `pull_request` | Opens automatically for a branch of this repository, which only the owner can push. A fork's pull request runs after the owner approves the run. | None. A pull request run never logs in or writes, and a fork's run has a read-only token and no secrets. |
-| The same checks after a merge | [checker](../.github/workflows/test.yml), `push` to `main` | The owner, by merging | Writes the netem helper's build cache when the owner started the attempt |
-| Helper publication | [checker](../.github/workflows/test.yml), manual with `publish` | The owner, on `main` only | Stages, promotes and distributes the helpers |
+| Host unit tests and helper image checks | [checker](../.github/workflows/test.yml), `pull_request` | Opens automatically for a branch of this repository, which only the owner can push. A fork's pull request runs after the owner approves the run. | None. Every job of a pull request run has a read-only token and no publication secret. |
+| The same checks after a merge | [checker](../.github/workflows/test.yml), `push` to `main` | The owner, by merging | The checks are read-only; the separate `netem-build-cache` job writes the netem helper's build cache when the owner started the attempt |
+| Helper publication | [checker](../.github/workflows/test.yml), manual with `publish` | The owner, on `main` only | The checks are read-only; the stage, promote and distribute jobs write |
 | Requested role image checks on a pull request | [CI command](../.github/workflows/ci-command.yml), `/ci` comment | The owner's comment on an open pull request from a branch of this repository | None; the native jobs have a read-only token |
-| Role image build | [images](../.github/workflows/images.yml), manual | The owner, on any branch | None without `publish` |
-| Role image publication | [images](../.github/workflows/images.yml), manual with `publish` | The owner, on `main` only | Stages, promotes and distributes one release |
+| Role image build | [images](../.github/workflows/images.yml), manual | The owner, on any branch | None: without `publish`, the `check` job builds and checks with a read-only token |
+| Role image publication | [images](../.github/workflows/images.yml), manual with `publish` | The owner, on `main` only | The `build` job builds, checks and stages; promotion and distribution follow |
 | Redistribution | [redistribute](../.github/workflows/redistribute.yml), manual | The owner, on `main` only | Distributes one release again |
 | Published image health | [published image health](../.github/workflows/published-health.yml), weekly schedule or manual | Runs unattended | Read only |
 | Published digest checks | [published images](../.github/workflows/published-images.yml), [published extension](../.github/workflows/published-extension.yml), manual or called by a publication | Anyone who can dispatch a workflow, which is the owner; a publication calls the extension check | Read only |
@@ -34,15 +34,25 @@ started the current attempt, a re-run included, as `github.triggering_actor`.
 owner. A publication or build cache write also requires the default branch and
 an event other than `pull_request`.
 
-- Every job that holds `packages: write`, and the distribution job, runs that
-  check as its first step after a checkout that does not keep the token. Each
-  attempt repeats it, so re-running one failed job alone is checked as well.
-  A refused publication fails the job before any build, login, stage,
-  promotion or distribution step.
-- The helper jobs of the checker decide their writes with
-  `image/authorize.py registry`. A requested publication that is not
-  authorized fails. Without a publication, an attempt that is not authorized
-  builds and checks the helper with no build cache write.
+- Only the jobs that write hold `packages: write`: the helper stage, promote
+  and distribute jobs and `netem-build-cache` of the checker, the publishing
+  `build`, `promote` and `distribute` jobs of the images workflow, and the
+  `distribute` job of the redistribute workflow. Each one runs only when its
+  condition selects an attempt that the owner started, and retried, on the
+  default branch, so a pull request, a run without `publish`, another ref or
+  another user's attempt or retry runs no writable job. Every other job,
+  including each job that builds or checks an image for review, has a
+  read-only token.
+- Every writing job also runs the check as its first step after a checkout
+  that does not keep the token. Each attempt repeats it, so re-running one
+  failed job alone is checked as well. A refused attempt fails the job before
+  any build, login, stage, promotion or distribution step.
+- The checker's helper jobs build and check with a read-only token. With
+  `publish`, they first refuse a publication that the owner did not start on
+  the default branch, and after the check they keep the tested image and its
+  report as an artifact. The helper's stage job loads that image, and
+  `image/publish.py stage-extension` refuses it unless its identity and
+  platform match the report, before uploading it.
 - [image/ci_command.py](../image/ci_command.py) accepts a `/ci` command only
   when the owner wrote it and the owner started the attempt. The native jobs of
   [image checks](../.github/workflows/image-checks.yml) check the attempt again
@@ -56,8 +66,10 @@ an event other than `pull_request`.
 The unit tests in [image/tests/test_authorize.py](../image/tests/test_authorize.py)
 and [image/tests/test_production_workflows.py](../image/tests/test_production_workflows.py)
 run the authorization as a dry run for the owner, a non-owner, retries by
-either and refs other than the default branch, and check that every
-registry-writing job authorizes each attempt first.
+either and refs other than the default branch. They also check that only the
+listed writing jobs hold `packages: write`, that each one has a condition
+requiring the owner and the default branch, and that each one authorizes
+every attempt first.
 
 ## Repository settings
 

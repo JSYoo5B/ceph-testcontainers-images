@@ -27,7 +27,8 @@ class ProductionWorkflowTests(unittest.TestCase):
         self.assertNotIn('  push:',workflow)
         # The functional scenarios still run in the publication workflow.
         self.assertIn('--scope full',workflow)
-        stage=workflow[workflow.index('image/publish.py stage'):workflow.index('actions/upload-artifact')]
+        build=jobs(workflow)['build']
+        stage=build[build.index('image/publish.py stage'):build.index('actions/upload-artifact')]
         # Staging is gated by the quick report; the functional summary is only recorded.
         self.assertIn('--report "$RUNNER_TEMP/images/quick/check-report.json"',stage)
         self.assertIn('--functional-summary "$RUNNER_TEMP/images/functional-summary.json"',stage)
@@ -35,7 +36,10 @@ class ProductionWorkflowTests(unittest.TestCase):
         # Every report is uploaded.
         self.assertIn('${{ runner.temp }}/images\n',workflow)
         self.assertIn('needs: [unit, build]',workflow)
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.publish",workflow)
+        # Only a publication builds in the writable job; other runs check.
+        self.assertIn('    if: inputs.publish && ',build)
+        self.assertIn('    needs: unit\n',jobs(workflow)['check'])
+        self.assertIn('--scope full',jobs(workflow)['check'])
 
     def test_images_publish_exactly_one_release_refused_before_any_build(self):
         workflow=(ROOT/'.github/workflows/images.yml').read_text()
@@ -184,12 +188,46 @@ def steps(job):
     return job[job.index('    steps:\n'):].split('\n      - ')[1:] if '    steps:\n' in job else []
 
 
+OWNER_GATE='github.actor == github.repository_owner && github.triggering_actor == github.repository_owner'
+DEFAULT_REF="github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
 REGISTRY_USE=('docker/login-action','publish.py stage','publish.py promote','distribute.py distribute',
               'BUILD_CACHE_WRITE','secrets.DOCKERHUB')
 
 
 class OwnerAuthorizationTests(unittest.TestCase):
     """Builds on request and registry writes need the owner (docs/CI_ACCESS.md)."""
+
+    def test_only_authorized_default_branch_jobs_hold_a_writable_token(self):
+        """A job, or a reusable workflow call, with packages: write must be
+        selected only for an attempt that the owner started on the default
+        branch: a pull request, an unpublished build or check, another ref or
+        another user's attempt or retry gets a read-only token."""
+        writers=set()
+        for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
+            workflow=path.read_text()
+            called_only='\n  workflow_call:' in workflow and not re.search(r'^  (workflow_dispatch|push|pull_request|schedule|issue_comment):',workflow,flags=re.M)
+            for name,job in jobs(workflow).items():
+                if 'packages: write' not in effective_permissions(workflow,job):
+                    continue
+                writers.add(path.name+':'+name)
+                if called_only:
+                    # A reusable workflow's token is capped by its callers,
+                    # which this test checks as writers of their own.
+                    continue
+                with self.subTest(workflow=path.name,job=name):
+                    condition=re.search(r'^    if: (.*)$',job,flags=re.M)
+                    self.assertIsNotNone(condition,'a writable job without a condition')
+                    for term in (OWNER_GATE,DEFAULT_REF):
+                        self.assertIn(term,condition.group(1))
+                    self.assertNotIn('||',condition.group(1))
+        self.assertEqual(writers,{
+            'distribute.yml:distribute','images.yml:build','images.yml:promote','images.yml:distribute',
+            'redistribute.yml:distribute','test.yml:netem-build-cache','test.yml:stage-extension',
+            'test.yml:stage-capture-extension','test.yml:stage-blockio-extension','test.yml:stage-clock-extension',
+            'test.yml:stage-insmoder-extension','test.yml:promote-extension','test.yml:promote-capture-extension',
+            'test.yml:promote-blockio-extension','test.yml:promote-clock-extension','test.yml:promote-insmoder-extension',
+            'test.yml:distribute-extension','test.yml:distribute-capture-extension','test.yml:distribute-blockio-extension',
+            'test.yml:distribute-clock-extension','test.yml:distribute-insmoder-extension'})
 
     def test_every_registry_writing_job_authorizes_each_attempt_first(self):
         checked=set()
@@ -215,29 +253,52 @@ class OwnerAuthorizationTests(unittest.TestCase):
                     used=[i for i,step in enumerate(ordered) if any(use in step for use in REGISTRY_USE)]
                     self.assertTrue(used)
                     self.assertLess(first,min(used))
-        self.assertEqual(checked,{
-            'distribute.yml:distribute','images.yml:build','images.yml:promote',
-            'test.yml:netem-extension','test.yml:capture-extension','test.yml:blockio-extension',
-            'test.yml:clock-extension','test.yml:insmoder-extension','test.yml:promote-extension',
-            'test.yml:promote-capture-extension','test.yml:promote-blockio-extension',
-            'test.yml:promote-clock-extension','test.yml:promote-insmoder-extension'})
+        self.assertEqual(len(checked),14)
 
-    def test_checker_writes_only_what_the_registry_decision_allows(self):
+    def test_check_jobs_are_read_only_and_hand_the_tested_helper_to_stage_jobs(self):
         test=jobs((ROOT/'.github/workflows/test.yml').read_text())
-        for name in ('netem-extension','capture-extension','blockio-extension','clock-extension','insmoder-extension'):
+        stages={'netem':'stage-extension'}
+        for helper in ('capture','blockio','clock','insmoder'):
+            stages[helper]='stage-'+helper+'-extension'
+        for name in ('netem-extension','capture-extension','clock-probe-extension','blockio-extension',
+                     'clock-extension','insmoder-extension'):
             with self.subTest(job=name):
                 job=test[name]
-                self.assertIn('image/authorize.py registry --publish "$PUBLISH" --github-output "$GITHUB_OUTPUT"',job)
-                self.assertNotIn('inputs.publish ||',job)
-                for step in steps(job):
-                    if any(use in step for use in ('docker/login-action','publish.py stage','extension-candidate-')):
-                        self.assertRegex(step,r"if: steps\.registry\.outputs\.(publish|write) == 'true'")
-        self.assertIn('BUILD_CACHE_WRITE: ${{ steps.registry.outputs.write }}',test['netem-extension'])
-        for name,job in test.items():
-            if name.startswith(('promote-','verify-published-','distribute-')):
-                with self.subTest(job=name):
-                    self.assertIn("    if: inputs.publish && github.ref == format('refs/heads/{0}', "
-                                  "github.event.repository.default_branch)\n",job)
+                self.assertNotIn('permissions:',job)
+                for use in REGISTRY_USE+('publish.py stage',):
+                    self.assertNotIn(use,job)
+        for helper,stage in stages.items():
+            with self.subTest(helper=helper):
+                check=steps(test[helper+'-extension'])
+                # A publication the owner did not request on the default
+                # branch fails before the build.
+                refuse=next(i for i,step in enumerate(check) if 'image/authorize.py require --scope publication' in step)
+                self.assertIn('if: inputs.publish\n',check[refuse])
+                self.assertLess(refuse,next(i for i,step in enumerate(check) if 'docker/setup-buildx-action' in step))
+                kept=[step for step in check if 'extension-tested-'+helper+'-' in step or 'docker save' in step]
+                self.assertEqual(len(kept),2)
+                for step in kept:
+                    self.assertIn('if: inputs.publish\n',step)
+                job=test[stage]
+                self.assertIn('    needs: '+helper+'-extension\n',job)
+                ordered=steps(job)
+                load=next(i for i,step in enumerate(ordered) if 'docker load -i "$RUNNER_TEMP/tested/image.tar"' in step)
+                staged=next(i for i,step in enumerate(ordered) if 'publish.py stage-extension' in step)
+                self.assertLess(load,staged)
+                self.assertNotIn('docker buildx build',job)
+                self.assertNotIn('make ',job)
+                self.assertIn('--extension '+helper+' ',ordered[staged])
+                promote=[job for job in test.values() if '    needs: '+stage+'\n' in job and 'promote-extension --extension '+helper in job]
+                self.assertEqual(len(promote),1)
+        cache=test['netem-build-cache']
+        self.assertIn("BUILD_CACHE_WRITE: 'true'",cache)
+        self.assertIn("github.event_name != 'pull_request'",cache)
+        self.assertNotIn('BUILD_CACHE_WRITE',test['netem-extension'])
+        images=jobs((ROOT/'.github/workflows/images.yml').read_text())
+        self.assertIn('    if: ${{ !inputs.publish }}\n',images['check'])
+        self.assertNotIn('permissions:',images['check'])
+        for use in REGISTRY_USE+('publish.py stage',):
+            self.assertNotIn(use,images['check'])
 
     def test_publication_credentials_stay_in_the_authorized_environment(self):
         for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
