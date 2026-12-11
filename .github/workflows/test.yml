@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the checked extension helpers (capture, blockio, clock and insmoder only from the default branch)
+        description: Publish the checked extension helpers (repository owner, default branch only)
         type: boolean
         default: false
 permissions:
@@ -43,6 +43,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Registry writes need the repository owner, on this attempt too, and
+      # the default branch (docs/CI_ACCESS.md). A requested publication that
+      # is not authorized fails here; otherwise only the writes are skipped.
+      - name: Authorize registry writes
+        id: registry
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 image/authorize.py registry --publish "$PUBLISH" --github-output "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
@@ -52,7 +62,7 @@ jobs:
           driver: docker-container
       - name: Log in for cache writes or image publication
         uses: docker/login-action@v3
-        if: inputs.publish || (github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+        if: steps.registry.outputs.write == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -60,7 +70,7 @@ jobs:
       - name: Build the helper
         env:
           BUILD_CACHE_REF: ghcr.io/jsyoo5b/ceph-testcontainers-images:buildcache-netem-${{ matrix.architecture }}
-          BUILD_CACHE_WRITE: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+          BUILD_CACHE_WRITE: ${{ steps.registry.outputs.write }}
         run: make extension-images PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
       - name: Check the contract, the kernel, a delay, the selectors, the rate and the packet faults in Ceph targets
         run: |
@@ -80,14 +90,14 @@ jobs:
             --platform "linux/${{ matrix.architecture }}" --functional "${targets[@]}" "${selectors[@]}" --rate --packet-faults \
             --output-dir "$RUNNER_TEMP/extension"
       - name: Upload the exact tested helper
-        if: inputs.publish
+        if: steps.registry.outputs.publish == 'true'
         run: |
           python3 image/publish.py stage-extension --report "$RUNNER_TEMP/extension/extension-report.json" \
             --extension netem --architecture ${{ matrix.architecture }} \
             --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/extension/extension-candidate.json"
       - uses: actions/upload-artifact@v4
-        if: inputs.publish
+        if: steps.registry.outputs.publish == 'true'
         with:
           name: extension-candidate-netem-${{ matrix.architecture }}
           retention-days: 30
@@ -121,6 +131,16 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Registry writes need the repository owner, on this attempt too, and
+      # the default branch (docs/CI_ACCESS.md). A requested publication that
+      # is not authorized fails here; otherwise only the writes are skipped.
+      - name: Authorize registry writes
+        id: registry
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 image/authorize.py registry --publish "$PUBLISH" --github-output "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
@@ -130,7 +150,7 @@ jobs:
           driver: docker-container
       - name: Log in for image publication
         uses: docker/login-action@v3
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -153,14 +173,14 @@ jobs:
         if: always()
         run: python3 image/publish.py check-artifacts --directory "$RUNNER_TEMP/capture"
       - name: Upload the exact tested helper
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         run: |
           python3 image/publish.py stage-extension --report "$RUNNER_TEMP/capture/extension-report.json" \
             --extension capture --architecture ${{ matrix.architecture }} \
             --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/capture-candidate/extension-candidate.json"
       - uses: actions/upload-artifact@v4
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         with:
           name: extension-candidate-capture-${{ matrix.architecture }}
           retention-days: 30
@@ -233,6 +253,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Registry writes need the repository owner, on this attempt too, and
+      # the default branch (docs/CI_ACCESS.md). A requested publication that
+      # is not authorized fails here; otherwise only the writes are skipped.
+      - name: Authorize registry writes
+        id: registry
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 image/authorize.py registry --publish "$PUBLISH" --github-output "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
@@ -242,7 +272,7 @@ jobs:
           driver: docker-container
       - name: Log in for image publication
         uses: docker/login-action@v3
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -254,14 +284,14 @@ jobs:
           python3 image/extension_check.py --extension blockio --image ceph-check:extension-blockio \
             --platform "linux/${{ matrix.architecture }}" --output-dir "$RUNNER_TEMP/blockio"
       - name: Upload the exact tested helper
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         run: |
           python3 image/publish.py stage-extension --report "$RUNNER_TEMP/blockio/extension-report.json" \
             --extension blockio --architecture ${{ matrix.architecture }} \
             --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/blockio-candidate/extension-candidate.json"
       - uses: actions/upload-artifact@v4
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         with:
           name: extension-candidate-blockio-${{ matrix.architecture }}
           retention-days: 30
@@ -298,6 +328,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Registry writes need the repository owner, on this attempt too, and
+      # the default branch (docs/CI_ACCESS.md). A requested publication that
+      # is not authorized fails here; otherwise only the writes are skipped.
+      - name: Authorize registry writes
+        id: registry
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 image/authorize.py registry --publish "$PUBLISH" --github-output "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
@@ -307,7 +347,7 @@ jobs:
           driver: docker-container
       - name: Log in for image publication
         uses: docker/login-action@v3
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -327,14 +367,14 @@ jobs:
           python3 image/extension_check.py --extension clock --image ceph-check:extension-clock \
             --platform "linux/${{ matrix.architecture }}" "${targets[@]}" --output-dir "$RUNNER_TEMP/clock"
       - name: Upload the exact tested helper
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         run: |
           python3 image/publish.py stage-extension --report "$RUNNER_TEMP/clock/extension-report.json" \
             --extension clock --architecture ${{ matrix.architecture }} \
             --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/clock-candidate/extension-candidate.json"
       - uses: actions/upload-artifact@v4
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         with:
           name: extension-candidate-clock-${{ matrix.architecture }}
           retention-days: 30
@@ -349,7 +389,7 @@ jobs:
           if-no-files-found: warn
 
   promote-extension:
-    if: inputs.publish
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: netem-extension
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -360,6 +400,10 @@ jobs:
       images: ${{ steps.promote.outputs.images }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       - uses: actions/download-artifact@v4
         with:
           pattern: extension-candidate-netem-*
@@ -384,7 +428,7 @@ jobs:
           if-no-files-found: warn
 
   verify-published-extension:
-    if: inputs.publish
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: promote-extension
     permissions:
       contents: read
@@ -395,7 +439,7 @@ jobs:
       images: ${{ needs.promote-extension.outputs.images }}
 
   distribute-extension:
-    if: inputs.publish
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     needs: promote-extension
     permissions:
       actions: read
@@ -406,9 +450,6 @@ jobs:
       artifact: extension-promotion
       subject: netem
       lock: netem
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   promote-capture-extension:
     # Both architectures' capture jobs must have passed and uploaded their own
@@ -424,6 +465,10 @@ jobs:
       images: ${{ steps.promote.outputs.images }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       - uses: actions/download-artifact@v4
         with:
           pattern: extension-candidate-capture-*
@@ -470,9 +515,6 @@ jobs:
       artifact: extension-capture-promotion
       subject: capture
       lock: capture
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   promote-blockio-extension:
     # Both architectures' blockio jobs must have passed and uploaded their own
@@ -488,6 +530,10 @@ jobs:
       images: ${{ steps.promote.outputs.images }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       - uses: actions/download-artifact@v4
         with:
           pattern: extension-candidate-blockio-*
@@ -534,9 +580,6 @@ jobs:
       artifact: extension-blockio-promotion
       subject: blockio
       lock: blockio
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   promote-clock-extension:
     # Both architectures' clock jobs must have passed and uploaded their own
@@ -552,6 +595,10 @@ jobs:
       images: ${{ steps.promote.outputs.images }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       - uses: actions/download-artifact@v4
         with:
           pattern: extension-candidate-clock-*
@@ -598,9 +645,6 @@ jobs:
       artifact: extension-clock-promotion
       subject: clock
       lock: clock
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
   insmoder-extension:
     # The insmoder helper is built and quick-checked on both architectures; the
@@ -623,6 +667,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Registry writes need the repository owner, on this attempt too, and
+      # the default branch (docs/CI_ACCESS.md). A requested publication that
+      # is not authorized fails here; otherwise only the writes are skipped.
+      - name: Authorize registry writes
+        id: registry
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: python3 image/authorize.py registry --publish "$PUBLISH" --github-output "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.9'
@@ -632,7 +686,7 @@ jobs:
           driver: docker-container
       - name: Log in for image publication
         uses: docker/login-action@v3
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -644,14 +698,14 @@ jobs:
           python3 image/extension_check.py --extension insmoder --image ceph-check:extension-insmoder \
             --platform "linux/${{ matrix.architecture }}" --output-dir "$RUNNER_TEMP/insmoder"
       - name: Upload the exact tested helper
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         run: |
           python3 image/publish.py stage-extension --report "$RUNNER_TEMP/insmoder/extension-report.json" \
             --extension insmoder --architecture ${{ matrix.architecture }} \
             --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --output "$RUNNER_TEMP/insmoder-candidate/extension-candidate.json"
       - uses: actions/upload-artifact@v4
-        if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.registry.outputs.publish == 'true'
         with:
           name: extension-candidate-insmoder-${{ matrix.architecture }}
           retention-days: 30
@@ -679,6 +733,10 @@ jobs:
       images: ${{ steps.promote.outputs.images }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
       - uses: actions/download-artifact@v4
         with:
           pattern: extension-candidate-insmoder-*
@@ -725,6 +783,3 @@ jobs:
       artifact: extension-insmoder-promotion
       subject: insmoder
       lock: insmoder
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

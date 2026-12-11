@@ -1063,6 +1063,8 @@ class CaptureScenarioTests(unittest.TestCase):
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / ".github" / "workflows"
 PUBLISH_GATE = "inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+# Inside a build job, the owner authorization decides a requested publication.
+STEP_GATE = "steps.registry.outputs.publish == 'true'"
 
 
 def section(text, start, end=None):
@@ -1197,8 +1199,10 @@ class CapturePublicationTests(unittest.TestCase):
         login = next(step for step in steps if "docker/login-action" in step)
         stage = next(step for step in steps if "publish.py stage-extension" in step)
         candidate = next(step for step in steps if "extension-candidate-capture-" in step)
+        decision = job.index('image/authorize.py registry --publish "$PUBLISH"')
         for step in (login, stage, candidate):
-            self.assertIn("if: " + PUBLISH_GATE + "\n", step)
+            self.assertIn("if: " + STEP_GATE + "\n", step)
+            self.assertLess(decision, job.index(step))
         self.assertIn("--extension capture --architecture ${{ matrix.architecture }}", stage)
         # The candidate comes from this job's own report, after its own check.
         self.assertIn('--report "$RUNNER_TEMP/capture/extension-report.json"', stage)

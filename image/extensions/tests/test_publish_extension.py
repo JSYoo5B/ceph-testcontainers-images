@@ -249,7 +249,10 @@ class BlockioPublicationTests(unittest.TestCase):
         self.assertNotIn("--functional", job)
         stage = job[job.index("image/publish.py stage-extension"):]
         self.assertIn('--report "$RUNNER_TEMP/blockio/extension-report.json"', stage)
-        self.assertIn("if: " + gate + "\n", job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        self.assertIn("if: steps.registry.outputs.publish == 'true'\n",
+                      job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        self.assertLess(job.index('image/authorize.py registry --publish "$PUBLISH"'),
+                        job.index("image/publish.py stage-extension"))
         promote = workflow[workflow.index("  promote-blockio-extension:"):workflow.index("  verify-published-blockio-extension:")]
         self.assertIn("if: " + gate + "\n", promote)
         # Only the blockio jobs gate the blockio promotion, and the reverse.
@@ -361,7 +364,10 @@ class ClockPublicationTests(unittest.TestCase):
         self.assertIn('python3 image/releases.py role "$release" official essential', job)
         stage = job[job.index("image/publish.py stage-extension"):]
         self.assertIn('--report "$RUNNER_TEMP/clock/extension-report.json"', stage)
-        self.assertIn("if: " + gate + "\n", job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        self.assertIn("if: steps.registry.outputs.publish == 'true'\n",
+                      job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        self.assertLess(job.index('image/authorize.py registry --publish "$PUBLISH"'),
+                        job.index("image/publish.py stage-extension"))
         promote = workflow[workflow.index("  promote-clock-extension:"):workflow.index("  verify-published-clock-extension:")]
         self.assertIn("if: " + gate + "\n", promote)
         self.assertIn("needs: clock-extension\n", promote)
@@ -828,7 +834,10 @@ class InsmoderPublicationTests(unittest.TestCase):
         self.assertNotIn("--privileged", job)
         stage = job[job.index("image/publish.py stage-extension"):]
         self.assertIn('--report "$RUNNER_TEMP/insmoder/extension-report.json"', stage)
-        self.assertIn("if: " + gate + "\n", job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        self.assertIn("if: steps.registry.outputs.publish == 'true'\n",
+                      job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        self.assertLess(job.index('image/authorize.py registry --publish "$PUBLISH"'),
+                        job.index("image/publish.py stage-extension"))
         promote = workflow[workflow.index("  promote-insmoder-extension:"):
                            workflow.index("  verify-published-insmoder-extension:")]
         self.assertIn("if: " + gate + "\n", promote)
