@@ -119,7 +119,9 @@ jobs:
             artifacts/**/*.log
             ${{ runner.temp }}/images
             ${{ runner.temp }}/candidate
-          retention-days: 14
+          # The promote job reads the candidates, also on a retry within the
+          # 30-day re-run window.
+          retention-days: 30
   promote:
     # The release is promoted only when every available cohort was staged; a
     # failed cohort leaves it unpublished, and the job fails.

@@ -1,4 +1,5 @@
 """Keep ordinary CI bounded and review-selected image execution read-only."""
+import fnmatch
 from pathlib import Path
 import re
 import unittest
@@ -299,6 +300,50 @@ class OwnerAuthorizationTests(unittest.TestCase):
         self.assertNotIn('permissions:',images['check'])
         for use in REGISTRY_USE+('publish.py stage',):
             self.assertNotIn(use,images['check'])
+
+    def test_artifacts_another_job_reads_outlive_the_re_run_window(self):
+        """GitHub re-runs a failed job up to 30 days after its run, and the
+        retry reads the artifacts of the run's earlier jobs."""
+        def glob(name):
+            return re.sub(r'\$\{\{[^}]*\}\}','*',name.strip())
+        def fields(step,key):
+            return [glob(value) for value in re.findall(r'^\s+'+key+r': (.+)$',step,flags=re.M)]
+        workflows={path.name:path.read_text() for path in sorted((ROOT/'.github/workflows').glob('*.yml'))}
+        # Artifacts that the reusable distribution reads are named by its callers.
+        called=[glob(value) for text in workflows.values() for value in re.findall(r'^      artifact: (.+)$',text,flags=re.M)]
+        checked=set()
+        for name,text in workflows.items():
+            consumed=[value for job in jobs(text).values() for step in steps(job) if 'actions/download-artifact' in step
+                      for value in fields(step,'name')+fields(step,'pattern') if value!='*']+called
+            for job_name,job in jobs(text).items():
+                # A run without publish has no promotion to read its artifacts.
+                if (name,job_name)==('images.yml','check'):
+                    continue
+                for step in steps(job):
+                    if 'actions/upload-artifact' not in step:
+                        continue
+                    uploaded=fields(step,'name')[0]
+                    sample=uploaded.replace('*','x')
+                    if any(fnmatch.fnmatchcase(sample,value) or fnmatch.fnmatchcase(value.replace('*','x'),uploaded)
+                           for value in consumed):
+                        checked.add(name+':'+uploaded)
+                        with self.subTest(workflow=name,artifact=uploaded):
+                            self.assertIn('retention-days: 30\n',step)
+        for artifact in ('test.yml:extension-tested-netem-*','test.yml:extension-candidate-capture-*',
+                         'test.yml:extension-promotion','images.yml:images-*-*-*','images.yml:promotions',
+                         'distribute.yml:distributions-*'):
+            self.assertIn(artifact,checked)
+
+    def test_a_failed_stage_keeps_its_record_and_a_rerun_check_replaces_its_image(self):
+        test=jobs((ROOT/'.github/workflows/test.yml').read_text())
+        for helper in ('netem','capture','blockio','clock','insmoder'):
+            with self.subTest(helper=helper):
+                tested=next(step for step in steps(test[helper+'-extension']) if 'extension-tested-'+helper+'-' in step)
+                self.assertIn('overwrite: true\n',tested)
+                stage=test['stage-extension' if helper=='netem' else 'stage-'+helper+'-extension']
+                failed=next(step for step in steps(stage) if 'extension-stage-'+helper+'-' in step)
+                self.assertIn('if: failure()\n',failed)
+                self.assertIn('path: ${{ runner.temp }}/candidate/\n',failed)
 
     def test_publication_credentials_stay_in_the_authorized_environment(self):
         for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
