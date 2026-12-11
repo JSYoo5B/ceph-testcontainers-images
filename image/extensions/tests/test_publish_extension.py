@@ -243,17 +243,27 @@ class BlockioPublicationTests(unittest.TestCase):
     def test_blockio_publication_is_its_own_workflow_route(self):
         root = Path(publish.__file__).resolve().parents[1] / ".github" / "workflows"
         workflow = (root / "test.yml").read_text()
-        gate = "inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+        gate = ("inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+                " && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner")
         job = workflow[workflow.index("  blockio-extension:"):workflow.index("  promote-extension:")]
         self.assertIn("--extension blockio --image ceph-check:extension-blockio", job)
         self.assertNotIn("--functional", job)
-        stage = job[job.index("image/publish.py stage-extension"):]
-        self.assertIn('--report "$RUNNER_TEMP/blockio/extension-report.json"', stage)
-        self.assertIn("if: " + gate + "\n", job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        # The read-only check job keeps its report and image; the stage job
+        # loads and uploads exactly those.
+        check = job[:job.index("\n  stage-blockio-extension:")]
+        self.assertNotIn("packages: write", check)
+        self.assertNotIn("publish.py stage-extension", check)
+        self.assertIn('cp "$RUNNER_TEMP/blockio/extension-report.json" "$RUNNER_TEMP/blockio-tested/report/"', check)
+        stage = workflow[workflow.index("  stage-blockio-extension:"):]
+        stage = stage[:stage.index("\n\n  ")]
+        self.assertIn("if: " + gate + "\n", stage)
+        self.assertIn("needs: blockio-extension\n", stage)
+        self.assertIn("name: extension-tested-blockio-${{ matrix.architecture }}", stage)
+        self.assertIn('--report "$RUNNER_TEMP/tested/report/extension-report.json"', stage)
         promote = workflow[workflow.index("  promote-blockio-extension:"):workflow.index("  verify-published-blockio-extension:")]
         self.assertIn("if: " + gate + "\n", promote)
         # Only the blockio jobs gate the blockio promotion, and the reverse.
-        self.assertIn("needs: blockio-extension\n", promote)
+        self.assertIn("needs: stage-blockio-extension\n", promote)
         self.assertIn("pattern: extension-candidate-blockio-*\n", promote)
         self.assertIn("--extension blockio --candidates", promote)
         for other in ("promote-extension:", "promote-capture-extension:"):
@@ -352,19 +362,29 @@ class ClockPublicationTests(unittest.TestCase):
     def test_clock_publication_is_its_own_workflow_route(self):
         root = Path(publish.__file__).resolve().parents[1] / ".github" / "workflows"
         workflow = (root / "test.yml").read_text()
-        gate = "inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+        gate = ("inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+                " && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner")
         job = workflow[workflow.index("  clock-extension:"):workflow.index("  promote-extension:")]
         self.assertIn("--extension clock --image ceph-check:extension-clock", job)
         self.assertNotIn("--functional", job)
         # The same release targets as the publication gate.
         self.assertIn('python3 image/releases.py official "$release"', job)
         self.assertIn('python3 image/releases.py role "$release" official essential', job)
-        stage = job[job.index("image/publish.py stage-extension"):]
-        self.assertIn('--report "$RUNNER_TEMP/clock/extension-report.json"', stage)
-        self.assertIn("if: " + gate + "\n", job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        # The read-only check job keeps its report and image; the stage job
+        # loads and uploads exactly those.
+        check = job[:job.index("\n  stage-clock-extension:")]
+        self.assertNotIn("packages: write", check)
+        self.assertNotIn("publish.py stage-extension", check)
+        self.assertIn('cp "$RUNNER_TEMP/clock/extension-report.json" "$RUNNER_TEMP/clock-tested/report/"', check)
+        stage = workflow[workflow.index("  stage-clock-extension:"):]
+        stage = stage[:stage.index("\n\n  ")]
+        self.assertIn("if: " + gate + "\n", stage)
+        self.assertIn("needs: clock-extension\n", stage)
+        self.assertIn("name: extension-tested-clock-${{ matrix.architecture }}", stage)
+        self.assertIn('--report "$RUNNER_TEMP/tested/report/extension-report.json"', stage)
         promote = workflow[workflow.index("  promote-clock-extension:"):workflow.index("  verify-published-clock-extension:")]
         self.assertIn("if: " + gate + "\n", promote)
-        self.assertIn("needs: clock-extension\n", promote)
+        self.assertIn("needs: stage-clock-extension\n", promote)
         self.assertIn("pattern: extension-candidate-clock-*\n", promote)
         self.assertIn("--extension clock --candidates", promote)
         for other in ("promote-extension:", "promote-capture-extension:", "promote-blockio-extension:",
@@ -820,19 +840,29 @@ class InsmoderPublicationTests(unittest.TestCase):
     def test_insmoder_publication_is_its_own_workflow_route(self):
         root = Path(publish.__file__).resolve().parents[1] / ".github" / "workflows"
         workflow = (root / "test.yml").read_text()
-        gate = "inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+        gate = ("inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+                " && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner")
         job = workflow[workflow.index("  insmoder-extension:"):workflow.index("  promote-insmoder-extension:")]
         self.assertIn("make insmoder-image", job)
         self.assertIn("--extension insmoder --image ceph-check:extension-insmoder", job)
         self.assertNotIn("--functional", job)
         self.assertNotIn("--privileged", job)
-        stage = job[job.index("image/publish.py stage-extension"):]
-        self.assertIn('--report "$RUNNER_TEMP/insmoder/extension-report.json"', stage)
-        self.assertIn("if: " + gate + "\n", job[:job.index("image/publish.py stage-extension")].rsplit("      - ", 1)[1])
+        # The read-only check job keeps its report and image; the stage job
+        # loads and uploads exactly those.
+        check = job[:job.index("\n  stage-insmoder-extension:")]
+        self.assertNotIn("packages: write", check)
+        self.assertNotIn("publish.py stage-extension", check)
+        self.assertIn('cp "$RUNNER_TEMP/insmoder/extension-report.json" "$RUNNER_TEMP/insmoder-tested/report/"', check)
+        stage = workflow[workflow.index("  stage-insmoder-extension:"):]
+        stage = stage[:stage.index("\n\n  ")]
+        self.assertIn("if: " + gate + "\n", stage)
+        self.assertIn("needs: insmoder-extension\n", stage)
+        self.assertIn("name: extension-tested-insmoder-${{ matrix.architecture }}", stage)
+        self.assertIn('--report "$RUNNER_TEMP/tested/report/extension-report.json"', stage)
         promote = workflow[workflow.index("  promote-insmoder-extension:"):
                            workflow.index("  verify-published-insmoder-extension:")]
         self.assertIn("if: " + gate + "\n", promote)
-        self.assertIn("needs: insmoder-extension\n", promote)
+        self.assertIn("needs: stage-insmoder-extension\n", promote)
         self.assertIn("pattern: extension-candidate-insmoder-*\n", promote)
         self.assertIn("--extension insmoder --candidates", promote)
         for other in ("promote-extension:", "promote-capture-extension:", "promote-blockio-extension:",

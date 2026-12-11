@@ -155,7 +155,10 @@ quick|full --output <directory>` runs the cohort preflight, the build and the
 requested checks.
 
 The manual [images workflow](../.github/workflows/images.yml) takes `release`,
-exactly one catalogued patch version with no default, and `publish`. Its first
+exactly one catalogued patch version with no default, and `publish`. Only the
+repository owner may start or retry it, and `publish` is refused off the
+default branch before any build
+([CI and publication access](CI_ACCESS.md)). Its first
 step refuses `all`, a comma-separated or space-separated list, a pattern, an
 empty value and an uncatalogued version before any build job starts, and
 `image/publish.py stage` and `promote` refuse the same for their required
@@ -195,7 +198,7 @@ gh workflow run images.yml -R JSYoo5B/ceph-testcontainers-images --ref main \
 The run's `promotions` artifact holds `20.2.5/promotion.json` (the receipt) and
 `20.2.5/promotion.log`.
 
-Reviewers can run the same checks on a pull request with
+The repository owner can run the same checks on a pull request with
 `/ci run image-quick [on <release>|all]` (official `amd64`) or
 `/ci run image-full [on <release>|all]` (every available cohort). A full
 check's job result likewise reflects the build and the requirement check; the
@@ -312,7 +315,8 @@ cancelled and can be dispatched again. The promotion locks are unchanged.
 
 The [redistribute workflow](../.github/workflows/redistribute.yml) distributes
 again the passed promotion of one release from an earlier images run, for
-example after registry throttling left it incomplete. It takes `release`
+example after registry throttling left it incomplete. Only the repository
+owner may run it, from the default branch. It takes `release`
 (exactly one catalogued patch version), `run_id` (the images run whose
 `promotions` artifact holds the receipt) and optionally `progress_run_id` (the
 run whose distribution records are reused; by default the images run). Its
@@ -350,8 +354,9 @@ two repositories before its first distribution:
   Manage Actions access settings give this repository the Write role, so that
   the workflow token can push to it.
 - Docker Hub: the `jsyoo5b/ceph-testcontainers-<name>` repository is public.
-  The repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` hold the
-  account name and an access token with read and write permission. Without
+  The `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets of the `publication`
+  environment hold the account name and an access token with read and write
+  permission ([Repository settings](CI_ACCESS.md#repository-settings)). Without
   them the GHCR destinations are still distributed and every Docker Hub
   destination is recorded as failed.
 

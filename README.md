@@ -164,7 +164,7 @@ Five helpers are published for `linux/amd64` and `linux/arm64`:
 | `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-clock-v1` | The libfaketime `default` interposer and its build manifest, copied into Ceph daemon containers for wall-clock offsets | Quick check, with the interposer loaded in each published release's official and essential images |
 | `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1` | Insertion and residency observation of operator-supplied kernel modules; no module payload | Quick check |
 
-Each helper is checked and published apart from the others and from the release images below, and none blocks another. The capture, blockio, clock and insmoder helpers are published only from the default branch. The insmoder helper loads modules that the operator builds and supplies, and only a restart of the engine's VM removes them on a kernel without module unloading; see [the insmoder helper](docs/EXTENSIONS.md#insmoder-helper-contract-1). The clock helper is a file source with no executable: a module copies its interposer out and preloads it into a daemon; see [the clock helper](docs/EXTENSIONS.md#clock-helper-contract-1). The clock-probe helper (a compiler and two pinned libfaketime builds) is kept as the reproducible environment of the clock-fault research and is not published, because no module feature selects it; see [the clock-probe helper](docs/EXTENSIONS.md#clock-probe-helper-contract-1-retained-research-helper).
+Each helper is checked and published apart from the others and from the release images below, and none blocks another. Helpers are published only from the default branch, by the repository owner ([CI and publication access](docs/CI_ACCESS.md)). The insmoder helper loads modules that the operator builds and supplies, and only a restart of the engine's VM removes them on a kernel without module unloading; see [the insmoder helper](docs/EXTENSIONS.md#insmoder-helper-contract-1). The clock helper is a file source with no executable: a module copies its interposer out and preloads it into a daemon; see [the clock helper](docs/EXTENSIONS.md#clock-helper-contract-1). The clock-probe helper (a compiler and two pinned libfaketime builds) is kept as the reproducible environment of the clock-fault research and is not published, because no module feature selects it; see [the clock-probe helper](docs/EXTENSIONS.md#clock-probe-helper-contract-1-retained-research-helper).
 
 ## Published images
 
@@ -198,7 +198,7 @@ release's passed promotion from an earlier run again, without rebuilding
 
 The [checker workflow](.github/workflows/test.yml) runs the host unit and
 extension checks. It does not build a Ceph release matrix on every PR or push.
-Reviewers can request additional image checks with a PR comment:
+The repository owner can request additional image checks with a PR comment:
 
 ```text
 /ci run image-quick
@@ -210,12 +210,15 @@ Quick selects official/amd64 of the default release. Full selects every
 available variant/architecture cohort of the requested releases and also runs
 the functional scenarios, whose outcome is recorded in the uploaded
 `functional-summary.json` (and a warning annotation) rather than failing the
-job. Only an
-owner, member or collaborator may run a command on an open same-repository
-PR. The head SHA is frozen before checkout; native jobs have a read-only token
-and cannot publish. Results appear as a commit status with the run link.
+job. Only the
+repository owner may run a command, or retry its run, on an open
+same-repository PR. The head SHA is frozen before checkout; native jobs have a
+read-only token and cannot publish. Results appear as a commit status with the
+run link. Who may run each workflow, and how a contributor's pull request is
+checked, is in [CI and publication access](docs/CI_ACCESS.md).
 
-The manual [images workflow](.github/workflows/images.yml) takes `release`,
+The manual [images workflow](.github/workflows/images.yml), which only the
+repository owner runs and which publishes only from the default branch, takes `release`,
 exactly one catalogued patch version (`all`, lists and an empty value are
 refused before any build), and builds every available cohort of it. The image requirement (quick) check of every role on
 the cohort's platform gates publication. The functional scenarios
@@ -281,6 +284,8 @@ The Alpine 19.2.4 experiment remains separate from the release catalogue and
 its publication matrix. See [Alpine](#experimental-alpine-stable-squid).
 
 ## Development
+
+[CONTRIBUTING.md](CONTRIBUTING.md) lists the issue forms and what a pull request reports; [CI and publication access](docs/CI_ACCESS.md) says who may run each workflow.
 
 `make check` runs the host unit tests of the checkers, the publisher, the functional harness and the role extraction. The release jobs depend only on `make base-check`; the extension jobs run `make extension-test`, so that neither blocks the other. [The manual images workflow](.github/workflows/images.yml) checks official-derived, Debian and Ubuntu dependency roles on native AMD64 and ARM64. The requirement check gates publication; the functional scenarios, which cover split roles and `all` independently, are recorded as auxiliary evidence.
 

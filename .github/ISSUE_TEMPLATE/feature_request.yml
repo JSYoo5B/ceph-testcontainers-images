@@ -1,0 +1,24 @@
+name: Feature request
+description: A capability that the images do not have yet, such as a new role, helper, check or release.
+type: Feature
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What becomes possible, and for which tests or consumers.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: The checks that show the capability is done.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Affected releases, variants, roles, helpers or platforms, alternatives considered and constraints. Leave empty if none.

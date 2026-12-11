@@ -10,8 +10,8 @@ import ci
 import ci_command
 
 def fixture(command='/ci run image-full on all'):
-    repo={'full_name':'owner/repo'}
-    event={'action':'created','repository':repo,'issue':{'number':7,'pull_request':{'url':'https://api.github.com/repos/owner/repo/pulls/7'}},'comment':{'id':123,'author_association':'OWNER','user':{'type':'User'},'body':command}}
+    repo={'full_name':'owner/repo','owner':{'login':'Owner'}}
+    event={'action':'created','repository':repo,'issue':{'number':7,'pull_request':{'url':'https://api.github.com/repos/owner/repo/pulls/7'}},'comment':{'id':123,'author_association':'OWNER','user':{'type':'User','login':'Owner'},'body':command}}
     pull={'number':7,'state':'open','base':{'repo':repo},'head':{'sha':'a'*40,'repo':repo}}
     return event,pull
 
@@ -31,6 +31,21 @@ class ImageCommandTests(unittest.TestCase):
         self.assertEqual(len(cells),5)
         self.assertNotIn(('ubuntu','arm64'),{(c['variant'],c['architecture']) for c in cells})
         self.assertEqual(len(ci_command.select(*fixture('/ci run image-quick on all'))['matrix']['include']),15)
+
+    def test_only_the_owner_may_request_or_retry_checks(self):
+        # The owner's command, and its re-run by the owner, are accepted.
+        self.assertIsNotNone(ci_command.select(*fixture(),'owner'))
+        for kind in ('member','collaborator','other-login','retry','unknown-retry'):
+            e,p=fixture()
+            triggering=None
+            if kind in ('member','collaborator'):
+                e['comment']['author_association']=kind.upper()
+                e['comment']['user']['login']='helper'
+            if kind=='other-login':e['comment']['user']['login']='helper'
+            if kind=='retry':triggering='helper'
+            if kind=='unknown-retry':triggering=''
+            with self.subTest(kind=kind),self.assertRaisesRegex(ValueError,'Only the repository owner'):
+                ci_command.select(e,p,triggering)
 
     def test_unauthorized_forks_closed_and_bad_heads_are_refused(self):
         for kind in ('author','fork','closed','sha','number'):

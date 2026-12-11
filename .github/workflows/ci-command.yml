@@ -26,11 +26,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PULL_NUMBER: ${{ github.event.issue.number }}
         run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_NUMBER" > "$RUNNER_TEMP/pull.json"
+      # Only the repository owner's command, started or retried by the owner,
+      # is accepted (docs/CI_ACCESS.md).
       - name: Authorize the command and freeze the head
         id: select
         run: >-
           python3 image/ci_command.py --event "$GITHUB_EVENT_PATH" --pull "$RUNNER_TEMP/pull.json"
-          --github-output "$GITHUB_OUTPUT"
+          --triggering-actor "$GITHUB_TRIGGERING_ACTOR" --github-output "$GITHUB_OUTPUT"
   pending:
     needs: command
     if: needs.command.outputs.accepted == 'true'

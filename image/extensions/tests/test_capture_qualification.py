@@ -55,15 +55,15 @@ class CaptureQualificationTests(unittest.TestCase):
                      "rootfs_diff_ids": config["rootfs"]["diff_ids"]}
             report = self.report(arch, image["image_id"], 0)
             report_data = encoded(report)
-            original = self.job("capture-extension (" + arch + ")", 0,
-                                [q.GUARD, "Upload the exact tested helper", q.UPLOAD, q.UPLOAD])
+            original = self.job("capture-extension (" + arch + ")", 0, [q.GUARD, q.UPLOAD, q.UPLOAD])
             self.original_jobs[arch] = original
             self.artifact("extension-capture-" + arch + "-check", {"extension-report.json": report_data}, original)
             candidate = {"schema": 1, "status": "passed", "extension": "capture", "contract": "1",
                          "architecture": arch, "revision": self.revision, "run_id": self.run_id,
                          "report_sha256": hashlib.sha256(report_data).hexdigest(), "targets": sorted(report["targets"]), "image": image}
             self.candidates[arch] = candidate
-            self.artifact("extension-candidate-capture-" + arch, {"extension-candidate.json": encoded(candidate)}, original)
+            stage = self.job("stage-capture-extension (" + arch + ")", 1, ["Upload the exact tested helper", q.UPLOAD])
+            self.artifact("extension-candidate-capture-" + arch, {"extension-candidate.json": encoded(candidate)}, stage)
             self.index["manifests"].append({"platform": {"os": "linux", "architecture": arch}, "digest": image["digest"]})
         index_data = encoded(self.index)
         (self.root / "index.json").write_bytes(index_data)

@@ -1062,7 +1062,8 @@ class CaptureScenarioTests(unittest.TestCase):
 
 
 WORKFLOWS = Path(__file__).resolve().parents[3] / ".github" / "workflows"
-PUBLISH_GATE = "inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+PUBLISH_GATE = ("inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+                " && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner")
 
 
 def section(text, start, end=None):
@@ -1188,21 +1189,34 @@ class CapturePublicationTests(unittest.TestCase):
 
     def test_the_capture_job_publishes_only_from_a_manual_run_on_the_default_branch(self):
         workflow = (WORKFLOWS / "test.yml").read_text()
-        job = section(workflow, "  capture-extension:", "  promote-extension:")
+        job = section(workflow, "  capture-extension:", "  stage-capture-extension:")
         self.assertIn("make extension-test", job)
         self.assertIn("make capture-image", job)
         self.assertIn("--extension capture", job)
-        self.assertIn("packages: write", job)
+        # The check job has a read-only token and never uploads to a registry.
+        for writer in ("packages: write", "docker/login-action", "publish.py stage-extension"):
+            self.assertNotIn(writer, job)
         steps = job.split("      - ")
-        login = next(step for step in steps if "docker/login-action" in step)
-        stage = next(step for step in steps if "publish.py stage-extension" in step)
-        candidate = next(step for step in steps if "extension-candidate-capture-" in step)
-        for step in (login, stage, candidate):
-            self.assertIn("if: " + PUBLISH_GATE + "\n", step)
-        self.assertIn("--extension capture --architecture ${{ matrix.architecture }}", stage)
-        # The candidate comes from this job's own report, after its own check.
-        self.assertIn('--report "$RUNNER_TEMP/capture/extension-report.json"', stage)
-        self.assertLess(job.index("--functional"), job.index("publish.py stage-extension"))
+        refuse = next(step for step in steps if "authorize.py require --scope publication" in step)
+        kept = next(step for step in steps if "docker save ceph-check:extension-capture" in step)
+        tested = next(step for step in steps if "extension-tested-capture-" in step)
+        for step in (refuse, kept, tested):
+            self.assertIn("if: inputs.publish\n", step)
+        self.assertLess(job.index(refuse), job.index("make capture-image"))
+        # The image and report are kept only after this job's own check.
+        self.assertLess(job.index("--functional"), job.index("docker save"))
+        self.assertIn('cp "$RUNNER_TEMP/capture/extension-report.json" "$RUNNER_TEMP/capture-tested/report/"', kept)
+        stage = section(workflow, "  stage-capture-extension:", "  clock-probe-extension:")
+        self.assertIn("if: " + PUBLISH_GATE + "\n", stage)
+        self.assertIn("packages: write", stage)
+        self.assertIn("needs: capture-extension\n", stage)
+        self.assertNotIn("make ", stage)
+        upload = next(step for step in stage.split("      - ") if "publish.py stage-extension" in step)
+        self.assertLess(stage.index("authorize.py require --scope publication"), stage.index("docker/login-action"))
+        self.assertLess(stage.index('docker load -i "$RUNNER_TEMP/tested/image.tar"'), stage.index(upload))
+        self.assertIn("--extension capture --architecture ${{ matrix.architecture }}", upload)
+        self.assertIn('--report "$RUNNER_TEMP/tested/report/extension-report.json"', upload)
+        self.assertIn("name: extension-candidate-capture-${{ matrix.architecture }}", stage)
 
     def test_raw_captures_are_refused_before_any_artifact_upload(self):
         job = section((WORKFLOWS / "test.yml").read_text(), "  capture-extension:", "  promote-extension:")
@@ -1234,7 +1248,7 @@ class CapturePublicationTests(unittest.TestCase):
         workflow = (WORKFLOWS / "test.yml").read_text()
         promote = section(workflow, "  promote-capture-extension:", "  verify-published-capture-extension:")
         self.assertIn("if: " + PUBLISH_GATE + "\n", promote)
-        self.assertIn("needs: capture-extension\n", promote)
+        self.assertIn("needs: stage-capture-extension\n", promote)
         self.assertIn("pattern: extension-candidate-capture-*\n", promote)
         self.assertIn("promote-extension --extension capture", promote)
         verify = section(workflow, "  verify-published-capture-extension:", "  promote-blockio-extension:")
