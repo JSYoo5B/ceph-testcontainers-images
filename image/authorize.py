@@ -7,16 +7,14 @@ reports the user who started a run as github.actor and the user who started
 the current attempt, a re-run included, as github.triggering_actor; both must
 be the owner. Publication and build cache writes additionally need the
 default branch: a run of any other ref, and every pull request run, writes
-nothing.
+nothing. Only the jobs that write hold a writable package token; their
+workflow conditions select them for the same attempts, and this check runs
+first in each of them and in the jobs that build on request.
 
   require --scope build        fails unless the owner started this attempt
   require --scope publication  also fails off the default branch
   require --scope build --publish <bool>
                                the publication scope when publish is true
-  registry --publish <bool>    decides the registry writes of a checker job:
-                               a requested publication must be authorized or
-                               the job fails; a build cache write is made only
-                               when authorized, and is skipped otherwise
 
 Every value is read from the runner's environment and event payload, so a
 dry run passes them through the environment, as the unit tests do.
@@ -53,17 +51,6 @@ def refusal(scope, context):
     return None
 
 
-def registry(publish, context):
-    """The registry writes of a checker job: (outputs, refusal)."""
-    if publish:
-        reason = refusal('publication', context)
-        if reason:
-            return {'publish': 'false', 'write': 'false'}, reason
-        return {'publish': 'true', 'write': 'true'}, None
-    write = refusal('publication', context) is None
-    return {'publish': 'false', 'write': 'true' if write else 'false'}, None
-
-
 def context_from(environ):
     """The authorization context of the running attempt."""
     event = {}
@@ -94,20 +81,9 @@ def main(argv=None, environ=None):
     require = commands.add_parser('require')
     require.add_argument('--scope', choices=SCOPES, required=True)
     require.add_argument('--publish', type=boolean, default=False)
-    checker = commands.add_parser('registry')
-    checker.add_argument('--publish', type=boolean, default=False)
-    checker.add_argument('--github-output', type=Path, required=True)
     args = parser.parse_args(argv)
     context = context_from(os.environ if environ is None else environ)
-    if args.command == 'require':
-        reason = refusal('publication' if args.publish else args.scope, context)
-    else:
-        outputs, reason = registry(args.publish, context)
-        with args.github_output.open('a') as output:
-            for key, value in outputs.items():
-                output.write(key + '=' + value + '\n')
-        if not reason:
-            print('Registry writes: publish=' + outputs['publish'] + ' write=' + outputs['write'])
+    reason = refusal('publication' if args.publish else args.scope, context)
     if reason:
         print('::error::' + reason, file=sys.stderr)
         return 1
