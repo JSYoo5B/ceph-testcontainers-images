@@ -50,10 +50,12 @@ class ProductionWorkflowTests(unittest.TestCase):
         self.assertNotIn('--releases',workflow)
         unit=jobs(workflow)['unit']
         steps=unit[unit.index('    steps:'):].split('\n      - ')
-        # The first step after checkout refuses all, lists, patterns and empty input.
+        # After the owner check, the first step refuses all, lists, patterns
+        # and empty input.
         self.assertIn('uses: actions/checkout@v4',steps[1])
-        self.assertIn('python3 image/releases.py plan --release "$RELEASE"',steps[2])
-        self.assertIn('RELEASE: ${{ inputs.release }}',steps[2])
+        self.assertIn('image/authorize.py require --scope build --publish "$PUBLISH"',steps[2])
+        self.assertIn('python3 image/releases.py plan --release "$RELEASE"',steps[3])
+        self.assertIn('RELEASE: ${{ inputs.release }}',steps[3])
         self.assertIn('    needs: unit\n',jobs(workflow)['build'])
         self.assertIn('matrix: ${{ fromJSON(needs.unit.outputs.matrix) }}',workflow)
         promote=jobs(workflow)['promote']
@@ -97,10 +99,12 @@ class ProductionWorkflowTests(unittest.TestCase):
                 distribution=[job for job in test.values() if '    needs: '+promote+'\n' in job
                               and 'distribute.yml' in job]
                 self.assertEqual(len(distribution),1)
-                # It runs exactly when the promotion runs, with the Docker Hub secrets.
+                # It runs exactly when the promotion runs; the Docker Hub
+                # secrets come from the distribution's environment, not the caller.
                 condition=[line for line in test[promote].splitlines() if line.startswith('    if: ')][0]
                 self.assertIn(condition+'\n',distribution[0])
-                self.assertIn('DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}',distribution[0])
+                self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",condition)
+                self.assertNotIn('secrets',distribution[0])
                 # One helper per distribution, under its own lock.
                 subject=re.search(r'      subject: ([a-z]+)\n',distribution[0]).group(1)
                 self.assertIn('      lock: '+subject+'\n',distribution[0])
@@ -164,3 +168,105 @@ class ProductionWorkflowTests(unittest.TestCase):
             self.assertIn('$(python3 image/releases.py published)',text)
             self.assertNotIn('releases.py list',text)
         self.assertIn('image/publish.py health',(ROOT/'.github/workflows/published-health.yml').read_text())
+
+
+def effective_permissions(workflow, job):
+    """The permissions block of a job, or the workflow's when it has none."""
+    match=re.search(r'^    permissions:\n((?:      .*\n)+)',job,flags=re.M)
+    if match:
+        return match.group(1)
+    match=re.search(r'^permissions:\n((?:  .*\n)+)',workflow,flags=re.M)
+    return match.group(1) if match else ''
+
+
+def steps(job):
+    """The steps of a job, in order."""
+    return job[job.index('    steps:\n'):].split('\n      - ')[1:] if '    steps:\n' in job else []
+
+
+REGISTRY_USE=('docker/login-action','publish.py stage','publish.py promote','distribute.py distribute',
+              'BUILD_CACHE_WRITE','secrets.DOCKERHUB')
+
+
+class OwnerAuthorizationTests(unittest.TestCase):
+    """Builds on request and registry writes need the owner (docs/CI_ACCESS.md)."""
+
+    def test_every_registry_writing_job_authorizes_each_attempt_first(self):
+        checked=set()
+        for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
+            workflow=path.read_text()
+            for name,job in jobs(workflow).items():
+                if ('packages: write' not in effective_permissions(workflow,job)
+                        or re.search(r'^    uses: ',job,flags=re.M)):
+                    continue
+                with self.subTest(workflow=path.name,job=name):
+                    checked.add(path.name+':'+name)
+                    ordered=steps(job)
+                    first=next((i for i,step in enumerate(ordered) if 'image/authorize.py' in step),None)
+                    self.assertIsNotNone(first,'no owner authorization step')
+                    # Nothing before the check builds, logs in or holds a
+                    # persisted token.
+                    for step in ordered[:first]:
+                        self.assertIn('uses: actions/checkout@v4',step)
+                        self.assertIn('persist-credentials: false',step)
+                    for step in ordered:
+                        if 'uses: actions/checkout@v4' in step:
+                            self.assertIn('persist-credentials: false',step)
+                    used=[i for i,step in enumerate(ordered) if any(use in step for use in REGISTRY_USE)]
+                    self.assertTrue(used)
+                    self.assertLess(first,min(used))
+        self.assertEqual(checked,{
+            'distribute.yml:distribute','images.yml:build','images.yml:promote',
+            'test.yml:netem-extension','test.yml:capture-extension','test.yml:blockio-extension',
+            'test.yml:clock-extension','test.yml:insmoder-extension','test.yml:promote-extension',
+            'test.yml:promote-capture-extension','test.yml:promote-blockio-extension',
+            'test.yml:promote-clock-extension','test.yml:promote-insmoder-extension'})
+
+    def test_checker_writes_only_what_the_registry_decision_allows(self):
+        test=jobs((ROOT/'.github/workflows/test.yml').read_text())
+        for name in ('netem-extension','capture-extension','blockio-extension','clock-extension','insmoder-extension'):
+            with self.subTest(job=name):
+                job=test[name]
+                self.assertIn('image/authorize.py registry --publish "$PUBLISH" --github-output "$GITHUB_OUTPUT"',job)
+                self.assertNotIn('inputs.publish ||',job)
+                for step in steps(job):
+                    if any(use in step for use in ('docker/login-action','publish.py stage','extension-candidate-')):
+                        self.assertRegex(step,r"if: steps\.registry\.outputs\.(publish|write) == 'true'")
+        self.assertIn('BUILD_CACHE_WRITE: ${{ steps.registry.outputs.write }}',test['netem-extension'])
+        for name,job in test.items():
+            if name.startswith(('promote-','verify-published-','distribute-')):
+                with self.subTest(job=name):
+                    self.assertIn("    if: inputs.publish && github.ref == format('refs/heads/{0}', "
+                                  "github.event.repository.default_branch)\n",job)
+
+    def test_publication_credentials_stay_in_the_authorized_environment(self):
+        for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
+            text=path.read_text()
+            with self.subTest(workflow=path.name):
+                if path.name!='distribute.yml':
+                    self.assertNotIn('DOCKERHUB',text)
+        distribute=jobs((ROOT/'.github/workflows/distribute.yml').read_text())['distribute']
+        self.assertIn('    environment: publication\n',distribute)
+        self.assertIn('image/authorize.py require --scope publication',distribute)
+        redistribute=jobs((ROOT/'.github/workflows/redistribute.yml').read_text())['admit']
+        self.assertIn('image/authorize.py require --scope publication',redistribute)
+
+    def test_requested_checks_need_the_owner_on_every_attempt(self):
+        command=(ROOT/'.github/workflows/ci-command.yml').read_text()
+        self.assertIn('--triggering-actor "$GITHUB_TRIGGERING_ACTOR"',command)
+        native=steps(jobs((ROOT/'.github/workflows/image-checks.yml').read_text())['native'])
+        # The trusted revision checks the attempt before the head is checked out.
+        self.assertNotIn('ref:',native[0])
+        self.assertIn('image/authorize.py require --scope build',native[1])
+        self.assertIn('ref: ${{ inputs.ref }}',native[2])
+
+    def test_unattended_and_pull_request_runs_are_read_only(self):
+        for name in ('published-health.yml','published-images.yml','published-extension.yml','image-checks.yml'):
+            text=(ROOT/'.github/workflows'/name).read_text()
+            with self.subTest(workflow=name):
+                self.assertNotIn('packages: write',text)
+                self.assertNotIn('secrets.DOCKERHUB',text)
+        for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
+            with self.subTest(workflow=path.name):
+                self.assertNotIn('pull_request_target',path.read_text())
+                self.assertNotIn('workflow_run',path.read_text())
