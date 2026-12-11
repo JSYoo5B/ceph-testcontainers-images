@@ -1,0 +1,82 @@
+name: Bug report
+description: A published image, a role or helper contract, a checker or a workflow that does not behave as documented.
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Fill in what applies. Leave a field empty, or write "unknown" or
+        "not applicable", when a detail is unknown or does not apply. Remove
+        credentials, tokens, private hostnames and internal paths from every
+        log and command you paste.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What is wrong, in one or two sentences.
+    validations:
+      required: true
+  - type: input
+    id: image
+    attributes:
+      label: Image reference
+      description: The tag (and digest, if you have one) you used, or the helper.
+      placeholder: ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential
+  - type: input
+    id: release
+    attributes:
+      label: Ceph release
+      placeholder: 20.2.4
+  - type: input
+    id: variant
+    attributes:
+      label: Variant, role or helper
+      description: The variant (official, debian, ubuntu) and the role or helper, if one is affected.
+      placeholder: official / essential
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - linux/amd64
+        - linux/arm64
+        - Both
+        - Unknown or not applicable
+  - type: textarea
+    id: publication
+    attributes:
+      label: Publication problem
+      description: >-
+        For a missing or broken published image only: the registry (GHCR or
+        Docker Hub), the affected reference, and what a pull or manifest
+        inspection returns.
+      placeholder: |
+        Registry: docker.io
+        Reference: jsyoo5b/ceph-testcontainers-essential:official-20.2.4
+        Result: manifest unknown
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should happen, and the document or contract that says so, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: What happens instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: The smallest commands or test that show the problem, with the Docker version and host where it ran.
+      render: shell
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Redacted logs, check reports or workflow run links.
+      render: text
