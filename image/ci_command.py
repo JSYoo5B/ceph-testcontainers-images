@@ -5,10 +5,16 @@ import json
 from pathlib import Path
 import re
 
+import authorize
 import releases
 
 
-def select(event, pull):
+def select(event, pull, triggering_actor=None):
+    """The frozen checks of an owner's command, None for no command.
+
+    triggering_actor is the user who started this attempt; a re-run by anyone
+    but the owner is refused like a command from anyone but the owner.
+    """
     comment = event.get('comment') or {}
     if (event.get('action') != 'created' or 'pull_request' not in event.get('issue', {})
             or comment.get('user', {}).get('type') == 'Bot'):
@@ -21,8 +27,12 @@ def select(event, pull):
             commands.append(line.strip())
     if not commands:
         return None
-    if comment.get('author_association') not in ('OWNER', 'MEMBER', 'COLLABORATOR'):
-        raise ValueError('Only repository owners, members and collaborators may request image checks')
+    owner = (event.get('repository', {}).get('owner') or {}).get('login', '')
+    author = comment.get('user', {}).get('login', '')
+    reason = authorize.refusal('build', {'owner': owner, 'actor': author,
+                                         'triggering_actor': author if triggering_actor is None else triggering_actor})
+    if comment.get('author_association') != 'OWNER' or reason:
+        raise ValueError('Only the repository owner may request image checks: ' + (reason or 'the comment is not the owner\'s'))
     if len(commands) != 1:
         raise ValueError('Use one CI command per comment')
     match = re.fullmatch(r'/ci run image-(quick|full)(?: on (all|[0-9]+\.[0-9]+\.[0-9]+))?', commands[0])
@@ -56,9 +66,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--event', type=Path, required=True)
     parser.add_argument('--pull', type=Path, required=True)
+    parser.add_argument('--triggering-actor', required=True)
     parser.add_argument('--github-output', type=Path, required=True)
     args = parser.parse_args()
-    result = select(json.loads(args.event.read_text()), json.loads(args.pull.read_text()))
+    result = select(json.loads(args.event.read_text()), json.loads(args.pull.read_text()), args.triggering_actor)
     with args.github_output.open('a') as output:
         output.write('accepted='+('true' if result else 'false')+'\n')
         for key, value in (result or {}).items():

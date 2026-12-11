@@ -18,6 +18,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
+      # A re-run of this job alone does not repeat the command job, so each
+      # attempt checks again, with the caller's trusted revision and before
+      # the requested head is checked out, that the owner started it.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner
+        run: python3 image/authorize.py require --scope build
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
