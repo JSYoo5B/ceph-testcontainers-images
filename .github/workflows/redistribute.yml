@@ -58,6 +58,9 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/distribute.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       artifact: promotions
       subject: ${{ inputs.release }}
