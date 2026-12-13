@@ -689,6 +689,9 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/distribute.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       artifact: extension-promotion
       subject: netem
@@ -754,6 +757,9 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/distribute.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       artifact: extension-capture-promotion
       subject: capture
@@ -819,6 +825,9 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/distribute.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       artifact: extension-blockio-promotion
       subject: blockio
@@ -884,6 +893,9 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/distribute.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       artifact: extension-clock-promotion
       subject: clock
@@ -1074,6 +1086,9 @@ jobs:
       contents: read
       packages: write
     uses: ./.github/workflows/distribute.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
       artifact: extension-insmoder-promotion
       subject: insmoder

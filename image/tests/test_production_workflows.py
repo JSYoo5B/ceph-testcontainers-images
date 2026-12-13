@@ -104,12 +104,10 @@ class ProductionWorkflowTests(unittest.TestCase):
                 distribution=[job for job in test.values() if '    needs: '+promote+'\n' in job
                               and 'distribute.yml' in job]
                 self.assertEqual(len(distribution),1)
-                # It runs exactly when the promotion runs; the Docker Hub
-                # secrets come from the distribution's environment, not the caller.
+                # It runs exactly when the promotion runs.
                 condition=[line for line in test[promote].splitlines() if line.startswith('    if: ')][0]
                 self.assertIn(condition+'\n',distribution[0])
                 self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",condition)
-                self.assertNotIn('secrets',distribution[0])
                 # One helper per distribution, under its own lock.
                 subject=re.search(r'      subject: ([a-z]+)\n',distribution[0]).group(1)
                 self.assertIn('      lock: '+subject+'\n',distribution[0])
@@ -346,16 +344,35 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 self.assertIn('path: ${{ runner.temp }}/candidate/\n',failed)
 
     def test_publication_credentials_stay_in_the_authorized_environment(self):
-        for path in sorted((ROOT/'.github/workflows').glob('*.yml')):
-            text=path.read_text()
+        call = '    uses: ./.github/workflows/distribute.yml\n'
+        named_secrets = ('    secrets:\n'
+                         '      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}\n'
+                         '      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n')
+        expected_calls = {'images.yml': 1, 'redistribute.yml': 1, 'test.yml': 5}
+        workflows = ROOT / '.github/workflows'
+        for path in sorted(workflows.glob('*.yml')):
+            if path.name == 'distribute.yml':
+                continue
             with self.subTest(workflow=path.name):
-                if path.name!='distribute.yml':
-                    self.assertNotIn('DOCKERHUB',text)
-        distribute=jobs((ROOT/'.github/workflows/distribute.yml').read_text())['distribute']
-        self.assertIn('    environment: publication\n',distribute)
-        self.assertIn('image/authorize.py require --scope publication',distribute)
-        redistribute=jobs((ROOT/'.github/workflows/redistribute.yml').read_text())['admit']
-        self.assertIn('image/authorize.py require --scope publication',redistribute)
+                text = path.read_text()
+                self.assertEqual(text.count(call + named_secrets), expected_calls.get(path.name, 0))
+                self.assertNotIn('DOCKERHUB', text.replace(call + named_secrets, call))
+                self.assertNotIn('secrets: inherit', text)
+        workflow = (workflows / 'distribute.yml').read_text()
+        self.assertIn('  workflow_call:\n    secrets:\n'
+                      '      DOCKERHUB_USERNAME:\n        required: true\n'
+                      '      DOCKERHUB_TOKEN:\n        required: true\n', workflow)
+        distribute = jobs(workflow)['distribute']
+        self.assertIn('    environment: publication\n', distribute)
+        self.assertLess(distribute.index('image/authorize.py require --scope publication'),
+                        distribute.index('id: dockerhub-login'))
+        self.assertIn('      - name: Log in to Docker Hub\n        id: dockerhub-login\n'
+                      '        uses: docker/login-action@v3\n        continue-on-error: true\n', distribute)
+        self.assertIn("if: ${{ !cancelled() && steps.dockerhub-login.outcome == 'failure' }}\n"
+                      '        run: exit 1\n', distribute)
+        self.assertLess(distribute.index('uses: actions/upload-artifact'), distribute.index('Report failed Docker Hub login'))
+        redistribute = jobs((workflows / 'redistribute.yml').read_text())['admit']
+        self.assertIn('image/authorize.py require --scope publication', redistribute)
 
     def test_requested_checks_need_the_owner_on_every_attempt(self):
         command=(ROOT/'.github/workflows/ci-command.yml').read_text()

@@ -12,6 +12,11 @@ name: distribute
 # this job.
 on:
   workflow_call:
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
     inputs:
       artifact:
         description: The promotion artifact that holds the subject's promotion
@@ -105,9 +110,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Without Docker Hub credentials the GHCR destinations are still
-      # distributed; every Docker Hub destination is recorded as failed.
-      - uses: docker/login-action@v3
+      # Keep processing GHCR destinations and upload the receipt even if
+      # Docker Hub authentication fails. Report the login failure afterwards.
+      - name: Log in to Docker Hub
+        id: dockerhub-login
+        uses: docker/login-action@v3
         continue-on-error: true
         with:
           registry: docker.io
@@ -128,3 +135,6 @@ jobs:
           path: ${{ runner.temp }}/distributions/
           retention-days: 30
           if-no-files-found: warn
+      - name: Report failed Docker Hub login
+        if: ${{ !cancelled() && steps.dockerhub-login.outcome == 'failure' }}
+        run: exit 1

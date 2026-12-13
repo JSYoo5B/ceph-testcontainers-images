@@ -59,9 +59,12 @@ an event other than `pull_request`.
   with the trusted revision before they check out the requested head.
 - The Docker Hub credentials are secrets of the `publication` environment. Only
   the [distribute](../.github/workflows/distribute.yml) job uses that
-  environment, and only the default branch may deploy to it. GHCR writes use
-  the job's `GITHUB_TOKEN`; only the jobs that stage, promote, distribute or
-  write the build cache request `packages: write`.
+  environment, and only the default branch may deploy to it. Callers forward
+  the two secret names explicitly to the reusable workflow so GitHub resolves
+  their values from `publication`. A failed Docker Hub login is reported after
+  distribution and receipt upload, even when all destinations were reused.
+  GHCR writes use the job's `GITHUB_TOKEN`. Only staging, promotion,
+  distribution and build-cache jobs request `packages: write`.
 
 The unit tests in [image/tests/test_authorize.py](../image/tests/test_authorize.py)
 and [image/tests/test_production_workflows.py](../image/tests/test_production_workflows.py)
