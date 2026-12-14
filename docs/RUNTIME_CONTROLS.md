@@ -108,8 +108,8 @@ default of the other.
 | Operation | Image | User | Privileges | Filesystem |
 | --- | --- | --- | --- | --- |
 | Ceph daemons, bootstrap, userspace clients and command containers | Role images | root | Engine defaults; no device access | Writable root filesystem |
-| Kernel RBD mapping and kernel CephFS mounting (`rbd device map`, `mount(2)` through Python `ctypes`) | client | root | Privileged, the engine's `/dev` bound for mapping; the kernel's `rbd` or `ceph` client already registered | Writable root filesystem |
-| Filesystem preparation on a mapped device (`mkfs`, mounting) | A preparation image the caller selects | root | Privileged | Owned by the preparation operation |
+| Go kernel helper for RBD mapping, filesystem mounting and recovery | client or all | root | Privileged, host PID namespace, engine `/dev` and owner state bound into the helper | Writable root filesystem |
+| Formatting a fresh ext4 volume (`mkfs.ext4`) | Caller-selected formatter | Formatter image’s default user | Read/write access to the owned device, no network or privileged mode | Writes the filesystem to the device |
 | Application under test that consumes a prepared device or mount | The caller's image | The caller's | Only the handed-off device or mount; no Ceph tools, credentials or mount privilege | The caller's |
 | netem | netem helper | root | `NET_ADMIN` alone in the target's network namespace | Writable |
 | capture | capture helper | `tcpdump` | `NET_RAW` alone, no `no-new-privileges` | `/tmp` writable |
@@ -136,7 +136,10 @@ Kernel-client preparation and the extension helpers are explicit exceptions.
 They exist to change kernel, device or network state, and confining them from
 the engine host is not a goal. The kernel-client preparation container owns
 the mapping or mount and its cleanup, and hands the result to a separate
-container of the application under test; the role image adds no kernel-client
-tool for it and the daemons of the cluster gain no privilege when a test
-selects it. Each helper's own runtime and cleanup boundary is in
+container of the application under test. The daemons gain no privilege.
+The [image requirements](IMAGE_REQUIREMENTS.md#kernel-client-userspace) cover userspace only.
+The engine must already provide the appropriate kernel client (`rbd` or `ceph`) and filesystem support.
+The helper mounts the filesystem after formatting. A snapshot clone uses the existing filesystem and needs no formatter.
+
+Each extension helper's runtime and cleanup boundary is in
 [Extension Images](EXTENSIONS.md).
