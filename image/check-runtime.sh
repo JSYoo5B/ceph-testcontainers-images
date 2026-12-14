@@ -139,6 +139,20 @@ pgrep_inspection() {
         return 1
     fi
 }
+# The Go kernel owner maps with the CLI and releases through the RBD bus.
+# Inspect local help and resolve libc symbols without using any kernel client.
+if "$client"; then
+    rbd_device_map_help() {
+        rbd help device map > "$work/rbd-map-help" &&
+            awk 'tolower($1) == "usage:" && $2 == "rbd" && $3 == "device" && $4 == "map" { found=1 }
+                 END { exit !found }' "$work/rbd-map-help"
+    }
+    check kernel-client:rbd-device-map rbd_device_map_help
+    for symbol in setns mount umount2 sethostname; do
+        check "library-load:kernel-client:$symbol" python3 -I -c \
+            'import ctypes, sys; getattr(ctypes.CDLL(None, use_errno=True), sys.argv[1])' "$symbol"
+    done
+fi
 # The Go library's RBD immutable object cache lease (rbd.StartImmutableObjectCache)
 # runs a shell state machine in the rbd-aux client container. These are the
 # tools it runs beyond the basics above, and the GNU forms it relies on. The
@@ -260,7 +274,7 @@ cache_mountinfo() {
 # The command supervisor must observe an exited child while it still owns
 # the child's process group. A signal-zero call checks group access without
 # sending a signal. The context manager reaps the child after the probe.
-if "$cache" || "$fsmirror" || "$rgw"; then
+if "$client" || "$cache" || "$fsmirror" || "$rgw"; then
     check python-supervisor python3 - <<'PYTHON'
 import os
 import subprocess

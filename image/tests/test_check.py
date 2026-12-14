@@ -431,6 +431,76 @@ class OfflineStoreQuickCheckTests(unittest.TestCase):
             self.assertNotIn('VERSION\t', result.stdout)
 
 
+class KernelClientProbeTests(unittest.TestCase):
+    symbols = ("setns", "mount", "umount2", "sethostname")
+
+    def probe(self, role, missing="", usage="usage: rbd device map [options]", status=0):
+        script = (check.HERE / "check-runtime.sh").read_text()
+        definitions = script[script.index("check() {"):script.index("for utility in sh mkdir")]
+        gating = script[script.index("core=false\n"):script.index("# pgrep -f")]
+        start = script.index('if "$client"; then\n    rbd_device_map_help()')
+        block = script[start:script.index("\nfi\n", start) + 4]
+        program = ("set -u\nrole=$1\nfailed=0\nwork=$2\n" + definitions + gating +
+                   'if "$client" || "$cache"; then check version:rbd version rbd; fi\n' + block + "exit $failed\n")
+        with tempfile.TemporaryDirectory() as temporary:
+            rbd = Path(temporary) / "rbd"
+            rbd.write_text("""#!/bin/sh
+case "$*" in
+    --version) echo "ceph version 20.2.4 (abc) tentacle (stable)" ;;
+    "help device map") echo "no ceph.conf" >&2; echo "$USAGE"; exit "$STATUS" ;;
+    *) exit 99 ;;
+esac
+""")
+            rbd.chmod(0o755)
+            python = Path(temporary) / "python3"
+            python.write_text("""#!/bin/sh
+exec "$PYTHON" -I -c '
+import ctypes, os, sys, types
+assert sys.argv[1:3] == ["-I", "-c"]
+symbols = "setns mount umount2 sethostname".split()
+libc = types.SimpleNamespace(**{s: object() for s in symbols if s != os.environ["MISSING"]})
+ctypes.CDLL = lambda name, use_errno: libc if name is None and use_errno else None
+sys.argv = sys.argv[3:]
+exec(sys.argv[0])
+' "$@"
+""")
+            python.chmod(0o755)
+            env = dict(os.environ, PATH=temporary + os.pathsep + os.environ["PATH"], PYTHON=sys.executable,
+                       USAGE=usage, STATUS=str(status), MISSING=missing)
+            return subprocess.run(["/bin/sh", "-c", program, "probe", role, temporary],
+                                  capture_output=True, text=True, env=env, timeout=30)
+
+    def test_only_client_and_all_need_the_kernel_owner(self):
+        for role in ("client", "all"):
+            result = self.probe(role)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            checks, _ = check.parse_probe(result.stdout)
+            self.assertEqual({item["name"] for item in checks if item["status"] == "passed"},
+                             {"version:rbd", "kernel-client:rbd-device-map"} |
+                             {"library-load:kernel-client:" + name for name in self.symbols})
+        for role in ("essential", "cephfs", "rbd-aux", "rgw", "mgr-modules"):
+            result = self.probe(role, missing="setns", status=1)
+            self.assertEqual(result.returncode, 0, (role, result.stderr))
+            self.assertNotIn("kernel-client:", result.stdout)
+
+    def assert_failure(self, result, name):
+        self.assertEqual(result.returncode, 1, result.stderr)
+        checks, versions = check.parse_probe(result.stdout)
+        self.assertIn("rbd", versions)
+        self.assertEqual([item["failure_stage"] for item in checks if item["status"] == "failed"],
+                         ["quick:" + name])
+
+    def test_each_missing_libc_symbol_is_identified(self):
+        for symbol in self.symbols:
+            with self.subTest(symbol=symbol):
+                self.assert_failure(self.probe("client", missing=symbol), "library-load:kernel-client:" + symbol)
+
+    def test_rbd_version_alone_cannot_establish_device_map_support(self):
+        for options in ({"status": 1}, {"usage": "usage: rbd device unmap"}, {"usage": ""}):
+            with self.subTest(options=options):
+                self.assert_failure(self.probe("all", **options), "kernel-client:rbd-device-map")
+
+
 class ImmutableCacheToolProbeTests(unittest.TestCase):
     """Runs the immutable cache tool checks of the quick check on this host's
     tools and on stubs that drop one form the Go library's lease uses."""
