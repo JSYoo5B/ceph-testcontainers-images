@@ -1,31 +1,28 @@
 # ceph-testcontainers-images
 
-This repository defines the requirements for Ceph images used by Ceph testcontainers modules, and provides a checker that verifies whether a given image meets them. It also extracts lighter role images from the official image.
+Ceph testcontainers modules use smaller role images by default.
+This repository defines their runtime requirements, builds the images and
+provides a checker for custom Ceph builds.
+
+- **Use a published image.** [Choose a tag](#selecting-images-by-tag) for your release and role.
+- **Check a custom image.** Build or pull it locally first, then [run the checker](#checking-an-image).
+- **Build a smaller image.** [Extract roles from the official image](#role-images-from-the-official-image) or [start from distribution packages](#images-from-distribution-packages).
+- **Maintain a publication.** [Review contract changes](#changing-a-role-or-helper-contract) before the repository owner [publishes a release](docs/RELEASES.md#building-checking-and-publishing).
 
 ## Purpose
 
-Ceph testcontainers modules use the pruned role runtime by default and select
-the published role images by tag (see [Published images](#published-images)).
-The upstream official image remains an unmodified compatibility reference.
+Choose the images your test needs:
 
-The [release catalogue](image/releases.json) defines which releases can be built.
-[Releases](docs/RELEASES.md) documents the pinned inputs, unavailable cohorts
-and known release defects.
+- The [baseline roles](docs/ROLES.md#role-images) let you pull only the components you use.
+  One `all` image can also supply all five roles.
+- The [upstream official image](docs/IMAGE_REQUIREMENTS.md#purpose) on quay.io supports every baseline feature unmodified.
+  Use it as a compatibility reference or when download size is unimportant.
+- For additional MGR modules such as the dashboard, select [`mgr-modules`](docs/ROLES.md#the-mgr-modules-role) for the MGR process.
+  Passing the `all` check establishes only the baseline.
+- Add [an extension helper](#extension-images) when a feature needs tools outside Ceph, such as `tc` for packet delay.
 
-The official images on quay.io work for every feature, so role images are not
-required. They exist because the official image is over 2 GB, and a test that
-uses only part of Ceph pulls all of it into every container. Two needs can
-call for a different image:
-
-- Size: the official image ships components that tests never use, and every container pulls all of them.
-- Custom builds: tests may need to run against a patched or internally built Ceph instead of the official release.
-
-Extension images are different: a fault-injection feature that needs one
-(see [Extension images](#extension-images)) cannot run without it.
-
-With size in mind, the requirements are split by dependency: `essential`, `client`, `cephfs`, `rbd-aux` and `rgw`, so each container pulls only what it runs. An aggregate image of those five baseline roles (`all`) is also allowed, and it can still be much lighter than the official image as long as it meets the requirements. A passing `all` check establishes the five baseline roles only, not MGR modules beyond essential's baseline. The optional `mgr-modules` role replaces only the MGR process image when a test needs MGR modules beyond essential's baseline, such as the dashboard.
-
-The requirements keep the components that tests depend on and leave out those that only operations need, such as the dashboard. How a custom image is built is up to its owner; this repository defines the requirements and checks images against them. For the size need alone, role images can be extracted directly from the official image.
+Custom builds can use patched or internal versions of Ceph.
+The checker tests the resulting image against the same requirements regardless of how it was built.
 
 Cluster setup always belongs to the testcontainers module, which supplies configuration, keyrings, bootstrap commands and entrypoints at run time. Images carry no setup logic, which is why the official image works unmodified.
 
@@ -69,12 +66,17 @@ Build with `make role-images VARIANT=official` (or debian, ubuntu, alpine).
 
 ## Checking an image
 
-Requires Python 3.9 or later and a Docker engine with API 1.49 or later. The checker never builds or pulls images; prepare them locally first. What each role must provide is in [the role capability table](docs/ROLES.md#role-images).
+Use Python 3.9 or later, the Docker CLI and an engine with API 1.49 or later.
+Prepare the image locally first. The checker never builds or pulls it.
+See the [role capability table](docs/ROLES.md#role-images) for what each role must provide.
+
+For [role image publication](docs/RELEASES.md#building-checking-and-publishing), the quick check is required on each target platform.
+Functional scenarios provide additional evidence and do not block publication.
 
 | Level | Verifies |
 | --- | --- |
-| Quick (default) | Required executables, libraries and classes exist and load |
-| Full (`--full`) | The quick check, then every functional scenario on real clusters, including multi-cluster replication |
+| [Quick](docs/TEST_SCENARIOS.md#quick-checks) (default) | Required executables, libraries and classes exist and load |
+| [Full](docs/TEST_SCENARIOS.md#functional-scenarios) (`--full`) | The quick check, then every functional scenario on real clusters, including multi-cluster replication |
 
 ```sh
 python3 image/check.py --image all=my-company/ceph:dev
@@ -89,7 +91,7 @@ python3 image/check.py \
   --full
 ```
 
-`make official-check` runs the quick and full check against the official image, which must always pass.
+`make official-check` also uses `--full`, with the locally prepared upstream official image.
 
 ## Role images from the official image
 
@@ -168,14 +170,32 @@ Each helper is checked and published apart from the others and from the release 
 
 ## Published images
 
-Run `python3 image/releases.py list` for buildable releases and
-`python3 image/releases.py published` for the releases that
-[the catalogue](image/releases.json) marks published, with the roles each
-variant has published. `python3 image/releases.py role <release> <variant> <role>`
-prints the tag of one published role. A release outside the published set can
-still have a tag in the registry. To check one tag, inspect its manifest, for
-example
+### Selecting images by tag
+
+List published releases, then print a tag with `role <release> <variant> <role>`.
+This example selects the reduced `essential` role extracted from the official image.
+
+```sh
+python3 image/releases.py published
+python3 image/releases.py role 20.2.4 official essential
+```
+
+| Variant | Source |
+| --- | --- |
+| `official` | Runtime extracted from the pinned official image |
+| `debian` | Debian bookworm-slim with pinned Ceph packages |
+| `ubuntu` | Ubuntu noble or jammy, per release, with pinned Ceph packages |
+
+The Alpine 19.2.4 experiment remains separate from the release catalogue and
+its publication matrix. See [Alpine](#experimental-alpine-stable-squid).
+
+Run `python3 image/releases.py list` for all buildable releases.
+See the [release catalogue](image/releases.json) for pinned inputs and
+[Releases](docs/RELEASES.md) for unavailable cohorts and known defects.
+A release outside the published set can still have a tag in the registry.
+To check one tag, inspect its manifest with
 `docker buildx imagetools inspect ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential`.
+
 Published tags use
 `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`
 for `linux/amd64` and `linux/arm64`, except the cohorts that
@@ -191,10 +211,40 @@ its own role on GHCR and Docker Hub:
 `docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`. Each
 helper likewise appears as `ceph-testcontainers-<helper>:v<contract>` on both
 registries. The canonical repository remains the publication source; see
-[Distribution](docs/RELEASES.md#distribution). The
-[redistribute workflow](.github/workflows/redistribute.yml) distributes one
-release's passed promotion from an earlier run again, without rebuilding
-([Redistribution](docs/RELEASES.md#redistribution)).
+[Distribution](docs/RELEASES.md#distribution).
+
+### Tag updates
+
+Select published images by tag. This repository does not maintain a list of digests for consumers.
+When a role or helper lacks a required component or has a packaging defect,
+the maintainer publishes a corrected build under the same tag. A consumer that selects the tag receives the fix with
+no change on its side; a consumer that pinned a digest keeps the image without
+it. A consumer may still pin a digest on its own responsibility, for example to
+replay a past run, but such a pin is outside this replacement model and does
+not receive the fix.
+
+What a republication under an existing tag may change:
+
+- It may rebuild the same pinned inputs with updated distribution packages,
+  correct packaging and add capabilities. Each republication passes the same
+  requirement check as the first publication.
+- It never removes a command, daemon, library, module, plugin or other
+  requirement that [the role contract](docs/ROLES.md), the
+  [common requirements](docs/IMAGE_REQUIREMENTS.md#common-requirements) or
+  [an extension contract](docs/EXTENSIONS.md) lists for that tag. A capability
+  that has to leave a role or a helper is published under a new tag, and the
+  old tag keeps what it had. For a helper, the new tag is the next contract
+  version.
+
+The pinned build inputs in [the catalogue](image/releases.json) and the
+Dockerfiles (the official source image, its native children and the
+distribution base images) make a build reproducible. They are not a way for
+consumers to select an image. Digests that one publishing run computes (the
+candidate it checks at promotion, the index it checks against the tested
+platforms and the platform images its recheck pulls) are evidence of that run
+and stay in its artifacts; no later run reads them.
+
+## Publication workflows
 
 The [checker workflow](.github/workflows/test.yml) runs the host unit and
 extension checks. It does not build a Ceph release matrix on every PR or push.
@@ -231,57 +281,16 @@ A release is promoted only when all of its available native cohorts pass the
 requirement check. Publication and registry health remain separate from downstream
 consumer validation.
 
+The [redistribute workflow](.github/workflows/redistribute.yml) distributes one
+release's passed promotion from an earlier run again, without rebuilding
+([Redistribution](docs/RELEASES.md#redistribution)).
+
 The extension checks select the published role images by tag, and the weekly
 [published image health workflow](.github/workflows/published-health.yml)
 checks that every published role tag and every helper tag still resolves and
 lists its expected platforms, and that every distributed tag is public and
 names the same index as its canonical tag. A compatible republication under the same tag
 needs no change in this repository for either to cover it.
-
-### Selecting images by tag
-
-Published tags are the supported way to select an image from this repository.
-This repository does not recommend selecting its images by digest, and it
-does not publish or maintain a list of digests for that purpose.
-
-The reason is maintenance. When use reveals something an image misses (a
-command, library, module or plugin that a consumer needs and the role or
-helper lacks, or a packaging defect), the fix is a rebuild that is published
-again under the same tag. A consumer that selects the tag receives the fix with
-no change on its side; a consumer that pinned a digest keeps the image without
-it. A consumer may still pin a digest on its own responsibility, for example to
-replay a past run, but such a pin is outside this replacement model and does
-not receive the fix.
-
-What a republication under an existing tag may change:
-
-- It may rebuild the same pinned inputs with updated distribution packages,
-  correct packaging and add capabilities. Each republication passes the same
-  requirement check as the first publication.
-- It never removes a command, daemon, library, module, plugin or other
-  requirement that [the role contract](docs/ROLES.md), the
-  [common requirements](docs/IMAGE_REQUIREMENTS.md#common-requirements) or
-  [an extension contract](docs/EXTENSIONS.md) lists for that tag. A capability
-  that has to leave a role or a helper is published under a new tag, and the
-  old tag keeps what it had. For a helper, the new tag is the next contract
-  version.
-
-The pinned build inputs in [the catalogue](image/releases.json) and the
-Dockerfiles (the official source image, its native children and the
-distribution base images) make a build reproducible. They are not a way for
-consumers to select an image. Digests that one publishing run computes (the
-candidate it checks at promotion, the index it checks against the tested
-platforms and the platform images its recheck pulls) are evidence of that run
-and stay in its artifacts; no later run reads them.
-
-| Variant | Source |
-| --- | --- |
-| `official` | Runtime extracted from the pinned official image |
-| `debian` | Debian bookworm-slim with pinned Ceph packages |
-| `ubuntu` | Ubuntu noble or jammy, per release, with pinned Ceph packages |
-
-The Alpine 19.2.4 experiment remains separate from the release catalogue and
-its publication matrix. See [Alpine](#experimental-alpine-stable-squid).
 
 ## Development
 
