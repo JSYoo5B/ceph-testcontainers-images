@@ -671,6 +671,7 @@ def health_children(index, architectures):
     """Return one identified child per expected Linux platform, without collapsing duplicates."""
     require(isinstance(index, dict) and isinstance(index.get("manifests"), list),
             "expected an index with a manifests list")
+    expected = "tag does not list exactly " + " and ".join("linux/" + a for a in architectures)
     children = {}
     for descriptor in index["manifests"]:
         require(isinstance(descriptor, dict) and isinstance(descriptor.get("platform"), dict),
@@ -678,15 +679,14 @@ def health_children(index, architectures):
         platform = descriptor["platform"]
         architecture = platform.get("architecture")
         require(platform.get("os") == "linux" and isinstance(architecture, str) and architecture in architectures,
-                "unexpected platform in index")
+                expected)
         key = ("linux", architecture)
         require(key not in children, "duplicate platform linux/" + architecture)
         digest = descriptor.get("digest")
         require(isinstance(digest, str) and DIGEST.fullmatch(digest),
                 "missing or invalid digest for linux/" + architecture)
         children[key] = digest
-    require(len(children) == len(architectures),
-            "expected exactly " + " and ".join("linux/" + a for a in architectures))
+    require(len(children) == len(architectures), expected)
     return children
 
 
@@ -698,7 +698,7 @@ def check_tags(tags, architectures_by_tag=None, identities_by_tag=None):
         try:
             platforms = health_children(raw_manifest(tag), architectures)
         except (PublishError, ValueError) as error:
-            problems.append(tag + ": tag unreadable: " + str(error).splitlines()[0])
+            problems.append(tag + ": " + str(error).splitlines()[0])
             continue
         if identities_by_tag is not None and platforms != identities_by_tag[tag]:
             problems.append(tag + ": published platform digests differ from the checked promotion")
