@@ -391,6 +391,99 @@ class DistributionTests(unittest.TestCase):
                       + publish.release_tag(RELEASE, "debian", "all") + ")", problems)
 
 
+class PublishedHealthTests(unittest.TestCase):
+    source = REGISTRY + ":first"
+    next_source = REGISTRY + ":second"
+    repository = "docker.io/jsyoo5b/ceph-testcontainers-all"
+    destination = repository + ":first"
+    next_destination = repository + ":second"
+
+    def bad_indexes(self):
+        # The last child exists. Collapsing the two entries would hide the missing first child.
+        good = index({"amd64": digest(2)})["manifests"][0]
+        duplicate = dict(good, digest=digest(1))
+        yield b"{"
+        for value in (None, [], {}, {"manifests": None}, {"manifests": {}}, {"manifests": [None]},
+                      {"manifests": [duplicate, good]}, {"manifests": [good, good]}):
+            yield json.dumps(value).encode()
+        for descriptor in ({}, dict(good, platform=None), dict(good, platform={"os": [], "architecture": "amd64"}),
+                           dict(good, platform={"os": "linux", "architecture": []}), {"platform": good["platform"]},
+                           dict(good, digest=None), dict(good, digest={}), dict(good, digest="sha256:bad")):
+            yield json.dumps({"manifests": [descriptor]}).encode()
+
+    def test_canonical_health_continues_after_each_invalid_index(self):
+        tags = {self.source: ["amd64"], self.next_source: ["amd64", "arm64"]}
+        responses = {self.next_source: json.dumps(index({"amd64": digest(3), "arm64": digest(4)})),
+                     REGISTRY + "@" + digest(3): "{}", REGISTRY + "@" + digest(4): "{}"}
+        for body in self.bad_indexes():
+            responses[self.source] = body
+            stderr = io.StringIO()
+            with self.subTest(body=body), mock.patch.object(publish, "run", side_effect=lambda cmd: responses[cmd[-1]]) as run, \
+                    mock.patch("sys.stdout"), mock.patch("sys.stderr", stderr):
+                with self.assertRaises(publish.PublishError):
+                    publish.check_tags(list(tags), tags)
+                self.assertEqual([line.split(": ", 1)[0] for line in stderr.getvalue().splitlines()], [self.source])
+                self.assertEqual([call.args[0][-1] for call in run.call_args_list],
+                                 [self.source, self.next_source, REGISTRY + "@" + digest(3), REGISTRY + "@" + digest(4)])
+
+    def test_canonical_health_keeps_counting_after_invalid_child_json(self):
+        tags = {self.source: ["amd64"], self.next_source: ["amd64"]}
+        responses = {self.source: json.dumps(index({"amd64": digest(1)})),
+                     self.next_source: json.dumps(index({"amd64": digest(2)})),
+                     REGISTRY + "@" + digest(1): "{", REGISTRY + "@" + digest(2): "{}"}
+        with mock.patch.object(publish, "run", side_effect=lambda cmd: responses[cmd[-1]]), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as stdout, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr, self.assertRaises(publish.PublishError):
+            publish.check_tags(list(tags), tags)
+        self.assertIn(self.source + ": linux/amd64 image " + digest(1), stderr.getvalue())
+        self.assertIn("1 present, 1 problems", stdout.getvalue())
+
+    def test_distributed_health_reads_a_single_platform_child(self):
+        registries = Registries()
+        for reference in (self.source, self.destination):
+            repository, tag = reference.rsplit(":", 1)
+            registries.add_index(repository, tag, digest(10), {"amd64": digest(2)})
+        mapping = {self.source: {"architectures": ["amd64"], "destinations": [self.destination]}}
+        with mock.patch.object(distribute, "published_mapping", return_value=mapping), \
+                mock.patch.object(distribute, "anonymous", side_effect=registries.anonymous), mock.patch("sys.stdout"):
+            distribute.health(SimpleNamespace())
+        self.assertIn(("anonymous", self.repository + "@" + digest(2)), registries.requests)
+
+    def check_distributed(self, body, canonical=digest(10), destination=digest(10), child=digest(2)):
+        mapping = {self.source: {"architectures": ["amd64"], "destinations": [self.destination]},
+                   self.next_source: {"architectures": ["amd64", "arm64"], "destinations": [self.next_destination]}}
+        responses = {self.source: (200, canonical, body), self.destination: (200, destination, b""),
+                     self.repository + "@" + digest(1): (404, None, b""),
+                     self.repository + "@" + digest(2): (200, child, b""),
+                     self.next_source: (200, digest(11), json.dumps(index({"amd64": digest(3), "arm64": digest(4)})).encode()),
+                     self.next_destination: (200, digest(11), b""),
+                     self.repository + "@" + digest(3): (200, digest(3), b""),
+                     self.repository + "@" + digest(4): (200, digest(4), b"")}
+        stderr = io.StringIO()
+        with mock.patch.object(distribute, "published_mapping", return_value=mapping), \
+                mock.patch.object(distribute, "anonymous", side_effect=lambda ref, method="HEAD": responses[ref]) as read, \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr", stderr):
+            with self.assertRaises(publish.PublishError):
+                distribute.health(SimpleNamespace())
+        self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+        self.assertIn(self.source, stderr.getvalue())
+        read.assert_any_call(self.repository + "@" + digest(3))
+        read.assert_any_call(self.repository + "@" + digest(4))
+        return [call.args[0] for call in read.call_args_list]
+
+    def test_distributed_health_continues_after_each_invalid_index(self):
+        for body in self.bad_indexes():
+            with self.subTest(body=body):
+                self.assertNotIn(self.destination, self.check_distributed(body))
+
+    def test_distributed_health_requires_identity_on_successful_reads(self):
+        body = json.dumps(index({"amd64": digest(2)})).encode()
+        for headers in ({"canonical": None, "destination": None}, {"canonical": "invalid", "destination": "invalid"},
+                        {"destination": None}, {"child": None}):
+            with self.subTest(headers=headers):
+                self.check_distributed(body, **headers)
+
+
 OTHER_RELEASE = UNAVAILABLE_RELEASE
 
 
