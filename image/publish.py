@@ -667,34 +667,52 @@ def extension_health(args):
     check_tags([extension_tag(extension) for extension in extensions().PUBLISHED])
 
 
+def health_children(index, architectures):
+    """Return one identified child per expected Linux platform, without collapsing duplicates."""
+    require(isinstance(index, dict) and isinstance(index.get("manifests"), list),
+            "expected an index with a manifests list")
+    expected = "tag does not list exactly " + " and ".join("linux/" + a for a in architectures)
+    children = {}
+    for descriptor in index["manifests"]:
+        require(isinstance(descriptor, dict) and isinstance(descriptor.get("platform"), dict),
+                "expected a manifest descriptor with a platform")
+        platform = descriptor["platform"]
+        architecture = platform.get("architecture")
+        require(platform.get("os") == "linux" and isinstance(architecture, str) and architecture in architectures,
+                expected)
+        key = ("linux", architecture)
+        require(key not in children, "duplicate platform linux/" + architecture)
+        digest = descriptor.get("digest")
+        require(isinstance(digest, str) and DIGEST.fullmatch(digest),
+                "missing or invalid digest for linux/" + architecture)
+        children[key] = digest
+    require(len(children) == len(architectures), expected)
+    return children
+
+
 def check_tags(tags, architectures_by_tag=None, identities_by_tag=None):
     problems = []
-    checked = 0
+    present = 0
     for tag in tags:
         architectures = (architectures_by_tag or {}).get(tag, ARCHITECTURES)
         try:
-            index = raw_manifest(tag)
-        except PublishError as error:
-            problems.append(tag + ": tag unreadable: " + str(error).splitlines()[0])
-            continue
-        platforms = {(m.get("platform", {}).get("os"), m.get("platform", {}).get("architecture")): m.get("digest")
-                     for m in index.get("manifests", [])}
-        if (set(platforms) != {("linux", a) for a in architectures}
-                or len(index.get("manifests", [])) != len(architectures)):
-            problems.append(tag + ": tag does not list exactly " + " and ".join("linux/" + a for a in architectures))
+            platforms = health_children(raw_manifest(tag), architectures)
+        except (PublishError, ValueError) as error:
+            problems.append(tag + ": " + str(error).splitlines()[0])
             continue
         if identities_by_tag is not None and platforms != identities_by_tag[tag]:
             problems.append(tag + ": published platform digests differ from the checked promotion")
             continue
         for (_, architecture), digest in sorted(platforms.items()):
-            checked += 1
             try:
                 raw_manifest(REGISTRY + "@" + digest)
-            except PublishError:
-                problems.append(tag + ": linux/" + architecture + " image " + digest + " is missing")
+            except (PublishError, ValueError) as error:
+                problems.append(f"{tag}: linux/{architecture} image {digest} is unreadable: {str(error).splitlines()[0]}")
+            else:
+                present += 1
     for problem in problems:
         print(problem, file=sys.stderr)
-    print("Published platform images: %d present, %d problems" % (checked - sum("is missing" in p for p in problems), len(problems)))
+    print("Published platform images: %d present, %d problems" % (present, len(problems)))
     require(not problems, "Published tags are incomplete")
 
 

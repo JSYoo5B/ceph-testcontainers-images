@@ -264,7 +264,7 @@ def require_public(destination, digest, children, call=None):
     call = call or (lambda function, *args: function(*args))
     status, observed, _ = call(anonymous, destination)
     require(status == 200, destination + " is not publicly readable (HTTP %d)" % status)
-    require(observed == digest, destination + " is publicly read as " + str(observed) + ", not " + digest)
+    require(observed and observed == digest, f"{destination} is publicly read as {observed}, not {digest}")
     repository = destination.rsplit(":", 1)[0]
     for (_, architecture), child in sorted(children.items()):
         status, observed, _ = call(anonymous, repository + "@" + child)
@@ -449,16 +449,12 @@ def health(args):
     for source, value in published_mapping().items():
         try:
             status, digest, body = pacer.call(source.split("/", 1)[0], lambda: anonymous(source, "GET"))
-        except publish.PublishError as error:
+            require(status == 200, "canonical tag is not publicly readable (HTTP %d)" % status)
+            require(isinstance(digest, str) and publish.DIGEST.fullmatch(digest),
+                    "missing or invalid canonical index digest")
+            children = publish.health_children(json.loads(body), value["architectures"])
+        except (publish.PublishError, ValueError) as error:
             problems.append(source + ": " + str(error).splitlines()[0])
-            continue
-        if status != 200:
-            problems.append(source + ": canonical tag is not publicly readable (HTTP %d)" % status)
-            continue
-        children = children_of(json.loads(body))
-        if set(children) != {("linux", a) for a in value["architectures"]}:
-            problems.append(source + ": canonical tag does not list exactly "
-                            + " and ".join("linux/" + a for a in value["architectures"]))
             continue
         for destination in value["destinations"]:
             checked += 1
