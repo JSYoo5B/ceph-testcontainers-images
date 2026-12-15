@@ -5,7 +5,7 @@ Each role supplies the following runtime capabilities.
 | Role | Required capability |
 | --- | --- |
 | essential | MON, MGR, OSD and offline store tools `ceph-bluestore-tool`, `ceph-objectstore-tool`, `ceph-kvstore-tool` and `ceph-monstore-tool`; ceph CLI, keyring/monmap bootstrap, process inspection, release always-on MGR modules and volumes/rbd_support/mirroring/snap_schedule with dependencies; BlueStore, rbd/rgw/cephfs/hello/lock classes, compressor and erasure-code plugins |
-| client | ceph/rados/rbd and offline CRUSH/OSD map diagnostics (`crushtool`, `osdmaptool`); Python rados/rbd/cephfs, ceph_argparse/ceph_daemon; libradosstriper, librbd LUKS1/LUKS2, libcryptsetup and cryptsetup executable; command/process utilities |
+| client | ceph/rados/rbd and offline CRUSH/OSD map diagnostics (`crushtool`, `osdmaptool`); Python rados/rbd/cephfs, ceph_argparse/ceph_daemon; libradosstriper, librbd LUKS1/LUKS2, libcryptsetup and cryptsetup executable; command/process utilities and [kernel client userspace](IMAGE_REQUIREMENTS.md#kernel-client-userspace) |
 | cephfs | MDS, cephfs-mirror and recovery tools `cephfs-journal-tool`, `cephfs-data-scan` and `cephfs-table-tool`, their libraries, local ceph CLI and Python process supervision for cephfs-mirror admin-socket reads |
 | rbd-aux | rbd-mirror and cache-capable client runtime: rados/rbd CLI/bindings, ceph-immutable-object-cache and the librbd parent_cache plugin, local ceph CLI and Python process supervision for cache operations |
 | rgw | RGW Beast/TLS, radosgw-admin and readlink; ceph/Python runtime for independently invoked per-zone setup containers, and Python process supervision for gateway-local administration |

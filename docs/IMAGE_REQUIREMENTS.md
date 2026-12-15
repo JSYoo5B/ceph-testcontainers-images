@@ -43,7 +43,7 @@ These apply to every role. The official image meets all of them.
 - Runtime closure: every role executable loads, including its ELF loader, shared libraries, Python ABI and imports, and every module or plugin the daemon loads at runtime. Package names may differ between distributions.
 - Identity: the image contains no cluster. FSID, CephX keys, daemon IDs, addresses and ports are injected at run time, and daemons start from empty data directories.
 - Networking: daemons accept addresses supplied at run time on both bridge and Linux host networks. No address, port or endpoint is fixed in the image.
-- Storage: OSDs initialize with `--mkfs` on a sparse BlueStore file. Block devices, LVM, privileged mode and kernel mounts are not used.
+- Storage: OSDs initialize with `--mkfs` on a sparse BlueStore file. Ordinary daemon and userspace scenarios need no block devices, LVM, privileged mode or kernel mounts.
 - Versions: Ceph executables report `ceph version <release> (<commit>)` for `--version`.
   `ceph-monstore-tool` needs a store-path and command before that global
   option: the quick check uses a nonexistent path with `get monmap --version`,
@@ -59,13 +59,25 @@ map tools. The cache daemon, parent-cache plugin and consuming librbd stay
 together in rbd-aux. RGW administration belongs to rgw; CephFS daemons and
 mirror runtime belong to cephfs. No optional role falls back to essential.
 
-The `rgw`, `rbd-aux` and `cephfs` roles (and aggregate `all`) provide
+The `client`, `rgw`, `rbd-aux` and `cephfs` roles (and aggregate `all`) provide
 `python3` on `PATH` with the Linux process primitives used to supervise
-gateway administration, cache commands and cephfs-mirror admin-socket reads.
+kernel owner commands, gateway administration, cache commands and cephfs-mirror admin-socket reads.
 The quick checker starts a child in its own process group, observes its exit
 with `waitid(..., WNOWAIT)` and checks group access before reaping it.
 Retaining the child through this sequence lets the supervisor stop its own
 process group without signaling a recycled PID.
+
+### Kernel client userspace
+
+The Go fixtures can run a privileged helper using `client` or `all`.
+Both images must supply the userspace entry points even when the test uses only ordinary clients.
+
+- The helper maps an image with `rbd device map`. Cleanup and recovery remove the mapping through the kernel RBD bus (`remove_single_major` or `remove`).
+- Python `ctypes.CDLL(None, use_errno=True)` must resolve `setns` for namespace entry, `sethostname` for the CephFS client, and `mount` and `umount2` for mounting and release.
+
+The [quick check](TEST_SCENARIOS.md#quick-checks) reads command help and looks up these symbols without calling them.
+The engine supplies the kernel drivers. For a fresh ext4 volume the caller supplies a separate formatter image with `mkfs.ext4`.
+See [runtime controls](RUNTIME_CONTROLS.md#runtime-controls-by-operation) for each container's access.
 
 ## Where each component is used
 
