@@ -19,6 +19,7 @@ import uuid
 
 
 import contract
+from probe import runtime_script
 import ceph_license
 
 ROLES = contract.ROLES + ("all",)
@@ -219,7 +220,7 @@ def probe_source_mgr_modules(image, platform, modules, log):
                "--add-host=ceph-image-check:127.0.0.1", "--platform", platform,
                "--entrypoint=/bin/sh", image, "-s", "--", "mgr-modules", *modules]
     try:
-        result = subprocess.run(command, input=(PROJECT / "image" / "check-runtime.sh").read_text(),
+        result = subprocess.run(command, input=runtime_script(),
                                 capture_output=True, text=True, errors="backslashreplace", timeout=1800)
     except subprocess.TimeoutExpired as error:
         subprocess.run(["docker", "rm", "--force", container], capture_output=True)
@@ -358,10 +359,12 @@ def arguments(argv=None):
     return args
 
 
-def check_command(tags, level, output, modules=()):
+def check_command(tags, level, output, modules=(), platform=None):
     """image/check.py invocation for the built roles and all image, requiring
     the checked MGR module inventory of the mgr-modules image."""
     command = [sys.executable, str(PROJECT / "image" / "check.py"), "--output-dir", str(output)]
+    if platform:
+        command += ["--platform", platform]
     for role in tags:
         command += ["--image", role + "=" + tags[role]]
     for module in modules:

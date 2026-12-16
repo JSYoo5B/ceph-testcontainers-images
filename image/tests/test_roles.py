@@ -73,7 +73,7 @@ class VersionDiagnosticsTests(unittest.TestCase):
         import subprocess
         import tempfile
         script = (check.HERE/'check-runtime.sh').read_text()
-        function = script[script.index('version() {'):script.index('# pgrep -f')]
+        function = script[script.index('version() {'):script.index('# The Go kernel')]
         with tempfile.TemporaryDirectory() as folder:
             binary = Path(folder)/'ceph'
             binary.write_text('#!/bin/sh\necho "SyntaxWarning: dependency diagnostic"\necho "ceph version 19.2.4 (abcdef) squid (stable)"\n')

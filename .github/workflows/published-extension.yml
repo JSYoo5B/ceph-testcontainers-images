@@ -75,7 +75,7 @@ jobs:
             done
           done
           selectors=()
-          for profile in $(make --no-print-directory extension-selectors); do
+          for profile in $(make --no-print-directory netem-selectors); do
             selectors+=(--selector "$profile")
           done
           echo "$PUBLISHED_IMAGES" > "$RUNNER_TEMP/published-extension-digests.json"

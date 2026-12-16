@@ -19,6 +19,9 @@ import sys
 
 import releases
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "roles"))
+import build as role_build
+
 INELIGIBLE = 3
 LOADER = '/lib64/ld-linux-x86-64.so.2'
 
@@ -55,13 +58,10 @@ def checked_mgr_modules(output):
     """The MGR modules the requirement check of the built mgr-modules image
     must require, from its plan: every packaged module except those that
     cannot run in the source image either."""
-    role = json.loads((output/'build'/'plan.json').read_text())['roles'].get('mgr-modules', {})
-    modules, cannot = role.get('mgr_modules'), role.get('mgr_modules_source_cannot_run')
-    if not modules or not isinstance(cannot, dict) or not set(cannot) <= set(modules):
-        raise RuntimeError('The build recorded no mgr-modules inventory')
-    checked = [module for module in modules if module not in cannot]
+    plan = json.loads((output/'build'/'plan.json').read_text())
+    checked = role_build.checked_mgr_modules(plan, "mgr-modules")
     if not checked:
-        raise RuntimeError('No packaged MGR module can run in the source image')
+        raise RuntimeError("The build recorded no usable mgr-modules inventory")
     return checked
 
 
@@ -75,10 +75,9 @@ def commands(release, variant, architecture, scope, output, modules=()):
         return [build], {}
     roles = releases.roles(variant)
     tags = {role: f'ceph-testcontainers:{variant}-{release}-{role}' for role in roles}
-    images = [item for role, reference in tags.items() for item in ('--image', role+'='+reference)]
-    requested = [item for module in modules for item in ('--mgr-module', module)]
-    quick = [sys.executable, 'image/check.py', '--platform', 'linux/'+architecture,
-             '--output-dir', str(output/'quick')] + images + requested
+    # Run the build's check once, with the report path consumed by stage.
+    build.append("ROLE_CHECK=none")
+    quick = role_build.check_command(tags, "quick", output/"quick", modules, "linux/"+architecture)
     baseline = [item for role in releases.ROLES for item in ('--image', role+'='+tags[role])]
     functional = {
         'full': [sys.executable, 'image/check.py', '--full', '--output-dir', str(output/'full')] + baseline,

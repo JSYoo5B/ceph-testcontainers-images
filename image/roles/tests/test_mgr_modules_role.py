@@ -196,7 +196,7 @@ class SourceProbeTests(unittest.TestCase):
         self.assertEqual(command[command.index("--entrypoint=/bin/sh") + 1:],
                          ["source@sha256:pinned", "-s", "--", "mgr-modules", "dashboard", "influx", "volumes"])
         self.assertIn("--network=none", command)
-        self.assertEqual(options["input"], (build.PROJECT / "image" / "check-runtime.sh").read_text())
+        self.assertEqual(options["input"], build.runtime_script())
         self.assertEqual(self.probe(probe_output(cannot={}, runs=("dashboard", "influx", "volumes")), 0)[0], {})
 
     def test_only_a_completed_refusal_exempts_a_module(self):

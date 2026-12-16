@@ -25,6 +25,10 @@ jobs:
         with:
           python-version: '3.9'
       - run: make base-check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s image/tests -p test_mgr_modules.py -v
 
   netem-extension:
     strategy:
@@ -58,7 +62,7 @@ jobs:
       - name: Build the helper
         env:
           BUILD_CACHE_REF: ghcr.io/jsyoo5b/ceph-testcontainers-images:buildcache-netem-${{ matrix.architecture }}
-        run: make extension-images PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
+        run: make netem-image PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
       - name: Check the contract, the kernel, a delay, the selectors, the rate and the packet faults in Ceph targets
         run: |
           targets=()
@@ -70,7 +74,7 @@ jobs:
             done
           done
           selectors=()
-          for profile in $(make --no-print-directory extension-selectors); do
+          for profile in $(make --no-print-directory netem-selectors); do
             selectors+=(--selector "$profile")
           done
           python3 image/extension_check.py --extension netem --image ceph-check:extension-netem \
@@ -138,7 +142,7 @@ jobs:
         env:
           BUILD_CACHE_REF: ghcr.io/jsyoo5b/ceph-testcontainers-images:buildcache-netem-${{ matrix.architecture }}
           BUILD_CACHE_WRITE: 'true'
-        run: make extension-images PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
+        run: make netem-image PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
 
   stage-extension:
     # Uploads the helper image that the netem-extension job built and

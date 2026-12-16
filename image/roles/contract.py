@@ -25,7 +25,10 @@ OPTIONAL_EXECUTABLES = {"client": {"ceph-dencoder"}, "mgr-modules": {"cephadm"}}
 # shell basics every role keeps. The Go library's RBD immutable object cache
 # lease runs these in the rbd-aux client container; check-runtime.sh lists the
 # same set (cache_utilities) and checks the forms the lease uses.
-UTILITIES = {"rbd-aux": {"flock", "realpath", "stat", "sha256sum", "readlink", "ln", "mv", "dirname",
+UTILITIES = {
+    "essential": {"grep", "tr", "ls", "mv", "stat", "readlink"},
+    "rgw": {"mv", "readlink"},
+    "rbd-aux": {"flock", "realpath", "stat", "sha256sum", "readlink", "ln", "mv", "dirname",
                          "cut", "head", "tail", "touch", "rmdir", "ls", "tr", "find", "grep"}}
 # Files that only one Ceph executable reads stay with that executable. The
 # ceph-common payload of ceph-post-file includes the SSH identity (a private

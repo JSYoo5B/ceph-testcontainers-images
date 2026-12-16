@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class RegistryCacheTests(unittest.TestCase):
-    def run_make(self, target, reference="", write="false", platform="linux/amd64", fail_role="", release="20.2.4"):
+    def run_make(self, target, reference="", write="false", platform="linux/amd64", fail_role="", release="20.2.4", role_check=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             python = directory / "python3"
@@ -37,6 +37,7 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
                        BUILD_COMMANDS=str(log), ROLE_BUILDS=str(builds), FAIL_ROLE=fail_role)
             result = subprocess.run([
                 "make", "--no-print-directory", "-s", target,
+                *([] if role_check is None else ["ROLE_CHECK=" + role_check]),
                 "CEPH_RELEASE=" + release, "PLATFORM=" + platform, "IMAGE_REPOSITORY=cache-test",
                 "BUILD_CACHE_REF=" + reference, "BUILD_CACHE_WRITE=" + write,
             ], cwd=ROOT, env=env, text=True, capture_output=True)
@@ -44,11 +45,21 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
             self.role_builds = [json.loads(line) for line in builds.read_text().splitlines()] if builds.exists() else []
             return result, commands
 
+    def test_full_ci_owns_the_single_quick_report(self):
+        for level in (None, "none"):
+            result, _ = self.run_make("role-images", role_check=level)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            command, = self.role_builds
+            if level is None:
+                self.assertEqual(command[command.index("--check") + 1], "quick")
+            else:
+                self.assertNotIn("--check", command)
+
     def cache_options(self, command):
         return [arg for arg in command if arg.startswith(("--cache-from=", "--cache-to="))]
 
     def test_no_registry_access_without_an_opt_in_reference(self):
-        for target in ("debian-images", "ubuntu-images", "extension-images"):
+        for target in ("debian-images", "ubuntu-images", "netem-image"):
             with self.subTest(target=target):
                 result, commands = self.run_make(target)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -116,7 +127,7 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
         for write in ("false", "true"):
             with self.subTest(write=write):
                 reference = "registry.example/cache:buildcache-netem-amd64"
-                result, commands = self.run_make("extension-images", reference, write)
+                result, commands = self.run_make("netem-image", reference, write)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(len(commands), 1)
                 expected = ["--cache-from=type=registry,ref=" + reference]

@@ -77,7 +77,7 @@ class ImageCommandTests(unittest.TestCase):
         self.assertEqual((len(quick),none),(1,{}))
         # The full scope gates on the build and the image requirement check.
         self.assertEqual(len(gate),2)
-        self.assertEqual(gate[0],quick[0])
+        self.assertEqual(gate[0], quick[0] + ["ROLE_CHECK=none"])
         self.assertNotIn('--full',gate[1])
         self.assertIn('linux/amd64',gate[1])
         self.assertIn(str(Path('output')/'quick'),gate[1])
