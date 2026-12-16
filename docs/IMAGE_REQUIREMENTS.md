@@ -59,9 +59,10 @@ map tools. The cache daemon, parent-cache plugin and consuming librbd stay
 together in rbd-aux. RGW administration belongs to rgw; CephFS daemons and
 mirror runtime belong to cephfs. No optional role falls back to essential.
 
-The `client`, `rgw`, `rbd-aux` and `cephfs` roles (and aggregate `all`) provide
+The `essential`, `client`, `rgw`, `rbd-aux` and `cephfs` roles (and aggregate `all`) provide
 `python3` on `PATH` with the Linux process primitives used to supervise
-kernel owner commands, gateway administration, cache commands and cephfs-mirror admin-socket reads.
+control commands, kernel owner commands, gateway administration, cache commands and cephfs-mirror admin-socket reads.
+Control HTTP and TLS probes also import `urllib.request` and `ssl` on essential.
 The quick checker starts a child in its own process group, observes its exit
 with `waitid(..., WNOWAIT)` and checks group access before reaping it.
 Retaining the child through this sequence lets the supervisor stop its own
@@ -86,9 +87,11 @@ The table lists what a testcontainers module does with each component. Rows mark
 | Component | Role | Used for |
 | --- | --- | --- |
 | `sh`, `mkdir`, `cp`, `cat`, `rm`, `awk` | common | Bootstrap scripts that write configuration, keyrings and daemon data |
-| `hostname -i` | `essential` | MON bootstrap and MON join read the container address for the monmap |
+| `hostname -i` | common | MON bootstrap and MON join read the container address for the monmap |
 | `test` | common | File and readiness checks executed directly in a running container |
-| `sleep infinity` | `essential` | Entrypoint of client, CLI and tools containers that stay idle while commands are executed in them |
+| `sleep infinity` | common | Entrypoint of client, CLI and tools containers that stay idle while commands are executed in them |
+| `grep`, `tr`, `ls -A`, `mv`, `stat -L -c`, `readlink` | `essential` | MON cipher detection and configuration, OSD device checks and control socket identity |
+| `ceph-conf` | common | Configuration lookup, including `plugin_dir` for the parent cache on rbd-aux and all |
 | `ceph-mon`, `monmaptool` | `essential` | Creating the initial monmap, starting MONs and adding or replacing MONs |
 | `ceph-authtool` | `essential` | Generating and reading the admin, daemon and client keyrings |
 | `ceph-mgr` | `essential` | Active and standby MGRs, health and placement group readiness |
@@ -101,7 +104,6 @@ The table lists what a testcontainers module does with each component. Rows mark
 | `curl` | Optional metadata comparison in the zone's setup image (default `rgw`) | Supervised GET requests to the RGW multisite metadata master's admin log endpoint. This path requires curl; the role's baseline quick check does not qualify it, and the library retains its existing combined-status fallback when the tool is absent. A caller-selected setup image can supply it. |
 | `ceph-immutable-object-cache`, librbd `parent_cache` plugin | `rbd-aux` | The RBD immutable object cache: the daemon runs in a client container and caches parent-image objects of clones for librbd clients there that enable `rbd_parent_cache_enabled` |
 | util-linux `flock`, Python `ctypes` reaching libc `renameat2`, and `realpath`, `stat`, `sha256sum`, `readlink`, `ln`, `mv`, `dirname`, `cut`, `head`, `tail`, `touch`, `rmdir`, `ls`, `tr`, `find`, `grep` | `rbd-aux` | The Go library's immutable object cache lease, a shell state machine in that client container: `flock -E 75 -w 1 -x` on a read-only directory descriptor serializes its mutations, `RENAME_NOREPLACE` hands off names and directories, and it uses the GNU forms `realpath -m`, `stat -c %d:%i:%w:%f`, `find -printf`, `ln -T`/`ln -sT` (refusing an existing directory as well as a file), `mv -nT` and fractional `sleep`. The library itself probes `RENAME_NOREPLACE` on the cache filesystem at start |
-| `pgrep` | `essential/client/rbd-aux` | Process inspection in the control container: `pgrep -f` finds a running command by its command line, for example to confirm that a canceled `ceph` command no longer runs |
 | MGR always-on modules | `essential` | Required for `HEALTH_OK`; a missing module or dependency raises a health error |
 | MGR `volumes` | `essential` | CephFS filesystems, subvolumes, snapshots, clones, data pools and quiesce |
 | MGR `rbd_support` with Python `rbd` | `essential` | RBD background tasks and mirror snapshot schedules |
@@ -118,7 +120,7 @@ The table lists what a testcontainers module does with each component. Rows mark
 | OSD `hello` and `lock` object classes | `essential` | Built-in class requests and striper locking, with each class’s runtime dependencies |
 | `radosgw` | `rgw` | RGW gateways for S3, Swift and STS |
 | `radosgw-admin` | `rgw` | RGW users, keys, buckets and placement created from the gateway container |
-| `readlink` | `rgw` | Confirming that the gateway owns the listening socket on host networks and TLS listeners |
+| `mv -f`, `readlink` | `rgw` | Replacing TLS files and confirming that the gateway owns the listening socket on host networks and TLS listeners |
 | `ceph-mds` | `cephfs` | Active, standby and standby-replay MDS daemons |
 | `cephfs-journal-tool` | `cephfs` | Offline MDS journal inspection, export and header backup, run from a cephfs container against a stopped or failed filesystem |
 | `cephfs-data-scan`, `cephfs-table-tool` | `cephfs` | Metadata reconstruction from data-pool objects and MDS table inspection/reset, with live RADOS and caller-prepared filesystem/MDS state |
@@ -183,7 +185,13 @@ and loading. Functional checks exercise real cluster operations. Missing
 requirements fail validation; file presence or a successful `--version`
 does not establish functional compatibility.
 
-Publication is gated by the quick check alone. The requirements are the
+Netem and capture require functional checks in addition to their quick checks.
+Clock, blockio and insmoder require quick checks. Netem and clock use each
+published release's official and essential images, so an unavailable essential
+tag can block those helpers. Capture uses official images. Blockio and
+insmoder need no target.
+
+The quick check alone gates role image publication. The requirements are the
 commands, daemons and libraries that ceph-testcontainers-go uses, so an image
 that lacks one cannot serve its role at all and is not published. Whether a
 provided command or daemon works without defects is a separate question: the
