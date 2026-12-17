@@ -1189,7 +1189,7 @@ class CapturePublicationTests(unittest.TestCase):
 
     def test_the_capture_job_publishes_only_from_a_manual_run_on_the_default_branch(self):
         workflow = (WORKFLOWS / "test.yml").read_text()
-        job = section(workflow, "  capture-extension:", "  stage-capture-extension:")
+        job = section(workflow, "  capture-extension:", "  publish-capture:")
         self.assertIn("make extension-test", job)
         self.assertIn("make capture-image", job)
         self.assertIn("--extension capture", job)
@@ -1206,10 +1206,13 @@ class CapturePublicationTests(unittest.TestCase):
         # The image and report are kept only after this job's own check.
         self.assertLess(job.index("--functional"), job.index("docker save"))
         self.assertIn('cp "$RUNNER_TEMP/capture/extension-report.json" "$RUNNER_TEMP/capture-tested/report/"', kept)
-        stage = section(workflow, "  stage-capture-extension:", "  clock-probe-extension:")
-        self.assertIn("if: " + PUBLISH_GATE + "\n", stage)
-        self.assertIn("packages: write", stage)
-        self.assertIn("needs: capture-extension\n", stage)
+        caller = section(workflow, "  publish-capture:", "  clock-probe-extension:")
+        self.assertIn("if: " + PUBLISH_GATE + "\n", caller)
+        self.assertIn("packages: write", caller)
+        self.assertIn("needs: capture-extension\n", caller)
+        self.assertIn("helper: capture\n", caller)
+        shared = (WORKFLOWS / "publish-helper.yml").read_text().replace("${{ inputs.helper }}", "capture")
+        stage = section(shared, "  stage-extension:", "  promote-extension:")
         self.assertNotIn("make ", stage)
         upload = next(step for step in stage.split("      - ") if "publish.py stage-extension" in step)
         self.assertLess(stage.index("authorize.py require --scope publication"), stage.index("docker/login-action"))
@@ -1219,7 +1222,7 @@ class CapturePublicationTests(unittest.TestCase):
         self.assertIn("name: extension-candidate-capture-${{ matrix.architecture }}", stage)
 
     def test_raw_captures_are_refused_before_any_artifact_upload(self):
-        job = section((WORKFLOWS / "test.yml").read_text(), "  capture-extension:", "  promote-extension:")
+        job = section((WORKFLOWS / "test.yml").read_text(), "  capture-extension:", "  publish-capture:")
         published = section((WORKFLOWS / "published-extension.yml").read_text(), "  published-capture-extension:",
                             "  published-blockio-extension:")
         for name, steps, directory in ((("test.yml", job.split("      - "), "$RUNNER_TEMP/capture/")),
@@ -1245,21 +1248,15 @@ class CapturePublicationTests(unittest.TestCase):
         self.assertTrue(step_eligible("always()", "raw-captures", "failure", job_failed=True))
 
     def test_promotion_takes_only_both_capture_candidates_and_checks_the_published_digests(self):
-        workflow = (WORKFLOWS / "test.yml").read_text()
-        promote = section(workflow, "  promote-capture-extension:", "  verify-published-capture-extension:")
-        self.assertIn("if: " + PUBLISH_GATE + "\n", promote)
-        self.assertIn("needs: stage-capture-extension\n", promote)
+        workflow = (WORKFLOWS / "publish-helper.yml").read_text().replace("${{ inputs.helper }}", "capture")
+        promote = section(workflow, "  promote-extension:", "  verify-published-extension:")
+        self.assertIn("needs: stage-extension\n", promote)
         self.assertIn("pattern: extension-candidate-capture-*\n", promote)
         self.assertIn("promote-extension --extension capture", promote)
-        verify = section(workflow, "  verify-published-capture-extension:", "  promote-blockio-extension:")
-        self.assertIn("if: " + PUBLISH_GATE + "\n", verify)
-        self.assertIn("needs: promote-capture-extension\n", verify)
+        verify = section(workflow, "  verify-published-extension:", "  distribute-extension:")
+        self.assertIn("needs: promote-extension\n", verify)
         self.assertIn("extension: capture\n", verify)
-        self.assertIn("images: ${{ needs.promote-capture-extension.outputs.images }}", verify)
-        # netem's promotion no longer picks up the capture candidates.
-        netem = section(workflow, "  promote-extension:", "  verify-published-extension:")
-        self.assertIn("pattern: extension-candidate-netem-*\n", netem)
-        self.assertIn("promote-extension --extension netem", netem)
+        self.assertIn("images: ${{ needs.promote-extension.outputs.images }}", verify)
 
     def test_the_published_capture_helper_is_checked_by_digest_as_in_ci(self):
         published = (WORKFLOWS / "published-extension.yml").read_text()

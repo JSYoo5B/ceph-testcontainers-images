@@ -4,11 +4,11 @@ Each role supplies the following runtime capabilities.
 
 | Role | Required capability |
 | --- | --- |
-| essential | MON, MGR, OSD and offline store tools `ceph-bluestore-tool`, `ceph-objectstore-tool`, `ceph-kvstore-tool` and `ceph-monstore-tool`; ceph CLI, keyring/monmap bootstrap, process inspection, release always-on MGR modules and volumes/rbd_support/mirroring/snap_schedule with dependencies; BlueStore, rbd/rgw/cephfs/hello/lock classes, compressor and erasure-code plugins |
-| client | ceph/rados/rbd and offline CRUSH/OSD map diagnostics (`crushtool`, `osdmaptool`); Python rados/rbd/cephfs, ceph_argparse/ceph_daemon; libradosstriper, librbd LUKS1/LUKS2, libcryptsetup and cryptsetup executable; command/process utilities and [kernel client userspace](IMAGE_REQUIREMENTS.md#kernel-client-userspace) |
+| essential | MON, MGR, OSD and offline store tools `ceph-bluestore-tool`, `ceph-objectstore-tool`, `ceph-kvstore-tool` and `ceph-monstore-tool`; ceph CLI, keyring/monmap bootstrap, Python command supervision, release always-on MGR modules and volumes/rbd_support/mirroring/snap_schedule with dependencies; BlueStore, rbd/rgw/cephfs/hello/lock classes, compressor and erasure-code plugins |
+| client | ceph/rados/rbd and offline CRUSH/OSD map diagnostics (`crushtool`, `osdmaptool`); Python rados/rbd/cephfs, ceph_argparse/ceph_daemon; libradosstriper, librbd LUKS1/LUKS2, libcryptsetup and cryptsetup executable; Python command supervision and [kernel client userspace](IMAGE_REQUIREMENTS.md#kernel-client-userspace) |
 | cephfs | MDS, cephfs-mirror and recovery tools `cephfs-journal-tool`, `cephfs-data-scan` and `cephfs-table-tool`, their libraries, local ceph CLI and Python process supervision for cephfs-mirror admin-socket reads |
 | rbd-aux | rbd-mirror and cache-capable client runtime: rados/rbd CLI/bindings, ceph-immutable-object-cache and the librbd parent_cache plugin, local ceph CLI and Python process supervision for cache operations |
-| rgw | RGW Beast/TLS, radosgw-admin and readlink; ceph/Python runtime for independently invoked per-zone setup containers, and Python process supervision for gateway-local administration |
+| rgw | RGW Beast/TLS, radosgw-admin, mv and readlink; ceph/Python runtime for independently invoked per-zone setup containers, and Python process supervision for gateway-local administration |
 | all | Union of the five responsibilities |
 | mgr-modules | Optional replacement MGR process image: the baseline MGR of essential plus additional MGR modules; see [The mgr-modules role](#the-mgr-modules-role) |
 
@@ -318,27 +318,27 @@ images that passed the requirement check.
 
 ## Requirements and validation
 
-R01–R32 refer in order to IMAGE_REQUIREMENTS.md's component-use table.
+Components follow the [runtime requirements](IMAGE_REQUIREMENTS.md) by name.
 
 | Requirements | Quick-check role | Functional coverage |
 | --- | --- | --- |
-| R01–R04 common/bootstrap utilities | Every role | Bootstrap and cleanup in every selected scenario |
-| R05–R08 MON/MGR/bootstrap/core CLI | essential; local CLI subset in each relevant role | cluster-lifecycle; consumer MON/MGR topology and auth tests |
-| R09 RADOS/striper | client; OSD lock in essential | rados-striper and actual lock/shard proofs |
-| R10 RBD | client; OSD class in essential | rbd, rbd-backup |
-| R11 native encryption/class clients | client; OSD hello/lock in essential | rbd-encryption, rados-object-class |
-| R12 CephFS clients | client | cephfs; consumer pin/clone metadata tests |
-| R13 Python probes | Actual probe runtime | HTTP/S3 and native client probes |
-| R14 parent cache | rbd-aux, effective plugin directory without MGR | Consumer native cache/lease tests; quick loading alone is insufficient |
-| R15 immutable cache lease tools | rbd-aux: tool presence and the forms the lease uses | Consumer native immutable cache lease tests |
-| R16 process inspection | essential/client; other runtime only where required | Native command cancellation and process-observer tests |
-| R17–R21 MGR modules | essential; mgr-modules with its requested modules | HEALTH_OK, volumes/tasks/mirroring; the mgr-modules topology; consumer scheduling/quiesce tests |
-| R22 RBD mirror | rbd-aux; setup in client | rbd-snapshot-mirror; consumer journal/failover/later-daemon tests |
-| R23 CephFS mirror | cephfs; MGR module in essential | cephfs-snapshot-mirror; consumer peer/MGR topology tests |
-| R24 RGW multisite administration | rgw setup runtime | rgw-multisite, independently with no generic client image |
-| R25–R27 OSD/classes/plugins and BlueStore tool | essential | cluster-lifecycle, hello/lock; consumer compressor/EC operations |
-| R28–R30 RGW/admin/listeners | rgw | rgw-s3; consumer TLS/Swift/STS/admin/host-listener tests |
-| R31–R32 MDS and journal tool | cephfs | cephfs; consumer standby/replacement/failover tests |
+| Common utilities and ceph-conf | Every role | Bootstrap and cleanup in every selected scenario |
+| MON/MGR, bootstrap utilities and core CLI | essential; local CLI subset in each relevant role | cluster-lifecycle; consumer MON/MGR topology and auth tests |
+| RADOS/striper | client; OSD lock in essential | rados-striper and actual lock/shard proofs |
+| RBD | client; OSD class in essential | rbd, rbd-backup |
+| native encryption/class clients | client; OSD hello/lock in essential | rbd-encryption, rados-object-class |
+| CephFS clients | client | cephfs; consumer pin/clone metadata tests |
+| Python probes | Actual probe runtime | HTTP/S3 and native client probes |
+| Optional curl | Selected zone setup image when requested | RGW multisite metadata comparison |
+| Parent cache | rbd-aux, effective plugin directory without MGR | Consumer native cache/lease tests; quick loading alone is insufficient |
+| immutable cache lease tools | rbd-aux: tool presence and the forms the lease uses | Consumer native immutable cache lease tests |
+| MGR modules | essential; mgr-modules with its requested modules | HEALTH_OK, volumes/tasks/mirroring; the mgr-modules topology; consumer scheduling/quiesce tests |
+| RBD mirror | rbd-aux; setup in client | rbd-snapshot-mirror; consumer journal/failover/later-daemon tests |
+| CephFS mirror | cephfs; MGR module in essential | cephfs-snapshot-mirror; consumer peer/MGR topology tests |
+| RGW multisite administration | rgw setup runtime | rgw-multisite, independently with no generic client image |
+| OSD, classes, plugins and offline store tools | essential | cluster-lifecycle, hello/lock; consumer compressor/EC operations |
+| RGW/admin/listeners | rgw | rgw-s3; consumer TLS/Swift/STS/admin/host-listener tests |
+| MDS, journal, data scan and table tools | cephfs | cephfs; consumer standby/replacement/failover tests |
 
 With `--full`, a supplied mgr-modules image adds the `mgr-modules` topology:
 the mixed roles with every MGR started from mgr-modules. `--topology` selects

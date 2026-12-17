@@ -25,6 +25,10 @@ jobs:
         with:
           python-version: '3.9'
       - run: make base-check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s image/tests -p test_mgr_modules.py -v
 
   netem-extension:
     strategy:
@@ -58,7 +62,7 @@ jobs:
       - name: Build the helper
         env:
           BUILD_CACHE_REF: ghcr.io/jsyoo5b/ceph-testcontainers-images:buildcache-netem-${{ matrix.architecture }}
-        run: make extension-images PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
+        run: make netem-image PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
       - name: Check the contract, the kernel, a delay, the selectors, the rate and the packet faults in Ceph targets
         run: |
           targets=()
@@ -70,7 +74,7 @@ jobs:
             done
           done
           selectors=()
-          for profile in $(make --no-print-directory extension-selectors); do
+          for profile in $(make --no-print-directory netem-selectors); do
             selectors+=(--selector "$profile")
           done
           python3 image/extension_check.py --extension netem --image ceph-check:extension-netem \
@@ -138,67 +142,22 @@ jobs:
         env:
           BUILD_CACHE_REF: ghcr.io/jsyoo5b/ceph-testcontainers-images:buildcache-netem-${{ matrix.architecture }}
           BUILD_CACHE_WRITE: 'true'
-        run: make extension-images PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
+        run: make netem-image PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
 
-  stage-extension:
-    # Uploads the helper image that the netem-extension job built and
-    # checked, loaded from its artifact, under a candidate tag. Only the
-    # owner's publication from the default branch runs this job, which
-    # holds a writable package token (docs/CI_ACCESS.md).
+  publish-netem:
     if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: netem-extension
     permissions:
+      actions: read
       contents: read
       packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        architecture: [amd64, arm64]
-        include:
-          - architecture: amd64
-            runner: ubuntu-24.04
-          - architecture: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          name: extension-tested-netem-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/tested
-      - name: Load the tested helper
-        run: docker load -i "$RUNNER_TEMP/tested/image.tar"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload the exact tested helper
-        run: |
-          python3 image/publish.py stage-extension --report "$RUNNER_TEMP/tested/report/extension-report.json" \
-            --extension netem --architecture ${{ matrix.architecture }} \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/candidate/extension-candidate.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: extension-candidate-netem-${{ matrix.architecture }}
-          retention-days: 30
-          path: ${{ runner.temp }}/candidate/extension-candidate.json
-          if-no-files-found: error
-      # A failed upload keeps its candidate record and push log.
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: extension-stage-netem-${{ matrix.architecture }}
-          retention-days: 14
-          overwrite: true
-          path: ${{ runner.temp }}/candidate/
-          if-no-files-found: warn
+    uses: ./.github/workflows/publish-helper.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    with:
+      helper: netem
+      promotion: extension-promotion
 
   capture-extension:
     # The packet-capture helper is built, checked quickly and functionally in
@@ -276,65 +235,20 @@ jobs:
           path: ${{ runner.temp }}/capture/
           if-no-files-found: warn
 
-  stage-capture-extension:
-    # Uploads the helper image that the capture-extension job built and
-    # checked, loaded from its artifact, under a candidate tag. Only the
-    # owner's publication from the default branch runs this job, which
-    # holds a writable package token (docs/CI_ACCESS.md).
+  publish-capture:
     if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: capture-extension
     permissions:
+      actions: read
       contents: read
       packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        architecture: [amd64, arm64]
-        include:
-          - architecture: amd64
-            runner: ubuntu-24.04
-          - architecture: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          name: extension-tested-capture-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/tested
-      - name: Load the tested helper
-        run: docker load -i "$RUNNER_TEMP/tested/image.tar"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload the exact tested helper
-        run: |
-          python3 image/publish.py stage-extension --report "$RUNNER_TEMP/tested/report/extension-report.json" \
-            --extension capture --architecture ${{ matrix.architecture }} \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/candidate/extension-candidate.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: extension-candidate-capture-${{ matrix.architecture }}
-          retention-days: 30
-          path: ${{ runner.temp }}/candidate/extension-candidate.json
-          if-no-files-found: error
-      # A failed upload keeps its candidate record and push log.
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: extension-stage-capture-${{ matrix.architecture }}
-          retention-days: 14
-          overwrite: true
-          path: ${{ runner.temp }}/candidate/
-          if-no-files-found: warn
+    uses: ./.github/workflows/publish-helper.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    with:
+      helper: capture
+      promotion: extension-capture-promotion
 
   clock-probe-extension:
     # The clock-probe helper is a retained research helper with a quick check
@@ -437,65 +351,20 @@ jobs:
           path: ${{ runner.temp }}/blockio/
           if-no-files-found: warn
 
-  stage-blockio-extension:
-    # Uploads the helper image that the blockio-extension job built and
-    # checked, loaded from its artifact, under a candidate tag. Only the
-    # owner's publication from the default branch runs this job, which
-    # holds a writable package token (docs/CI_ACCESS.md).
+  publish-blockio:
     if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: blockio-extension
     permissions:
+      actions: read
       contents: read
       packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        architecture: [amd64, arm64]
-        include:
-          - architecture: amd64
-            runner: ubuntu-24.04
-          - architecture: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          name: extension-tested-blockio-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/tested
-      - name: Load the tested helper
-        run: docker load -i "$RUNNER_TEMP/tested/image.tar"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload the exact tested helper
-        run: |
-          python3 image/publish.py stage-extension --report "$RUNNER_TEMP/tested/report/extension-report.json" \
-            --extension blockio --architecture ${{ matrix.architecture }} \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/candidate/extension-candidate.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: extension-candidate-blockio-${{ matrix.architecture }}
-          retention-days: 30
-          path: ${{ runner.temp }}/candidate/extension-candidate.json
-          if-no-files-found: error
-      # A failed upload keeps its candidate record and push log.
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: extension-stage-blockio-${{ matrix.architecture }}
-          retention-days: 14
-          overwrite: true
-          path: ${{ runner.temp }}/candidate/
-          if-no-files-found: warn
+    uses: ./.github/workflows/publish-helper.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    with:
+      helper: blockio
+      promotion: extension-blockio-promotion
 
   clock-extension:
     # The clock helper is built and quick-checked on both architectures: its
@@ -571,335 +440,20 @@ jobs:
           path: ${{ runner.temp }}/clock/
           if-no-files-found: warn
 
-  stage-clock-extension:
-    # Uploads the helper image that the clock-extension job built and
-    # checked, loaded from its artifact, under a candidate tag. Only the
-    # owner's publication from the default branch runs this job, which
-    # holds a writable package token (docs/CI_ACCESS.md).
+  publish-clock:
     if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: clock-extension
     permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        architecture: [amd64, arm64]
-        include:
-          - architecture: amd64
-            runner: ubuntu-24.04
-          - architecture: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          name: extension-tested-clock-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/tested
-      - name: Load the tested helper
-        run: docker load -i "$RUNNER_TEMP/tested/image.tar"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload the exact tested helper
-        run: |
-          python3 image/publish.py stage-extension --report "$RUNNER_TEMP/tested/report/extension-report.json" \
-            --extension clock --architecture ${{ matrix.architecture }} \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/candidate/extension-candidate.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: extension-candidate-clock-${{ matrix.architecture }}
-          retention-days: 30
-          path: ${{ runner.temp }}/candidate/extension-candidate.json
-          if-no-files-found: error
-      # A failed upload keeps its candidate record and push log.
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: extension-stage-clock-${{ matrix.architecture }}
-          retention-days: 14
-          overwrite: true
-          path: ${{ runner.temp }}/candidate/
-          if-no-files-found: warn
-
-  promote-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: stage-extension
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      images: ${{ steps.promote.outputs.images }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: extension-candidate-netem-*
-          path: ${{ runner.temp }}/extension-candidates
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Overwrite the helper tags with the tested digests
-        id: promote
-        run: |
-          python3 image/publish.py promote-extension --extension netem --candidates "$RUNNER_TEMP/extension-candidates" \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/extension-promotion/promotion.json" --github-output "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: extension-promotion
-          retention-days: 30
-          path: ${{ runner.temp }}/extension-promotion/
-          if-no-files-found: warn
-
-  verify-published-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-extension
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/published-extension.yml
-    with:
-      extension: netem
-      images: ${{ needs.promote-extension.outputs.images }}
-
-  distribute-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-extension
-    permissions:
       actions: read
       contents: read
       packages: write
-    uses: ./.github/workflows/distribute.yml
+    uses: ./.github/workflows/publish-helper.yml
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
-      artifact: extension-promotion
-      subject: netem
-      lock: netem
-
-  promote-capture-extension:
-    # Both architectures' capture jobs must have passed and uploaded their own
-    # tested helper; a failed platform uploads nothing and blocks promotion.
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: stage-capture-extension
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      images: ${{ steps.promote.outputs.images }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: extension-candidate-capture-*
-          path: ${{ runner.temp }}/capture-candidates
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Overwrite the helper tags with the tested digests
-        id: promote
-        run: |
-          python3 image/publish.py promote-extension --extension capture --candidates "$RUNNER_TEMP/capture-candidates" \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/capture-promotion/promotion.json" --github-output "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: extension-capture-promotion
-          retention-days: 30
-          path: ${{ runner.temp }}/capture-promotion/
-          if-no-files-found: warn
-
-  verify-published-capture-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-capture-extension
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/published-extension.yml
-    with:
-      extension: capture
-      images: ${{ needs.promote-capture-extension.outputs.images }}
-
-  distribute-capture-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-capture-extension
-    permissions:
-      actions: read
-      contents: read
-      packages: write
-    uses: ./.github/workflows/distribute.yml
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-    with:
-      artifact: extension-capture-promotion
-      subject: capture
-      lock: capture
-
-  promote-blockio-extension:
-    # Both architectures' blockio jobs must have passed and uploaded their own
-    # tested helper; a failed platform uploads nothing and blocks promotion.
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: stage-blockio-extension
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      images: ${{ steps.promote.outputs.images }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: extension-candidate-blockio-*
-          path: ${{ runner.temp }}/blockio-candidates
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Overwrite the helper tags with the tested digests
-        id: promote
-        run: |
-          python3 image/publish.py promote-extension --extension blockio --candidates "$RUNNER_TEMP/blockio-candidates" \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/blockio-promotion/promotion.json" --github-output "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: extension-blockio-promotion
-          retention-days: 30
-          path: ${{ runner.temp }}/blockio-promotion/
-          if-no-files-found: warn
-
-  verify-published-blockio-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-blockio-extension
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/published-extension.yml
-    with:
-      extension: blockio
-      images: ${{ needs.promote-blockio-extension.outputs.images }}
-
-  distribute-blockio-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-blockio-extension
-    permissions:
-      actions: read
-      contents: read
-      packages: write
-    uses: ./.github/workflows/distribute.yml
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-    with:
-      artifact: extension-blockio-promotion
-      subject: blockio
-      lock: blockio
-
-  promote-clock-extension:
-    # Both architectures' clock jobs must have passed and uploaded their own
-    # tested helper; a failed platform uploads nothing and blocks promotion.
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: stage-clock-extension
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      images: ${{ steps.promote.outputs.images }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: extension-candidate-clock-*
-          path: ${{ runner.temp }}/clock-candidates
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Overwrite the helper tags with the tested digests
-        id: promote
-        run: |
-          python3 image/publish.py promote-extension --extension clock --candidates "$RUNNER_TEMP/clock-candidates" \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/clock-promotion/promotion.json" --github-output "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: extension-clock-promotion
-          retention-days: 30
-          path: ${{ runner.temp }}/clock-promotion/
-          if-no-files-found: warn
-
-  verify-published-clock-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-clock-extension
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/published-extension.yml
-    with:
-      extension: clock
-      images: ${{ needs.promote-clock-extension.outputs.images }}
-
-  distribute-clock-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-clock-extension
-    permissions:
-      actions: read
-      contents: read
-      packages: write
-    uses: ./.github/workflows/distribute.yml
-    secrets:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-    with:
-      artifact: extension-clock-promotion
-      subject: clock
-      lock: clock
+      helper: clock
+      promotion: extension-clock-promotion
 
   insmoder-extension:
     # The insmoder helper is built and quick-checked on both architectures; the
@@ -966,130 +520,17 @@ jobs:
           path: ${{ runner.temp }}/insmoder/
           if-no-files-found: warn
 
-  stage-insmoder-extension:
-    # Uploads the helper image that the insmoder-extension job built and
-    # checked, loaded from its artifact, under a candidate tag. Only the
-    # owner's publication from the default branch runs this job, which
-    # holds a writable package token (docs/CI_ACCESS.md).
+  publish-insmoder:
     if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     needs: insmoder-extension
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        architecture: [amd64, arm64]
-        include:
-          - architecture: amd64
-            runner: ubuntu-24.04
-          - architecture: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          name: extension-tested-insmoder-${{ matrix.architecture }}
-          path: ${{ runner.temp }}/tested
-      - name: Load the tested helper
-        run: docker load -i "$RUNNER_TEMP/tested/image.tar"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload the exact tested helper
-        run: |
-          python3 image/publish.py stage-extension --report "$RUNNER_TEMP/tested/report/extension-report.json" \
-            --extension insmoder --architecture ${{ matrix.architecture }} \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/candidate/extension-candidate.json"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: extension-candidate-insmoder-${{ matrix.architecture }}
-          retention-days: 30
-          path: ${{ runner.temp }}/candidate/extension-candidate.json
-          if-no-files-found: error
-      # A failed upload keeps its candidate record and push log.
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: extension-stage-insmoder-${{ matrix.architecture }}
-          retention-days: 14
-          overwrite: true
-          path: ${{ runner.temp }}/candidate/
-          if-no-files-found: warn
-
-  promote-insmoder-extension:
-    # Both architectures' insmoder jobs must have passed and uploaded their own
-    # tested helper; a failed platform uploads nothing and blocks promotion.
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: stage-insmoder-extension
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      images: ${{ steps.promote.outputs.images }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: extension-candidate-insmoder-*
-          path: ${{ runner.temp }}/insmoder-candidates
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Overwrite the helper tags with the tested digests
-        id: promote
-        run: |
-          python3 image/publish.py promote-extension --extension insmoder --candidates "$RUNNER_TEMP/insmoder-candidates" \
-            --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --output "$RUNNER_TEMP/insmoder-promotion/promotion.json" --github-output "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: extension-insmoder-promotion
-          retention-days: 30
-          path: ${{ runner.temp }}/insmoder-promotion/
-          if-no-files-found: warn
-
-  verify-published-insmoder-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-insmoder-extension
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/published-extension.yml
-    with:
-      extension: insmoder
-      images: ${{ needs.promote-insmoder-extension.outputs.images }}
-
-  distribute-insmoder-extension:
-    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
-    needs: promote-insmoder-extension
     permissions:
       actions: read
       contents: read
       packages: write
-    uses: ./.github/workflows/distribute.yml
+    uses: ./.github/workflows/publish-helper.yml
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
     with:
-      artifact: extension-insmoder-promotion
-      subject: insmoder
-      lock: insmoder
+      helper: insmoder
+      promotion: extension-insmoder-promotion

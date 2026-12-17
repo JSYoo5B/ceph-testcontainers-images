@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE / "functional"))
 import suite  # noqa: E402
 sys.path.insert(0, str(HERE / "roles"))
 import contract
+from probe import runtime_script
 
 ROLES = contract.ROLES + tuple(contract.OPTIONAL_ROLES) + ("all",)
 # Functional topologies: the baseline roles, the aggregate image, and the
@@ -187,7 +188,7 @@ def probe_image(role, image, args, output):
              "--platform", image["platform"], "--entrypoint=/bin/sh", image["image_id"], "-s", "--", role]
             + requested)
         result = subprocess.run(["docker", "start", "--attach", "--interactive", container],
-                                input=(HERE / "check-runtime.sh").read_text(), capture_output=True,
+                                input=runtime_script(), capture_output=True,
                                 text=True, errors="backslashreplace", timeout=args.probe_timeout)
         log = output / (role + ".log")
         log.write_text(result.stdout + result.stderr)
@@ -264,7 +265,7 @@ def main(argv=None):
               "started_at": datetime.now(timezone.utc).isoformat(), "status": "running",
               "preflight": "running", "scenarios": "pending" if sets else "not_requested",
               "images": {}, "functional": {}, "contract": "roles",
-              "contract_sha256": hashlib.sha256((HERE / "check-runtime.sh").read_bytes()).hexdigest(),
+              "contract_sha256": hashlib.sha256(runtime_script().encode()).hexdigest(),
               "functional_sha256": functional_sha256(),
               "checker_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     save(output, report)

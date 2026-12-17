@@ -13,12 +13,13 @@ import runtime
 class UtilityContractTests(unittest.TestCase):
     def test_quick_check_lists_the_contract_utilities(self):
         script = (Path(__file__).resolve().parents[2] / "check-runtime.sh").read_text()
-        listed = re.search(r'^cache_utilities="([^"]*)"$', script, re.M)
-        self.assertIsNotNone(listed)
-        self.assertEqual(set(listed.group(1).split()), contract.UTILITIES["rbd-aux"])
-
-    def test_only_the_cache_role_declares_utilities(self):
-        self.assertEqual(set(contract.UTILITIES), {"rbd-aux"})
+        for role, variable in (("essential", "essential"), ("rgw", "rgw"), ("rbd-aux", "cache")):
+            listed = re.search(r'^' + variable + r'_utilities="([^"]*)"$', script, re.M)
+            self.assertEqual(set(listed.group(1).split()), contract.UTILITIES[role])
+            self.assertLessEqual(contract.UTILITIES[role], contract.UTILITIES["rbd-aux"])
+        case = script.split('case "$role" in', 1)[1].split('esac', 1)[0]
+        self.assertEqual(set(re.findall(r"^    ([a-z-]+)\)", case, re.M)),
+                         set(contract.EXECUTABLES) | {"all"})
 
     def test_utilities_resolve_to_source_paths(self):
         with mock.patch.object(runtime.shutil, "which", lambda name: "/usr/bin/" + name):

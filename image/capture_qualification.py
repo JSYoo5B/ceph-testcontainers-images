@@ -216,7 +216,7 @@ class Audit:
     def candidate(self, arch, original):
         # The stage job uploads the image and report that the read-only
         # capture-extension job checked.
-        job = self.job("stage-capture-extension (" + arch + ")", "Upload the exact tested helper")
+        job = self.job("publish-capture / stage-extension (" + arch + ")", "Upload the exact tested helper")
         self.candidate_jobs[arch] = job
         _, files = self.archive("extension-candidate-capture-" + arch, job)
         candidate = loads(self.member(files, "extension-candidate.json"))
@@ -235,7 +235,7 @@ class Audit:
         return candidate
 
     def promotion(self, candidates):
-        job = self.job("promote-capture-extension", "Overwrite the helper tags with the tested digests")
+        job = self.job("publish-capture / promote-extension", "Overwrite the helper tags with the tested digests")
         _, files = self.archive("extension-capture-promotion", job)
         value = loads(self.member(files, "promotion.json"))
         need(value.get("status") == "passed" and value.get("extension") == "capture"
@@ -268,7 +268,7 @@ class Audit:
         return value
 
     def published(self, arch, candidate, promotion):
-        job = self.job("verify-published-capture-extension / published-capture-extension (" + arch + ")",
+        job = self.job("publish-capture / verify-published-extension / published-capture-extension (" + arch + ")",
                        "Pull the published digest and capture in Ceph targets' namespaces", True)
         report, _, files = self.report("published-capture-extension-" + arch + "-check", job, arch)
         need(self.promoted_at <= timestamp(job["started_at"]), "published recheck preceded promotion")

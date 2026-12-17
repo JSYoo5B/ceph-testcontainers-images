@@ -1,4 +1,4 @@
-.PHONY: check base-check checker-test functional-test roles-test extension-test extension-images extension-selectors extension-check capture-image capture-check capture-functional-check clock-probe-image clock-probe-check clock-image clock-check blockio-image blockio-check insmoder-image insmoder-check image-check official-check role-images role-images-full debian-images ubuntu-images alpine-images
+.PHONY: check base-check checker-test functional-test roles-test extension-test netem-image netem-selectors netem-check capture-image capture-check capture-functional-check clock-probe-image clock-probe-check clock-image clock-check blockio-image blockio-check insmoder-image insmoder-check image-check official-check role-images role-images-full debian-images ubuntu-images alpine-images
 CEPH_RELEASE ?= 20.2.4
 OFFICIAL_IMAGE ?= $(shell python3 image/releases.py official $(CEPH_RELEASE))
 # role-images extracts the catalogue's pinned native child of the official index.
@@ -47,7 +47,7 @@ role-images:
 	fi; \
 	python3 image/roles/build.py --package-backend $$backend --source-runtime-env $$license_args \
 		--source-image "$$source" --skip-pull --platform "$(PLATFORM)" --repository "$(IMAGE_REPOSITORY)" \
-		--tag "$(ROLE_TAG)" --check $(ROLE_CHECK) --output-dir "$(ROLE_OUTPUT)"
+		--tag "$(ROLE_TAG)" $(if $(filter none,$(ROLE_CHECK)),,--check $(ROLE_CHECK)) --output-dir "$(ROLE_OUTPUT)"
 
 role-images-full:
 	$(MAKE) role-images ROLE_CHECK=full
@@ -71,21 +71,17 @@ endef
 
 # Opt-in extension helpers, built and checked apart from the role images
 # (docs/EXTENSIONS.md). The check needs NET_ADMIN for its own helper containers.
-EXTENSION_IMAGE ?= $(IMAGE_REPOSITORY):extension-netem
+NETEM_IMAGE ?= $(IMAGE_REPOSITORY):extension-netem
 
-extension-images:
+HELPERS := netem capture clock-probe clock blockio insmoder
+$(addsuffix -image,$(HELPERS)): %-image:
 	$(call registry_cache) \
 	docker buildx build --load --platform "$(PLATFORM)" --provenance=false $$cache_args \
-		-t "$(IMAGE_REPOSITORY):extension-netem" image/extensions/netem
+		-t "$(IMAGE_REPOSITORY):extension-$*" image/extensions/$*
 
 # The packet-capture helper has its own image, a quick and a functional check.
 CAPTURE_IMAGE ?= $(IMAGE_REPOSITORY):extension-capture
 CAPTURE_TARGET ?= $(OFFICIAL_IMAGE)
-
-capture-image:
-	$(call registry_cache) \
-	docker buildx build --load --platform "$(PLATFORM)" --provenance=false $$cache_args \
-		-t "$(IMAGE_REPOSITORY):extension-capture" image/extensions/capture
 
 # Example: make capture-check CAPTURE_IMAGE=my-registry/capture-helper:dev
 capture-check:
@@ -100,11 +96,6 @@ capture-functional-check:
 # The clock-probe helper has its own image and, so far, only the quick check.
 CLOCK_PROBE_IMAGE ?= $(IMAGE_REPOSITORY):extension-clock-probe
 
-clock-probe-image:
-	$(call registry_cache) \
-	docker buildx build --load --platform "$(PLATFORM)" --provenance=false $$cache_args \
-		-t "$(IMAGE_REPOSITORY):extension-clock-probe" image/extensions/clock-probe
-
 # Example: make clock-probe-check CLOCK_PROBE_IMAGE=my-registry/clock-probe:dev
 clock-probe-check:
 	python3 image/extension_check.py --extension clock-probe --image "$(CLOCK_PROBE_IMAGE)"
@@ -115,11 +106,6 @@ clock-probe-check:
 CLOCK_IMAGE ?= $(IMAGE_REPOSITORY):extension-clock
 CLOCK_TARGET ?= $(OFFICIAL_IMAGE)
 
-clock-image:
-	$(call registry_cache) \
-	docker buildx build --load --platform "$(PLATFORM)" --provenance=false $$cache_args \
-		-t "$(IMAGE_REPOSITORY):extension-clock" image/extensions/clock
-
 # Example: make clock-check CLOCK_IMAGE=my-registry/clock-helper:dev CLOCK_TARGET=my-registry/ceph:dev
 clock-check:
 	python3 image/extension_check.py --extension clock --image "$(CLOCK_IMAGE)" \
@@ -128,34 +114,24 @@ clock-check:
 # Block-I/O tools only; the caller admits the privileged kernel/device runtime.
 BLOCKIO_IMAGE ?= $(IMAGE_REPOSITORY):extension-blockio
 
-blockio-image:
-	$(call registry_cache) \
-	docker buildx build --load --platform "$(PLATFORM)" --provenance=false $$cache_args \
-		-t "$(IMAGE_REPOSITORY):extension-blockio" image/extensions/blockio
-
 blockio-check:
 	python3 image/extension_check.py --extension blockio --image "$(BLOCKIO_IMAGE)"
 
 # Kernel-module insertion tools only; operators supply the modules.
 INSMODER_IMAGE ?= $(IMAGE_REPOSITORY):extension-insmoder
 
-insmoder-image:
-	$(call registry_cache) \
-	docker buildx build --load --platform "$(PLATFORM)" --provenance=false $$cache_args \
-		-t "$(IMAGE_REPOSITORY):extension-insmoder" image/extensions/insmoder
-
 insmoder-check:
 	python3 image/extension_check.py --extension insmoder --image "$(INSMODER_IMAGE)"
 
 # The selector profiles of the netem contract, one per line; CI checks them all.
-EXTENSION_SELECTORS = python3 -c 'import sys; sys.path.insert(0, "image"); import extension_netem; print("\n".join(extension_netem.SELECTORS))'
+NETEM_SELECTORS = python3 -c 'import sys; sys.path.insert(0, "image"); import extension_netem; print("\n".join(extension_netem.SELECTORS))'
 
-extension-selectors:
-	@$(EXTENSION_SELECTORS)
+netem-selectors:
+	@$(NETEM_SELECTORS)
 
 # Every selector profile and the optional bandwidth (--rate) and packet-fault
 # (--packet-faults) profiles.
-# Example: make extension-check EXTENSION_IMAGE=my-registry/netem-helper:dev
-extension-check:
-	python3 image/extension_check.py --extension netem --image "$(EXTENSION_IMAGE)" \
-		--functional --target "$(OFFICIAL_IMAGE)" $(addprefix --selector ,$(shell $(EXTENSION_SELECTORS))) --rate --packet-faults
+# Example: make netem-check NETEM_IMAGE=my-registry/netem-helper:dev
+netem-check:
+	python3 image/extension_check.py --extension netem --image "$(NETEM_IMAGE)" \
+		--functional --target "$(OFFICIAL_IMAGE)" $(addprefix --selector ,$(shell $(NETEM_SELECTORS))) --rate --packet-faults

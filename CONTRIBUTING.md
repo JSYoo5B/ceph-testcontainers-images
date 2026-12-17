@@ -55,11 +55,17 @@ The [pull request template](.github/pull_request_template.md) asks for:
   ([Repository provisioning](docs/RELEASES.md#repository-provisioning));
 - the checks that ran and what remains unverified.
 
-For a change that affects published images, keep the quick requirement check
+For a change that affects role images, keep the quick requirement check
 apart from functional evidence. The quick check is the publication gate
 ([Image requirements](docs/IMAGE_REQUIREMENTS.md)); the functional scenarios
 are optional evidence and never block publication
 ([Building, checking and publishing](docs/RELEASES.md#building-checking-and-publishing)).
+Netem and capture require functional checks in addition to their quick checks.
+Clock, blockio and insmoder require quick checks. Netem and clock use each
+published release's official and essential images, so an unavailable essential
+tag can block those helpers. Capture uses official images. Blockio and
+insmoder need no target.
+
 A requirement may not be removed from an existing tag
 ([Changing a role or helper contract](README.md#changing-a-role-or-helper-contract)).
 

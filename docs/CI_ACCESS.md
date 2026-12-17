@@ -14,7 +14,7 @@ them, with a read-only token.
 | --- | --- | --- | --- |
 | Host unit tests and helper image checks | [checker](../.github/workflows/test.yml), `pull_request` | Opens automatically for a branch of this repository, which only the owner can push. A fork's pull request runs after the owner approves the run. | None. Every job of a pull request run has a read-only token and no publication secret. |
 | The same checks after a merge | [checker](../.github/workflows/test.yml), `push` to `main` | The owner, by merging | The checks are read-only; the separate `netem-build-cache` job writes the netem helper's build cache when the owner started the attempt |
-| Helper publication | [checker](../.github/workflows/test.yml), manual with `publish` | The owner, on `main` only | The checks are read-only; the stage, promote and distribute jobs write |
+| Helper publication | [checker](../.github/workflows/test.yml), manual with `publish` | The owner, on `main` only | Read-only checks precede each `publish-<helper>` call to [publish-helper.yml](../.github/workflows/publish-helper.yml), which stages, promotes and distributes that helper |
 | Requested role image checks on a pull request | [CI command](../.github/workflows/ci-command.yml), `/ci` comment | The owner's comment on an open pull request from a branch of this repository | None; the native jobs have a read-only token |
 | Role image build | [images](../.github/workflows/images.yml), manual | The owner, on any branch | None: without `publish`, the `check` job builds and checks with a read-only token |
 | Role image publication | [images](../.github/workflows/images.yml), manual with `publish` | The owner, on `main` only | The `build` job builds, checks and stages; promotion and distribution follow |
@@ -34,17 +34,19 @@ started the current attempt, a re-run included, as `github.triggering_actor`.
 owner. A publication or build cache write also requires the default branch and
 an event other than `pull_request`.
 
-- Only the jobs that write hold `packages: write`: the helper stage, promote
-  and distribute jobs and `netem-build-cache` of the checker, the publishing
-  `build`, `promote` and `distribute` jobs of the images workflow, and the
-  `distribute` job of the redistribute workflow. Each one runs only when its
-  condition selects an attempt that the owner started, and retried, on the
-  default branch, so a pull request, a run without `publish`, another ref or
-  another user's attempt or retry runs no writable job. Every other job,
-  including each job that builds or checks an image for review, has a
-  read-only token.
-- Every writing job also runs the check as its first step after a checkout
-  that does not keep the token. Each attempt repeats it, so re-running one
+- In the checker, each `publish-<helper>` caller requires `publish`, the
+  default branch and both owner checks before it grants `packages: write`
+  to [publish-helper.yml](../.github/workflows/publish-helper.yml). This
+  condition gates the whole chain. There, `stage-extension` repeats the
+  branch and owner checks. Its success gates `promote-extension`, whose
+  success gates `distribute-extension` and the read-only digest check.
+- The checker also gates `netem-build-cache` on the owner and default
+  branch, independently of publication. The images workflow gates its
+  publishing `build`, `promote` and `distribute` jobs and the redistribute
+  workflow gates its `distribute` call on the owner and default branch.
+  Pull request builds and checks use read-only tokens.
+- Every job that writes to a registry runs the authorization check
+  as its first step after a checkout that does not keep the token. Each attempt repeats it, so re-running one
   failed job alone is checked as well. A refused attempt fails the job before
   any build, login, stage, promotion or distribution step.
 - The checker's helper jobs build and check with a read-only token. With
@@ -63,16 +65,18 @@ an event other than `pull_request`.
   the two secret names explicitly to the reusable workflow so GitHub resolves
   their values from `publication`. A failed Docker Hub login is reported after
   distribution and receipt upload, even when all destinations were reused.
-  GHCR writes use the job's `GITHUB_TOKEN`. Only staging, promotion,
-  distribution and build-cache jobs request `packages: write`.
+  GHCR writes use the job's `GITHUB_TOKEN`. Only registry writers and
+  their workflow callers request `packages: write`.
 
 The unit tests in [image/tests/test_authorize.py](../image/tests/test_authorize.py)
 and [image/tests/test_production_workflows.py](../image/tests/test_production_workflows.py)
 run the authorization as a dry run for the owner, a non-owner, retries by
-either and refs other than the default branch. They also check that only the
-listed writing jobs hold `packages: write`, that each one has a condition
-requiring the owner and the default branch, and that each one authorizes
-every attempt first.
+either and refs other than the default branch. The tests enumerate all jobs and
+workflow calls with `packages: write`. They check owner and default-branch
+conditions on directly triggered workflows, including the helper callers.
+For workflows triggered only by `workflow_call`, the caller caps permissions.
+The tests check that each job executing registry writes authorizes the
+attempt before using the registry, including jobs in reusable workflows.
 
 ## Repository settings
 

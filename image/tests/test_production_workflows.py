@@ -97,21 +97,20 @@ class ProductionWorkflowTests(unittest.TestCase):
         self.assertIn('      subject: ${{ inputs.release }}\n      lock: releases\n',distribute)
         self.assertIn('      actions: read\n',distribute)
         test=jobs((ROOT/'.github/workflows/test.yml').read_text())
-        promotions=[name for name in test if name.startswith('promote-')]
-        self.assertEqual(len(promotions),5)
-        for promote in promotions:
-            with self.subTest(job=promote):
-                distribution=[job for job in test.values() if '    needs: '+promote+'\n' in job
-                              and 'distribute.yml' in job]
-                self.assertEqual(len(distribution),1)
-                # It runs exactly when the promotion runs.
-                condition=[line for line in test[promote].splitlines() if line.startswith('    if: ')][0]
-                self.assertIn(condition+'\n',distribution[0])
-                self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",condition)
-                # One helper per distribution, under its own lock.
-                subject=re.search(r'      subject: ([a-z]+)\n',distribution[0]).group(1)
-                self.assertIn('      lock: '+subject+'\n',distribution[0])
-                self.assertIn('      actions: read\n',distribution[0])
+        shared = jobs((ROOT/'.github/workflows/publish-helper.yml').read_text())
+        for helper in ('netem', 'capture', 'blockio', 'clock', 'insmoder'):
+            caller = test['publish-' + helper]
+            self.assertIn('    needs: ' + helper + '-extension\n', caller)
+            self.assertIn('    if: inputs.publish && ', caller)
+            self.assertIn('    uses: ./.github/workflows/publish-helper.yml\n', caller)
+            self.assertIn('      helper: ' + helper + '\n', caller)
+            artifact = 'extension-promotion' if helper == 'netem' else 'extension-' + helper + '-promotion'
+            self.assertIn('      promotion: ' + artifact + '\n', caller)
+        distribution = shared['distribute-extension']
+        self.assertIn('    needs: promote-extension\n', distribution)
+        self.assertIn('      artifact: ${{ inputs.promotion }}\n', distribution)
+        self.assertIn('      subject: ${{ inputs.helper }}\n      lock: ${{ inputs.helper }}\n', distribution)
+        self.assertIn('      actions: read\n', distribution)
         workflow=(ROOT/'.github/workflows/distribute.yml').read_text()
         self.assertIn('    concurrency:\n      group: images-distribution-${{ inputs.lock }}\n'
                       '      cancel-in-progress: false\n',workflow)
@@ -221,12 +220,10 @@ class OwnerAuthorizationTests(unittest.TestCase):
                     self.assertNotIn('||',condition.group(1))
         self.assertEqual(writers,{
             'distribute.yml:distribute','images.yml:build','images.yml:promote','images.yml:distribute',
-            'redistribute.yml:distribute','test.yml:netem-build-cache','test.yml:stage-extension',
-            'test.yml:stage-capture-extension','test.yml:stage-blockio-extension','test.yml:stage-clock-extension',
-            'test.yml:stage-insmoder-extension','test.yml:promote-extension','test.yml:promote-capture-extension',
-            'test.yml:promote-blockio-extension','test.yml:promote-clock-extension','test.yml:promote-insmoder-extension',
-            'test.yml:distribute-extension','test.yml:distribute-capture-extension','test.yml:distribute-blockio-extension',
-            'test.yml:distribute-clock-extension','test.yml:distribute-insmoder-extension'})
+            'redistribute.yml:distribute','test.yml:netem-build-cache','publish-helper.yml:stage-extension',
+            'publish-helper.yml:promote-extension','publish-helper.yml:distribute-extension',
+            'test.yml:publish-netem','test.yml:publish-capture','test.yml:publish-blockio',
+            'test.yml:publish-clock','test.yml:publish-insmoder'})
 
     def test_every_registry_writing_job_authorizes_each_attempt_first(self):
         checked=set()
@@ -252,13 +249,11 @@ class OwnerAuthorizationTests(unittest.TestCase):
                     used=[i for i,step in enumerate(ordered) if any(use in step for use in REGISTRY_USE)]
                     self.assertTrue(used)
                     self.assertLess(first,min(used))
-        self.assertEqual(len(checked),14)
+        self.assertEqual(len(checked),6)
 
     def test_check_jobs_are_read_only_and_hand_the_tested_helper_to_stage_jobs(self):
         test=jobs((ROOT/'.github/workflows/test.yml').read_text())
-        stages={'netem':'stage-extension'}
-        for helper in ('capture','blockio','clock','insmoder'):
-            stages[helper]='stage-'+helper+'-extension'
+        shared=(ROOT/'.github/workflows/publish-helper.yml').read_text()
         for name in ('netem-extension','capture-extension','clock-probe-extension','blockio-extension',
                      'clock-extension','insmoder-extension'):
             with self.subTest(job=name):
@@ -266,7 +261,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 self.assertNotIn('permissions:',job)
                 for use in REGISTRY_USE+('publish.py stage',):
                     self.assertNotIn(use,job)
-        for helper,stage in stages.items():
+        for helper in ('netem','capture','blockio','clock','insmoder'):
             with self.subTest(helper=helper):
                 check=steps(test[helper+'-extension'])
                 # A publication the owner did not request on the default
@@ -278,8 +273,10 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 self.assertEqual(len(kept),2)
                 for step in kept:
                     self.assertIn('if: inputs.publish\n',step)
-                job=test[stage]
-                self.assertIn('    needs: '+helper+'-extension\n',job)
+                chain = jobs(shared.replace('${{ inputs.helper }}', helper))
+                job = chain['stage-extension']
+                self.assertIn('name: extension-tested-'+helper+'-${{ matrix.architecture }}', job)
+                self.assertIn('--report "$RUNNER_TEMP/tested/report/extension-report.json"', job)
                 ordered=steps(job)
                 load=next(i for i,step in enumerate(ordered) if 'docker load -i "$RUNNER_TEMP/tested/image.tar"' in step)
                 staged=next(i for i,step in enumerate(ordered) if 'publish.py stage-extension' in step)
@@ -287,8 +284,15 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 self.assertNotIn('docker buildx build',job)
                 self.assertNotIn('make ',job)
                 self.assertIn('--extension '+helper+' ',ordered[staged])
-                promote=[job for job in test.values() if '    needs: '+stage+'\n' in job and 'promote-extension --extension '+helper in job]
-                self.assertEqual(len(promote),1)
+                promote = chain['promote-extension']
+                self.assertIn('    needs: stage-extension\n', promote)
+                self.assertIn('pattern: extension-candidate-'+helper+'-*\n', promote)
+                self.assertIn('promote-extension --extension '+helper+' --candidates', promote)
+                self.assertIn('name: ${{ inputs.promotion }}', promote)
+                verify = chain['verify-published-extension']
+                self.assertIn('    needs: promote-extension\n', verify)
+                self.assertIn('      extension: '+helper+'\n', verify)
+                self.assertIn('images: ${{ needs.promote-extension.outputs.images }}', verify)
         cache=test['netem-build-cache']
         self.assertIn("BUILD_CACHE_WRITE: 'true'",cache)
         self.assertIn("github.event_name != 'pull_request'",cache)
@@ -307,11 +311,18 @@ class OwnerAuthorizationTests(unittest.TestCase):
         def fields(step,key):
             return [glob(value) for value in re.findall(r'^\s+'+key+r': (.+)$',step,flags=re.M)]
         workflows={path.name:path.read_text() for path in sorted((ROOT/'.github/workflows').glob('*.yml'))}
+        shared = workflows.pop('publish-helper.yml')
+        for caller in jobs(workflows['test.yml']).values():
+            if 'uses: ./.github/workflows/publish-helper.yml' in caller:
+                helper = fields(caller, 'helper')[0]
+                promotion = fields(caller, 'promotion')[0]
+                workflows[helper] = shared.replace('${{ inputs.helper }}', helper).replace(
+                    '${{ inputs.promotion }}', promotion)
         # Artifacts that the reusable distribution reads are named by its callers.
         called=[glob(value) for text in workflows.values() for value in re.findall(r'^      artifact: (.+)$',text,flags=re.M)]
         checked=set()
         for name,text in workflows.items():
-            consumed=[value for job in jobs(text).values() for step in steps(job) if 'actions/download-artifact' in step
+            consumed=[value for source in ([text] if name != "test.yml" else list(workflows.values())) for job in jobs(source).values() for step in steps(job) if 'actions/download-artifact' in step
                       for value in fields(step,'name')+fields(step,'pattern') if value!='*']+called
             for job_name,job in jobs(text).items():
                 # A run without publish has no promotion to read its artifacts.
@@ -327,8 +338,8 @@ class OwnerAuthorizationTests(unittest.TestCase):
                         checked.add(name+':'+uploaded)
                         with self.subTest(workflow=name,artifact=uploaded):
                             self.assertIn('retention-days: 30\n',step)
-        for artifact in ('test.yml:extension-tested-netem-*','test.yml:extension-candidate-capture-*',
-                         'test.yml:extension-promotion','images.yml:images-*-*-*','images.yml:promotions',
+        for artifact in ('test.yml:extension-tested-netem-*','capture:extension-candidate-capture-*',
+                         'netem:extension-promotion','images.yml:images-*-*-*','images.yml:promotions',
                          'distribute.yml:distributions-*'):
             self.assertIn(artifact,checked)
 
@@ -338,23 +349,30 @@ class OwnerAuthorizationTests(unittest.TestCase):
             with self.subTest(helper=helper):
                 tested=next(step for step in steps(test[helper+'-extension']) if 'extension-tested-'+helper+'-' in step)
                 self.assertIn('overwrite: true\n',tested)
-                stage=test['stage-extension' if helper=='netem' else 'stage-'+helper+'-extension']
+                stage=jobs((ROOT/'.github/workflows/publish-helper.yml').read_text().replace('${{ inputs.helper }}', helper))['stage-extension']
                 failed=next(step for step in steps(stage) if 'extension-stage-'+helper+'-' in step)
                 self.assertIn('if: failure()\n',failed)
                 self.assertIn('path: ${{ runner.temp }}/candidate/\n',failed)
 
     def test_publication_credentials_stay_in_the_authorized_environment(self):
-        call = '    uses: ./.github/workflows/distribute.yml\n'
         named_secrets = ('    secrets:\n'
                          '      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}\n'
                          '      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n')
-        expected_calls = {'images.yml': 1, 'redistribute.yml': 1, 'test.yml': 5}
+        expected_calls = {'images.yml': 1, 'redistribute.yml': 1, 'test.yml': 5, 'publish-helper.yml': 1}
         workflows = ROOT / '.github/workflows'
         for path in sorted(workflows.glob('*.yml')):
             if path.name == 'distribute.yml':
                 continue
             with self.subTest(workflow=path.name):
                 text = path.read_text()
+                target = 'publish-helper.yml' if path.name == 'test.yml' else 'distribute.yml'
+                call = '    uses: ./.github/workflows/' + target + '\n'
+                if path.name == 'publish-helper.yml':
+                    declaration = ('    secrets:\n'
+                                   '      DOCKERHUB_USERNAME:\n        required: true\n'
+                                   '      DOCKERHUB_TOKEN:\n        required: true\n')
+                    self.assertIn(declaration, text)
+                    text = text.replace(declaration, '', 1)
                 self.assertEqual(text.count(call + named_secrets), expected_calls.get(path.name, 0))
                 self.assertNotIn('DOCKERHUB', text.replace(call + named_secrets, call))
                 self.assertNotIn('secrets: inherit', text)

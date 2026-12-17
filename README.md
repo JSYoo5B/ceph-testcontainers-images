@@ -29,6 +29,9 @@ Cluster setup always belongs to the testcontainers module, which supplies config
 ## Layout
 
 ```text
+docs/ROLES.md                Role capabilities and validation
+docs/CI_ACCESS.md            CI and publication permissions
+docs/CAPTURE_QUALIFICATION.md Capture publication evidence
 docs/IMAGE_REQUIREMENTS.md   Runtime requirements by role
 docs/TEST_SCENARIOS.md       Checker usage and test pass criteria
 docs/ROLE_IMAGES.md          Role images extracted from the official image
@@ -38,7 +41,9 @@ docs/RUNTIME_CONTROLS.md     Image contents, package scanning and runtime contro
 image/check.py               Checker for any local image
 image/check-runtime.sh       Quick check probe, run inside each image
 image/extension_check.py     Checker for opt-in extension images
-image/capture_experiment*.py Unwired capture file-size-limit experiment supervisor
+image/capture_experiment*.py Capture file-size-limit experiment supervisor
+image/capture_qualification.py Verify capture publication evidence
+image/mgr_modules.py         MGR import and load checks
 image/extensions/            Extension images and their probes
 image/publish.py             Publish CI-tested images and promote release tags
 image/distribute.py          Copy promoted indexes to the role and helper repositories
@@ -152,8 +157,8 @@ SPDX license expressions, source origins and aports commits are recorded under
 Some module features need tools that the official image does not ship, such as `tc` for kernel packet delay. They are opt-in: the caller selects an extension image for that feature, and baseline features never need one. [Extension Images](docs/EXTENSIONS.md) defines each extension's contract and how to check an image against it.
 
 ```sh
-make extension-images   # build the netem helper
-make extension-check    # check it, including a delay inside an official-image container
+make netem-image   # build the netem helper
+make netem-check    # check it, including a delay inside an official-image container
 ```
 
 Five helpers are published for `linux/amd64` and `linux/arm64`:
@@ -166,7 +171,7 @@ Five helpers are published for `linux/amd64` and `linux/arm64`:
 | `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-clock-v1` | The libfaketime `default` interposer and its build manifest, copied into Ceph daemon containers for wall-clock offsets | Quick check, with the interposer loaded in each published release's official and essential images |
 | `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1` | Insertion and residency observation of operator-supplied kernel modules; no module payload | Quick check |
 
-Each helper is checked and published apart from the others and from the release images below, and none blocks another. Helpers are published only from the default branch, by the repository owner ([CI and publication access](docs/CI_ACCESS.md)). The insmoder helper loads modules that the operator builds and supplies, and only a restart of the engine's VM removes them on a kernel without module unloading; see [the insmoder helper](docs/EXTENSIONS.md#insmoder-helper-contract-1). The clock helper is a file source with no executable: a module copies its interposer out and preloads it into a daemon; see [the clock helper](docs/EXTENSIONS.md#clock-helper-contract-1). The clock-probe helper (a compiler and two pinned libfaketime builds) is kept as the reproducible environment of the clock-fault research and is not published, because no module feature selects it; see [the clock-probe helper](docs/EXTENSIONS.md#clock-probe-helper-contract-1-retained-research-helper).
+Each helper has its own publication chain. Netem and clock depend on published essential tags as well as official images. Capture uses official targets. Blockio and insmoder need no target. Helpers are published only from the default branch, by the repository owner ([CI and publication access](docs/CI_ACCESS.md)). The insmoder helper loads modules that the operator builds and supplies, and only a restart of the engine's VM removes them on a kernel without module unloading; see [the insmoder helper](docs/EXTENSIONS.md#insmoder-helper-contract-1). The clock helper is a file source with no executable: a module copies its interposer out and preloads it into a daemon; see [the clock helper](docs/EXTENSIONS.md#clock-helper-contract-1). The clock-probe helper (a compiler and two pinned libfaketime builds) is kept as the reproducible environment of the clock-fault research and is not published, because no module feature selects it; see [the clock-probe helper](docs/EXTENSIONS.md#clock-probe-helper-contract-1-retained-research-helper).
 
 ## Published images
 

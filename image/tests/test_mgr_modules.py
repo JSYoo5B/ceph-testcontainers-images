@@ -12,15 +12,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "roles"))
 from unittest import mock
 import build
 import check
+import mgr_modules
 
-START = "<<'MGR' || failed=1\n"
 ALWAYS_ON = ('balancer', 'crash', 'devicehealth', 'orchestrator', 'pg_autoscaler', 'progress',
              'rbd_support', 'status', 'telemetry', 'volumes')
 
 
 def probe_source():
-    script = (check.HERE / "check-runtime.sh").read_text()
-    return script.split(START, 1)[1].split("\nMGR\n", 1)[0]
+    return Path(mgr_modules.__file__).read_text()
 
 
 def build_record(result, modules):
@@ -104,6 +103,12 @@ def version_package(root):
 
 
 class MGRModuleProbeTests(unittest.TestCase):
+    def test_source_and_built_images_receive_the_imported_analyzer(self):
+        self.assertIs(build.runtime_script, check.runtime_script)
+        script = check.runtime_script()
+        self.assertEqual(script.count(probe_source()), 1)
+        subprocess.run(["sh", "-n"], input=script, text=True, check=True)
+
     def run_probe(self, root, release="20.2.4", requested=(), python=sys.executable, source=None):
         result = subprocess.run([python, "-", str(root), release, *requested], input=source or probe_source(),
                                 capture_output=True, text=True, timeout=120)

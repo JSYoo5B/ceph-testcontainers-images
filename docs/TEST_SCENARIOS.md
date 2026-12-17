@@ -87,10 +87,10 @@ the image's effective paths rather than a distribution's fixed layout.
 | Python bindings | client | Import `rados`, `rbd`, `cephfs`, `ceph_argparse` and `ceph_daemon`; verifies the interpreter, bindings and import-time runtime dependencies load |
 | [Kernel client userspace](IMAGE_REQUIREMENTS.md#kernel-client-userspace) | client/all | Require successful `rbd help device map` with matching usage and resolve each libc symbol through isolated Python. No device access, mapping, formatting, mounting or kernel changes. |
 | Cryptsetup executable | client | Resolve the executable on PATH and run `cryptsetup --version`; verifies a runnable external command is available, independently of the shared library |
-| Process inspection | essential/client/rbd-aux | Resolve `pgrep` on PATH, start a disposable Python process with a unique argument, require `pgrep -f` to report exactly its PID, then stop and reap it and require `pgrep -f` to exit 1 with no output; verifies process lookup by command line works, not only that the file exists |
-| Process supervisor | client/rbd-aux/rgw/cephfs | Start a Python child in its own session, observe its exit with `waitid(..., WNOWAIT)` while it is still unreaped, require exit status 0 and that the child still leads its own process group, check access to that group with a signal-zero `killpg`, then reap it (`python-supervisor`); verifies the process primitives of the command supervisor that kernel owner commands, gateway administration, cache commands and cephfs-mirror admin-socket reads use, as a prerequisite, not that a Ceph command or daemon runs |
+| Control and gateway utilities | essential/rgw | Check MON cipher tools, directory listing and device stat on essential, file replacement and readlink on both. Essential also imports ssl and urllib.request. |
+| Process supervisor | essential/client/rbd-aux/rgw/cephfs | Start a Python child in its own session, observe its exit with `waitid(..., WNOWAIT)` while it is still unreaped, require exit status 0 and that the child still leads its own process group, check access to that group with a signal-zero `killpg`, then reap it (`python-supervisor`); verifies the process primitives of the command supervisor that kernel owner commands, gateway administration, cache commands and cephfs-mirror admin-socket reads use, as a prerequisite, not that a Ceph command or daemon runs |
 | Native client libraries | client | Resolve and eagerly load librbd, libcryptsetup and libradosstriper, then look up required encryption, keyslot and striper symbols; distinguishes missing libraries from dependency/symbol loading failures |
-| RBD parent cache plugin | rbd-aux | Find `libceph_librbd_parent_cache.so` under the `librbd` directory of the image's `plugin_dir`, load it eagerly and look up its plugin entry points; verifies that librbd can load the plugin that `rbd_plugins=parent_cache` names |
+| RBD parent cache plugin | rbd-aux/all | Query plugin_dir with ceph-conf and report lookup failures separately. Find `libceph_librbd_parent_cache.so` under the `librbd` directory of the image's `plugin_dir`, load it eagerly and look up its plugin entry points; verifies that librbd can load the plugin that `rbd_plugins=parent_cache` names |
 | Immutable cache lease tools | rbd-aux | Find `flock`, `realpath`, `stat`, `sha256sum`, `readlink`, `ln`, `mv`, `dirname`, `cut`, `head`, `tail`, `touch`, `rmdir`, `ls`, `tr`, `find` and `grep` on PATH; require `flock -E 75 -w 1 -x` on a read-only directory descriptor to give up with 75 while another process holds the lock and to take it after that process exits; require Python `ctypes.CDLL(None).renameat2`; exercise `realpath -m`, `stat -c %d:%i:%w:%f`, `sha256sum`, `find -mindepth/-maxdepth/-printf/-quit/-delete`, `ln -T`/`ln -sT` refusing an existing name, including a directory that stays empty, `mv -nT` never replacing a directory, the text tools, `kill -s TERM` on a running process, fractional `sleep` and `/proc/self/mountinfo`. Verifies the tools of the Go library's lease script; `RENAME_NOREPLACE` on the cache filesystem stays the library's own start probe |
 | Python client APIs | client | Require callable RBD encryption format/load, compound class execute, exclusive lock and unlock APIs; verifies the installed bindings expose the functions used by the functional probes |
 | Striper CLI option | client | Run `rados --help` and require a successful result containing `--striper`; verifies the CLI advertises the required interface |
@@ -322,7 +322,7 @@ Uses essential and client images in one cluster.
    every shard rather than relying on later fixture removal.
 
 This exercises libradosstriper and OSD together, including split, reassembly,
-deletion and lock-class execution. Control provides the CLI and striper
+deletion and lock-class execution. The `client` role provides the CLI and striper
 library; essential provides lock and its dependencies. No `cls_striper` is required.
 
 ### `rbd-backup`: full and incremental image restore
@@ -465,5 +465,5 @@ hashes, hello return bytes, striper shard names/hashes and fixture cleanup.
 
 The validation matrix checks Debian and Ubuntu on ARM64 and AMD64, with
 mixed roles and `all` independently. The unchanged pinned Quay image is the
-comparison baseline. [CI](../.github/workflows/test.yml) uses native runners
+comparison baseline. [CI](../.github/workflows/images.yml) uses native runners
 and retains per-image-set reports.

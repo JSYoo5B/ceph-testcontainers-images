@@ -220,12 +220,12 @@ until a publication adds it, and the health check covers the roles listed.
 
 The canonical repository `ghcr.io/jsyoo5b/ceph-testcontainers-images` holds
 every upload: release roles, helpers, staged `ci-` candidates and any other
-project image. A release role or helper reaches its own repository only
-through one flow: build, the image requirement (quick) gate, staging,
-promotion and its health check in the canonical repository, then
-distribution. Distribution starts by itself after each passed promotion: the
-`distribute` job of the images workflow for its release, and one
-`distribute-*` job of the checker workflow for each helper, both through the
+project image. Each role or helper passes its publication gate before staging.
+Role images require the quick check. [Helper gates](EXTENSIONS.md) also
+require functional checks for netem and capture. After promotion in the
+canonical repository, the images workflow runs `distribute` for a release
+and [publish-helper.yml](../.github/workflows/publish-helper.yml) runs
+`distribute-extension` for a helper. Both call the
 [distribute workflow](../.github/workflows/distribute.yml). The
 [redistribute workflow](../.github/workflows/redistribute.yml) repeats it for
 one release of an earlier run ([Redistribution](#redistribution)). It copies

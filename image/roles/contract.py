@@ -21,12 +21,15 @@ EXECUTABLES = {
 # The cephadm MGR module reads the cephadm executable it would deploy
 # (its cephadm_path option), so the bundle keeps it when the source ships it.
 OPTIONAL_EXECUTABLES = {"client": {"ceph-dencoder"}, "mgr-modules": {"cephadm"}}
-# Non-Ceph utilities a role must keep as its own required paths, beyond the
-# shell basics every role keeps. The Go library's RBD immutable object cache
-# lease runs these in the rbd-aux client container; check-runtime.sh lists the
-# same set (cache_utilities) and checks the forms the lease uses.
-UTILITIES = {"rbd-aux": {"flock", "realpath", "stat", "sha256sum", "readlink", "ln", "mv", "dirname",
-                         "cut", "head", "tail", "touch", "rmdir", "ls", "tr", "find", "grep"}}
+# Beyond the common shell tools, check-runtime.sh checks essential_utilities
+# for bootstrap and control, rgw_utilities for TLS replacement and listener
+# discovery, and cache_utilities for the rbd-aux immutable cache lease.
+UTILITIES = {
+    "essential": {"grep", "tr", "ls", "mv", "stat", "readlink"},
+    "rgw": {"mv", "readlink"},
+    "rbd-aux": {"flock", "realpath", "stat", "sha256sum", "readlink", "ln", "mv", "dirname",
+                "cut", "head", "tail", "touch", "rmdir", "ls", "tr", "find", "grep"},
+}
 # Files that only one Ceph executable reads stay with that executable. The
 # ceph-common payload of ceph-post-file includes the SSH identity (a private
 # key) and known hosts it uses to upload to an external service; no role

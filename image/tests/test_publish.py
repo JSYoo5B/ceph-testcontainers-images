@@ -35,7 +35,7 @@ def report(release=RELEASE, variant="official"):
         images["mgr-modules"]["requested_mgr_modules"] = ["dashboard", "telemetry", "volumes"]
     return {"status": "passed", "level": "quick", "preflight": "passed", "scenarios": "not_requested",
             "contract": "roles", "images": images, "functional": {},
-            "contract_sha256": hashlib.sha256((publish.check.HERE / "check-runtime.sh").read_bytes()).hexdigest(),
+            "contract_sha256": hashlib.sha256(publish.check.runtime_script().encode()).hexdigest(),
             "functional_sha256": publish.check.functional_sha256(),
             "checker_sha256": hashlib.sha256(Path(publish.check.__file__).read_bytes()).hexdigest()}
 

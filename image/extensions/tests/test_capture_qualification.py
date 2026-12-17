@@ -62,7 +62,7 @@ class CaptureQualificationTests(unittest.TestCase):
                          "architecture": arch, "revision": self.revision, "run_id": self.run_id,
                          "report_sha256": hashlib.sha256(report_data).hexdigest(), "targets": sorted(report["targets"]), "image": image}
             self.candidates[arch] = candidate
-            stage = self.job("stage-capture-extension (" + arch + ")", 1, ["Upload the exact tested helper", q.UPLOAD])
+            stage = self.job("publish-capture / stage-extension (" + arch + ")", 1, ["Upload the exact tested helper", q.UPLOAD])
             self.artifact("extension-candidate-capture-" + arch, {"extension-candidate.json": encoded(candidate)}, stage)
             self.index["manifests"].append({"platform": {"os": "linux", "architecture": arch}, "digest": image["digest"]})
         index_data = encoded(self.index)
@@ -71,10 +71,10 @@ class CaptureQualificationTests(unittest.TestCase):
                           "images": {"capture": {arch: value["image"]["digest"] for arch, value in self.candidates.items()}},
                           "platforms": {q.publish.extension_tag("capture", arch): value["image"] for arch, value in self.candidates.items()},
                           "indexes": {q.publish.extension_tag("capture"): {"digest": q.sha(index_data)}}}
-        promote = self.job("promote-capture-extension", 2, ["Overwrite the helper tags with the tested digests", q.UPLOAD])
+        promote = self.job("publish-capture / promote-extension", 2, ["Overwrite the helper tags with the tested digests", q.UPLOAD])
         self.artifact("extension-capture-promotion", {"promotion.json": encoded(self.promotion)}, promote)
         for arch, candidate in self.candidates.items():
-            job = self.job("verify-published-capture-extension / published-capture-extension (" + arch + ")", 4,
+            job = self.job("publish-capture / verify-published-extension / published-capture-extension (" + arch + ")", 4,
                            ["Pull the published digest and capture in Ceph targets' namespaces", q.GUARD, q.UPLOAD])
             self.published_jobs[arch] = job
             report = self.report(arch, candidate["image"]["image_id"], 4)
@@ -331,7 +331,7 @@ class CaptureQualificationTests(unittest.TestCase):
         self.assertTrue(any("linked/encrypted" in error for error in report["errors"]))
 
     def test_promotion_and_published_temporal_order(self):
-        job = next(job for job in self.jobs if job["name"] == "promote-capture-extension")
+        job = next(job for job in self.jobs if job["name"] == "publish-capture / promote-extension")
         job["started_at"] = time(0)
         self.reject()
 

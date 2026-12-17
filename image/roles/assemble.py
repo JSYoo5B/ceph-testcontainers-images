@@ -8,13 +8,6 @@ import stat
 import subprocess
 
 
-ROOT = Path("/runtime-rootfs")
-PACKAGES = (
-    "ceph-mon", "ceph-mgr", "ceph-osd", "ceph-mds", "ceph-radosgw",
-    "ceph-common", "python3-cephfs", "rbd-mirror", "cephfs-mirror", "cryptsetup", "libradosstriper1",
-    "ceph-immutable-object-cache", "procps-ng", "bash", "coreutils-single", "hostname",
-    "gawk", "ca-certificates", "filesystem",
-)
 OMIT = ("/usr/share/doc", "/usr/share/man", "/usr/share/info", "/dev", "/proc", "/sys")
 EXTRA_FILES = (
     "/bin", "/lib", "/lib64", "/sbin", "/etc/alternatives",
@@ -142,11 +135,3 @@ def assemble_rpm(materializer, packages, extra_files=EXTRA_FILES):
     source = os.environ.get("SOURCE_IMAGE", "unspecified")
     manifest.write_text("# source-image: " + source + "\n" + "\n".join(sorted(versions)) + "\n")
     print("Assembled %d packages and %d source paths" % (len(packages), len(materializer.copied)))
-
-
-def main():
-    assemble_rpm(Materializer(ROOT), PACKAGES)
-
-
-if __name__ == "__main__":
-    main()

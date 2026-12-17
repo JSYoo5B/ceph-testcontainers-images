@@ -18,8 +18,8 @@ import check
 import releases
 
 REGISTRY = releases.REGISTRY
-VARIANTS = ("official", "debian", "ubuntu")
-ARCHITECTURES = ("amd64", "arm64")
+VARIANTS = releases.VARIANTS
+ARCHITECTURES = releases.ARCHITECTURES
 CONTRACT = "roles"
 
 def active_roles(variant):
@@ -97,7 +97,7 @@ def validate_report(report, architecture, release, variant):
         require(image.get("cleanup", {}).get("status") == "passed", "Quick cleanup must pass")
         require(image.get("versions") and all(v["release"] == release for v in image["versions"].values()),
                 "Every image must use the published Ceph release " + release)
-    require(report.get("contract_sha256") == hashlib.sha256((check.HERE / "check-runtime.sh").read_bytes()).hexdigest()
+    require(report.get("contract_sha256") == hashlib.sha256(check.runtime_script().encode()).hexdigest()
             and report.get("checker_sha256") == hashlib.sha256(Path(check.__file__).read_bytes()).hexdigest(),
             "Check report must come from the current checker and image contract")
 

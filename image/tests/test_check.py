@@ -238,55 +238,45 @@ class ImageContractTests(unittest.TestCase):
         self.assertEqual(report["scenarios"], "not_run")
 
 
-class ProcessInspectionProbeTests(unittest.TestCase):
-    """Runs the probe's pgrep_inspection function against stub pgrep commands."""
+class ControlProbeTests(unittest.TestCase):
+    def test_missing_bootstrap_tools_and_control_python_fail(self):
+        script = check.runtime_script()
+        definitions = script[script.index("check() {"):script.index("for utility in sh mkdir")]
+        gating = script[script.index("core=false"):script.index("version() {")]
+        block = script[script.index("essential_utilities="):script.index("    check path:python3")]
+        program = ("role=essential\nfailed=0\nwork=/unused\nPATH=/nonexistent\n" + definitions +
+                   gating + block + "fi\nexit $failed\n")
+        result = subprocess.run(["sh", "-c", program], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1)
+        for tool in ("grep", "tr", "ls", "mv", "stat", "readlink", "ceph-conf"):
+            self.assertIn("FAILURE\tmissing_file\tpath:" + tool, result.stdout)
+        for probe in ("control-python", "python-supervisor", "control-stat", "runtime-readlink"):
+            self.assertIn("CHECK\tfailed\t" + probe, result.stdout)
 
-    def run_inspection(self, stub):
+    def test_role_requirements(self):
         script = (check.HERE / "check-runtime.sh").read_text()
-        start = script.index("pgrep_inspection() {")
-        function = script[start:script.index("\n}\n", start) + 3]
-        with tempfile.TemporaryDirectory() as temporary:
-            bin_dir = Path(temporary) / "bin"
-            bin_dir.mkdir()
-            if stub is not None:
-                pgrep = bin_dir / "pgrep"
-                pgrep.write_text("#!/bin/sh\n" + stub)
-                pgrep.chmod(0o755)
-            environment = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
-                               STUB_STATE=temporary, NATIVE_PGREP=self.native_pgrep or "false")
-            return subprocess.run(["/bin/sh", "-c", "work=$1\n" + function + "\npgrep_inspection", "sh", temporary],
-                                  env=environment, capture_output=True, text=True, timeout=60)
-
-    def setUp(self):
-        self.native_pgrep = shutil.which("pgrep")
-
-    def test_native_pgrep_finds_the_process_and_then_nothing(self):
-        if self.native_pgrep is None:
-            self.skipTest("the host has no pgrep")
-        result = self.run_inspection(None)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_wrong_answers_fail(self):
-        stubs = {
-            "never finds the process": ("exit 1\n", "while process"),
-            "reports another process": ("echo 1\n", "while process"),
-            "still reports the process after it exited": (
-                'if test -e "$STUB_STATE/called"; then echo 4242; exit 0; fi\n'
-                'touch "$STUB_STATE/called"\nexec "$NATIVE_PGREP" "$@"\n', "after process"),
-        }
-        for name, (stub, failure) in stubs.items():
-            with self.subTest(name):
-                if failure == "after process" and self.native_pgrep is None:
-                    self.skipTest("the host has no pgrep")
-                result = self.run_inspection(stub)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn(failure, result.stdout)
+        self.assertNotIn("pgrep", script)
+        gating = script[script.index("core=false"):script.index("version() {")]
+        block = script[script.index("essential_utilities="):script.index("    check path:python3")]
+        for role in check.ROLES:
+            program = 'check() { echo "$1"; }\nrole=$1\nwork=/tmp\n' + gating + block + "fi\n"
+            names = subprocess.check_output(["sh", "-c", program, "sh", role], text=True).split()
+            self.assertIn("path:ceph-conf", names)
+            self.assertIn("version:ceph-conf", names)
+            self.assertEqual("python-supervisor" in names, role != "mgr-modules")
+            self.assertEqual("control-python" in names, role in ("essential", "all"))
+            if role == "essential":
+                for tool in ("grep", "tr", "ls", "mv", "stat", "readlink"):
+                    self.assertIn("path:" + tool, names)
+            if role == "rgw":
+                self.assertIn("path:mv", names)
+                self.assertIn("path:readlink", names)
 
 
 class ParentCachePluginProbeTests(unittest.TestCase):
     """Runs the control probe's Python block against a stub plugin directory."""
 
-    def run_probe(self, plugin, role="all"):
+    def run_probe(self, plugin, role="all", lookup=True):
         script = (check.HERE / "check-runtime.sh").read_text()
         start = script.index("python3 - \"$role\" <<'PY' || failed=1\n") + len("python3 - \"$role\" <<'PY' || failed=1\n")
         block = script[start:script.index("\nPY\n", start)]
@@ -297,13 +287,21 @@ class ParentCachePluginProbeTests(unittest.TestCase):
                 plugin(plugin_dir / "librbd" / "libceph_librbd_parent_cache.so", Path(temporary))
             bin_dir = Path(temporary) / "bin"
             bin_dir.mkdir()
-            stub = bin_dir / ("ceph-conf" if role == "rbd-aux" else "ceph-mgr")
+            stub = bin_dir / "ceph-conf"
             stub.write_text("#!/bin/sh\necho 'did not load config file' >&2\necho %s\n" % plugin_dir)
+            if not lookup:
+                stub.write_text("#!/bin/sh\necho /wrong\nexit 1\n")
             stub.chmod(0o755)
             environment = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ["PATH"])
             result = subprocess.run([sys.executable, "-c", block, role], env=environment,
                                     capture_output=True, text=True, timeout=60)
-        return [line for line in result.stdout.splitlines() if "rbd-parent-cache" in line]
+        return [line for line in result.stdout.splitlines() if "rbd-parent-cache" in line or
+                (not lookup and "config:plugin_dir" in line)]
+
+    def test_failed_lookup_is_not_a_missing_plugin(self):
+        for role in ("all", "rbd-aux"):
+            self.assertEqual(self.run_probe(None, role, False), [
+                "CHECK\tfailed\tconfig:plugin_dir", "FAILURE\tquick_failure\tconfig:plugin_dir"])
 
     @staticmethod
     def compiled(source):
@@ -408,7 +406,7 @@ class OfflineStoreQuickCheckTests(unittest.TestCase):
 
     def test_monstore_version_requires_its_native_positional_arguments(self):
         script = (check.HERE / "check-runtime.sh").read_text()
-        functions = script[script.index('version() {'):script.index('# pgrep -f')]
+        functions = script[script.index('version() {'):script.index('# The Go kernel')]
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / 'ceph-monstore-tool'
             binary.write_text('#!/bin/sh\n'
@@ -437,7 +435,7 @@ class KernelClientProbeTests(unittest.TestCase):
     def probe(self, role, missing="", usage="usage: rbd device map [options]", status=0):
         script = (check.HERE / "check-runtime.sh").read_text()
         definitions = script[script.index("check() {"):script.index("for utility in sh mkdir")]
-        gating = script[script.index("core=false\n"):script.index("# pgrep -f")]
+        gating = script[script.index("core=false\n"):script.index("# The Go kernel")]
         start = script.index('if "$client"; then\n    rbd_device_map_help()')
         block = script[start:script.index("\nfi\n", start) + 4]
         program = ("set -u\nrole=$1\nfailed=0\nwork=$2\n" + definitions + gating +

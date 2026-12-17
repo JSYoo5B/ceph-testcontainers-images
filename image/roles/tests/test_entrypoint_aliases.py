@@ -99,7 +99,7 @@ class EntrypointAliasTests(unittest.TestCase):
                     (analyze, 'EXTRA_FILES', ()), (analyze, 'EXTRA_TREES', ()),
                     (backend, 'load', lambda *_: (inventory, set, ())),
                     (backend, 'roots', lambda *_: {'essential': ('ceph-osd-classic',)}),
-                    (contract, 'ROLES', ('essential',)),
+                    (contract, 'ROLES', ('essential',)), (contract, 'UTILITIES', {}),
                     (runtime.ceph_license, 'CANDIDATES', (str(copying),)),
                     (runtime.shutil, 'which', lambda name: str(self.entry) if name == 'ceph-osd' else None)):
                 stack.enter_context(mock.patch.object(module, name, value))
@@ -130,7 +130,7 @@ class EntrypointAliasTests(unittest.TestCase):
         for supplement in (None, {'schema': 1}):
             with self.subTest(supplement=supplement), ExitStack() as stack:
                 for module, name, value in ((backend, 'load', lambda *_: ({}, set, ())),
-                        (backend, 'roots', lambda *_: {'essential': ()}), (contract, 'ROLES', ('essential',)),
+                        (backend, 'roots', lambda *_: {'essential': ()}), (contract, 'ROLES', ('essential',)), (contract, 'UTILITIES', {}),
                         (runtime.ceph_license, 'CANDIDATES', (str(copying),)),
                         (runtime.ceph_license, 'restore', lambda *_: supplement),
                         (runtime.subprocess, 'check_output', lambda *_, **__: 'ceph version 20.2.4'),
