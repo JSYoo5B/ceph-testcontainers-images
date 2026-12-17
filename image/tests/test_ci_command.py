@@ -23,14 +23,14 @@ class ImageCommandTests(unittest.TestCase):
 
     def test_full_all_selects_every_available_catalogued_cohort(self):
         result=ci_command.select(*fixture())
-        self.assertEqual(len(result['matrix']['include']),85)
-        self.assertEqual(len({(c['release'],c['variant'],c['architecture']) for c in result['matrix']['include']}),85)
+        self.assertEqual(len(result['matrix']['include']),91)
+        self.assertEqual(len({(c['release'],c['variant'],c['architecture']) for c in result['matrix']['include']}),91)
         self.assertEqual(len(ci_command.select(*fixture('/ci run image-full on 19.2.5'))['matrix']['include']),6)
         # The catalogue has no usable Ubuntu 19.2.6 arm64 input.
         cells=ci_command.select(*fixture('/ci run image-full on 19.2.6'))['matrix']['include']
         self.assertEqual(len(cells),5)
         self.assertNotIn(('ubuntu','arm64'),{(c['variant'],c['architecture']) for c in cells})
-        self.assertEqual(len(ci_command.select(*fixture('/ci run image-quick on all'))['matrix']['include']),15)
+        self.assertEqual(len(ci_command.select(*fixture('/ci run image-quick on all'))['matrix']['include']),16)
 
     def test_only_the_owner_may_request_or_retry_checks(self):
         # The owner's command, and its re-run by the owner, are accepted.

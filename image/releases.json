@@ -1145,6 +1145,105 @@
           }
         }
       }
+    },
+    "21.2.1": {
+      "codename": "umbrella",
+      "official": {
+        "source": "quay.io/ceph/ceph:v21.2.1@sha256:b50269589f61b5c4ffa23d98b861b1584a1c300d1874599dd408b5f2a96d7244",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:30850062892957e55a5b18d6743cf2ac4b59123cb64b60d495d35a03852b298b",
+          "arm64": "sha256:32c21ca6ca772e909b0d6801d5b543b4b44f38c5e5238a6eb952f70cd2ce0ee6"
+        },
+        "cpu_baseline": {
+          "amd64": "x86-64-v3"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "21.2.1-1bookworm",
+        "mgr_packages": "ceph-mgr-mirroring=21.2.1-1bookworm ceph-mgr-snap-schedule=21.2.1-1bookworm",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-21.2.1/dists/bookworm/Release",
+          "release_sha256": "fcfe62f72eeb17758aeb4bf67543828f37d6c3842d484062d0e5aac623badadc",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-21.2.1/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "6b473385a189bbbefbc0329402fb9032cdcfc13cacf4bfaa46e1f7eb738f74e8"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-21.2.1/dists/bookworm/main/binary-arm64/Packages.gz",
+              "sha256": "2283e11ad9bd615944612f053a29d96a281341292b4a14308f02467f3b01d675"
+            }
+          },
+          "additional_packages": {
+            "ceph-mgr-mirroring": {
+              "version": "21.2.1-1bookworm",
+              "architecture": "all",
+              "filename": "pool/main/c/ceph/ceph-mgr-mirroring_21.2.1-1bookworm_all.deb",
+              "size": 33984,
+              "sha256": "4ce15de42e1cece3ea0c3051bba15e32b3e05988a4c2b59d56f36b7be7d4777a"
+            },
+            "ceph-mgr-snap-schedule": {
+              "version": "21.2.1-1bookworm",
+              "architecture": "all",
+              "filename": "pool/main/c/ceph/ceph-mgr-snap-schedule_21.2.1-1bookworm_all.deb",
+              "size": 22744,
+              "sha256": "1ad7ee3455d6a8622741204ab8b333c6fea703e3a4e75ce7a0143395d5e68f0d"
+            }
+          }
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55",
+        "base_name": "ubuntu:24.04",
+        "suite": "noble",
+        "package": "21.2.1-1noble",
+        "mgr_packages": "ceph-mgr-mirroring=21.2.1-1noble ceph-mgr-snap-schedule=21.2.1-1noble",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-21.2.1/dists/noble/Release",
+          "release_sha256": "236ddffbba0a4eb51363bc213a2d1fe152c18f91b2b2d18a8bab733a7141a297",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-21.2.1/dists/noble/main/binary-amd64/Packages.gz",
+              "sha256": "7c6c3c1d83efa4b1f800c9e67ab74f2c71de46b01794ed98957efecc3d15672b"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-21.2.1/dists/noble/main/binary-arm64/Packages.gz",
+              "sha256": "034cb5a2f65e137a1871665613e7a39660c5feb625221deb1b69d83695e447ea"
+            }
+          },
+          "additional_packages": {
+            "ceph-mgr-mirroring": {
+              "version": "21.2.1-1noble",
+              "architecture": "all",
+              "filename": "pool/main/c/ceph/ceph-mgr-mirroring_21.2.1-1noble_all.deb",
+              "size": 34642,
+              "sha256": "f747c3244e0c0a63b6eeb8e9b8f1b0a9bdff4fc5d98378ccba1232dc97f40f4f"
+            },
+            "ceph-mgr-snap-schedule": {
+              "version": "21.2.1-1noble",
+              "architecture": "all",
+              "filename": "pool/main/c/ceph/ceph-mgr-snap-schedule_21.2.1-1noble_all.deb",
+              "size": 23158,
+              "sha256": "04d48fcecae246488dc07562d8d6ac7d9b8c2f15080f700736d414205505edf9"
+            }
+          }
+        }
+      }
     }
   }
 }

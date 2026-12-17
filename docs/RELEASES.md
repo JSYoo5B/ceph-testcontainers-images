@@ -26,11 +26,11 @@ and Docker Hub ([Distribution](#distribution)).
 
 ## Catalogue
 
-The catalogue holds 15 releases:
+The catalogue holds 16 releases:
 
 - Squid: 19.2.0 through 19.2.7.
 - Tentacle: 20.2.0 through 20.2.5. 20.2.4 is the default.
-- Umbrella: 21.2.0.
+- Umbrella: 21.2.0 and 21.2.1.
 
 For every release it pins:
 
@@ -96,7 +96,7 @@ executable is changed and the assembly stays offline.
 
 ## Unavailable cohorts
 
-Of the 90 release/variant/architecture cohorts, 85 have usable inputs. The
+Of the 96 release/variant/architecture cohorts, 91 have usable inputs. The
 other five are marked unavailable in the catalogue with their reason. They are
 never built or substituted with another distribution or release, and promotion
 publishes those releases without that child: the variant's role indexes list
