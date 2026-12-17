@@ -1148,6 +1148,33 @@
     },
     "21.2.1": {
       "codename": "umbrella",
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
+      },
       "official": {
         "source": "quay.io/ceph/ceph:v21.2.1@sha256:b50269589f61b5c4ffa23d98b861b1584a1c300d1874599dd408b5f2a96d7244",
         "architectures": [
