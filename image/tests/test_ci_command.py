@@ -100,7 +100,21 @@ class ImageCommandTests(unittest.TestCase):
         self.assertEqual(set(functional),{'full','rgw-only'})
         self.assertIn('rgw-multisite',functional['rgw-only'])
         self.assertFalse(any('client=' in item for item in functional['rgw-only']))
-        self.assertFalse(any('publish' in item for cmd in (*gate,*functional.values()) for item in cmd))
+        self.assertFalse(any(publishes(cmd) for cmd in (*gate,*functional.values())))
+
+    def test_publication_check_ignores_the_checkout_location(self):
+        script='/work/publish-path/image/check.py'
+        self.assertFalse(publishes([sys.executable,script,'--output-dir','output/quick']))
+        for cmd in (['make','publish'],[sys.executable,'image/publish.py'],[sys.executable,script,'--publish']):
+            with self.subTest(cmd=cmd):self.assertTrue(publishes(cmd))
+
+
+def publishes(cmd):
+    """Whether a command names publication. A Python command counts by its
+    script's file name and its arguments, not by the interpreter or the
+    checkout directory it runs from."""
+    words=[Path(cmd[1]).name,*cmd[2:]] if cmd[0]==sys.executable else cmd
+    return any('publish' in item for item in words)
 
 
 class FunctionalAuxiliaryTests(unittest.TestCase):
