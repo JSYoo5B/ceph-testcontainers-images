@@ -47,7 +47,9 @@ These apply to every role. The official image meets all of them.
 - Versions: Ceph executables report `ceph version <release> (<commit>)` for `--version`.
   `ceph-monstore-tool` needs a store-path and command before that global
   option: the quick check uses a nonexistent path with `get monmap --version`,
-  which exits before opening a store. All Ceph executables in one image report the same release and commit, and images combined in one cluster report the same release.
+  which exits before opening a store. Quincy and Reef also validate the
+  arguments to `ceph-objectstore-tool` first. The checker supplies a nonexistent
+  data path and `--op list --version` and requires the version line. All Ceph executables in one image report the same release and commit, and images combined in one cluster report the same release.
 
 ## Role requirements
 

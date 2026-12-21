@@ -365,7 +365,7 @@ class CephfsRecoveryToolQuickCheckTests(unittest.TestCase):
 
     def test_check_failure_is_reported_as_a_loading_failure(self):
         script = (check.HERE / "check-runtime.sh").read_text()
-        self.assertIn("library-load:*|class-load:*|version:*) kind=loading_failure", script)
+        self.assertIn("library-load:*|class-load:*) kind=loading_failure", script)
 
 
 class BlueStoreToolQuickCheckTests(unittest.TestCase):
@@ -403,6 +403,42 @@ class OfflineStoreQuickCheckTests(unittest.TestCase):
             for tool in ("ceph-objectstore-tool", "ceph-kvstore-tool", "ceph-monstore-tool"):
                 self.assertEqual("version:" + tool in result.stdout.split(),
                                  role in ("essential", "all"), (role, tool))
+
+    def test_objectstore_version_requires_real_matching_output_without_a_store(self):
+        script = (check.HERE / "check-runtime.sh").read_text()
+        definitions = script[script.index("check() {"):script.index("for utility in sh mkdir")]
+        version = script[script.index("version() {"):script.index("# The Go kernel")]
+        invocation = next(line for line in script.splitlines() if "check version:ceph-objectstore-tool " in line)
+        program = 'work=$1\nfailed=0\n' + definitions + version + invocation + '\nexit $failed'
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / "ceph-objectstore-tool"
+            (Path(folder) / "awk").symlink_to(shutil.which("awk"))
+
+            def run():
+                return subprocess.run(["/bin/sh", "-c", program, "probe", folder],
+                                      env=dict(os.environ, PATH=folder), capture_output=True,
+                                      text=True, timeout=60)
+
+            self.assertIn("FAILURE\tmissing_file\tversion:ceph-objectstore-tool", run().stdout)
+            for body, failure in (
+                    ("echo 'Must provide --data-path'; exit 1", "quick_failure"),
+                    ("echo 'Usage: tool'", "quick_failure"),
+                    ("echo 'error while loading shared libraries' >&2; exit 127", "loading_failure"),
+                    ("echo 'ceph version 18.2.8 (abc) reef (stable)'", None)):
+                binary.write_text('#!/bin/sh\n'
+                                  'test "$#" = 5 && test "$1" = --data-path && test ! -e "$2" && '
+                                  'test "$3 $4 $5" = "--op list --version" || exit 99\n' + body + '\n')
+                binary.chmod(0o755)
+                result = run()
+                if failure:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("FAILURE\t" + failure + "\tversion:ceph-objectstore-tool", result.stdout)
+                    self.assertNotIn("VERSION\t", result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(check.parse_probe(result.stdout)[1][binary.name]["commit"], "abc")
+                    with self.assertRaisesRegex(check.CheckError, "different release/commit"):
+                        check.parse_probe(result.stdout + "VERSION\tceph-osd\tceph version 18.2.8 (def)\n")
 
     def test_monstore_version_requires_its_native_positional_arguments(self):
         script = (check.HERE / "check-runtime.sh").read_text()

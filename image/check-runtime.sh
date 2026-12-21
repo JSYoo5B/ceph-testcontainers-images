@@ -11,13 +11,15 @@ work=/tmp/ceph-image-check-$$
 check() {
     name=$1
     shift
+    version_failure=loading_failure
     if "$@"; then
         printf 'CHECK\tpassed\t%s\n' "$name"
     else
         printf 'CHECK\tfailed\t%s\n' "$name"
         case "$name" in
             path:*|object-class:*) kind=missing_file ;;
-            library-load:*|class-load:*|version:*) kind=loading_failure ;;
+            library-load:*|class-load:*) kind=loading_failure ;;
+            version:*) kind=$version_failure ;;
             *) kind=quick_failure ;;
         esac
         printf 'FAILURE\t%s\t%s\n' "$kind" "$name"
@@ -101,13 +103,18 @@ esac
 version() {
     binary=$1
     shift
-    external_command "$binary" && "$binary" "$@" --version > "$work/version" 2>&1 || {
+    external_command "$binary" || { version_failure=missing_file; return 1; }
+    "$binary" "$@" --version > "$work/version" 2>&1 || {
+        if awk '/^(Must provide |[Uu]sage:)/ {found=1} END {exit !found}' "$work/version"; then
+            version_failure=quick_failure
+        fi
         cat "$work/version" 2>/dev/null || true
         return 1
     }
     # Python startup diagnostics can precede the version (notably on Alpine).
     # Preserve them in the log, but emit exactly one protocol VERSION record.
     cat "$work/version"
+    version_failure=quick_failure
     release=$(awk '/^ceph version / {count++; value=$0} END {if (count != 1) exit 1; print value}' "$work/version") || return 1
     printf 'VERSION\t%s\t%s\n' "$binary" "$release"
 }
@@ -464,7 +471,8 @@ plugins() {
 if "$osd"; then
     check version:ceph-osd version ceph-osd
     check version:ceph-bluestore-tool version ceph-bluestore-tool
-    check version:ceph-objectstore-tool version ceph-objectstore-tool
+    # Quincy and Reef validate the path and operation before global options.
+    check version:ceph-objectstore-tool version ceph-objectstore-tool --data-path "$work/objectstore" --op list
     check version:ceph-kvstore-tool version ceph-kvstore-tool
     # monstore parses a store path and command before its global --version.
     # Version exits before opening this nonexistent store.

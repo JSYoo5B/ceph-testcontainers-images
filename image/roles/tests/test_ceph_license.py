@@ -93,10 +93,25 @@ class LicenseRestorationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'immutable'):
             self.restore()
 
+    def test_quincy_requires_ceph_license_even_with_iscsi_copying(self):
+        other = self.root / 'usr/share/doc/ceph-iscsi/COPYING'
+        other.parent.mkdir(parents=True)
+        other.write_text('unrelated')
+        with self.assertRaisesRegex(ValueError, 'Missing required Ceph COPYING'):
+            ceph_license.required_path(self.root)
+        directory = Path(__file__).resolve().parents[1]
+        version = 'ceph version 17.2.8 (f817ceb7f187defb1d021d6328fa833eb8e943b3) quincy (stable)'
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            ceph_license.restore('17.2.8', version.replace('f817', '0817'), directory, self.root)
+        record = ceph_license.restore('17.2.8', version, directory, self.root)
+        self.assertEqual(ceph_license.required_path(self.root), record['restored_path'])
+        self.assertEqual(record['sha256'],
+                         'afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6')
+
     def test_vendored_records_bind_each_patch_to_its_immutable_asset(self):
         directory = Path(__file__).resolve().parents[1]
         records = json.loads((directory / 'ceph-licenses.json').read_text())['releases']
-        self.assertEqual(set(records), {f'19.2.{p}' for p in range(8)} | {f'20.2.{p}' for p in range(6)})
+        self.assertEqual(set(records), {"17.2.8"} | {f'19.2.{p}' for p in range(8)} | {f'20.2.{p}' for p in range(6)})
         for release, record in records.items():
             version = 'ceph version ' + release + ' (' + record['commit'] + ') release (stable)'
             loaded, content = ceph_license.load_record(release, version, directory)

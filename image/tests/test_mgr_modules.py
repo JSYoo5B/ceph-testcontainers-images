@@ -131,7 +131,7 @@ class MGRModuleProbeTests(unittest.TestCase):
             expected = set(ALWAYS_ON) | {"volumes", "rbd_support", "mirroring", "snap_schedule"}
             self.assertEqual({name.split(":", 1)[1] for name in checks if name.startswith("mgr-module:")}, expected)
             self.assertTrue(all(status == "passed" for status in checks.values()), checks)
-            for release in ("19.2.5", "21.2.0"):
+            for release in ("18.2.8", "19.2.5", "21.2.0"):
                 self.assertEqual(self.run_probe(root, release)[0].returncode, 0)
 
     def version_probe(self, body):
