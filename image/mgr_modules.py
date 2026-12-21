@@ -15,6 +15,10 @@ import tempfile
 ALWAYS_ON = dict.fromkeys(('19', '20', '21'), (
     'balancer', 'crash', 'devicehealth', 'orchestrator', 'pg_autoscaler', 'progress',
     'rbd_support', 'status', 'telemetry', 'volumes'))
+# v18.2.8 MgrMonitor.cc, CEPH_RELEASE_REEF. Limit this observation to that build.
+ALWAYS_ON['18.2.8'] = (
+    'crash', 'status', 'progress', 'balancer', 'devicehealth', 'orchestrator',
+    'rbd_support', 'volumes', 'pg_autoscaler', 'telemetry')
 BASELINE = ('volumes', 'rbd_support', 'mirroring', 'snap_schedule')
 # Files a module needs besides Python, checked only when it is selected.
 ASSETS = {'dashboard': ('frontend/dist',)}
@@ -1044,7 +1048,7 @@ if __name__ == "__main__":
     present = bool(sys.argv[1]) and (root / 'mgr_module.py').is_file()
     result('mgr-module-path', present, 'missing_file',
            '' if present else 'mgr_module_path %r has no mgr_module.py' % sys.argv[1])
-    always_on = ALWAYS_ON.get(release.split('.')[0], None)
+    always_on = ALWAYS_ON.get(release, ALWAYS_ON.get(release.split('.')[0]))
     result('mgr-baseline-list', always_on is not None, 'quick_failure',
            '' if always_on is not None else 'no recorded always-on MGR modules for release %r' % release)
     invalid = [name for name in requested if not NAME.match(name)]

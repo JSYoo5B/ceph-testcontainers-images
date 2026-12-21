@@ -105,7 +105,7 @@ the image's effective paths rather than a distribution's fixed layout.
 | OSD plugin files | essential | Query `plugin_dir` and require shared objects in the compressor and erasure-code groups; verifies plugin files are present, without claiming every plugin has loaded or processed data |
 | Gateway prerequisites | rgw | Require `readlink` on PATH and run `radosgw`/`radosgw-admin` version checks; verifies required gateway/admin executables start and the socket-inspection utility is available |
 | Metadata-server prerequisite | cephfs | Run `ceph-mds --version`; verifies the MDS executable and its startup dependency closure load |
-| Offline store tools | essential/all | Run `ceph-objectstore-tool --version`, `ceph-kvstore-tool --version` and `ceph-monstore-tool <nonexistent-path> get monmap --version`; parse matching release/commit and load the runtime closure without opening a store |
+| Offline store tools | essential/all | Run `ceph-objectstore-tool --data-path <nonexistent-path> --op list --version`, `ceph-kvstore-tool --version` and `ceph-monstore-tool <nonexistent-path> get monmap --version`; parse matching release/commit and load the runtime closure without opening a store |
 | CephFS recovery tools | cephfs/all | Run `cephfs-journal-tool --version`, `cephfs-data-scan --version` and `cephfs-table-tool --version` and parse release/commit; verifies executable and shared-library loading without reading or modifying a filesystem |
 
 OSD object-class relocation checks do not require Python or a compiler in the
