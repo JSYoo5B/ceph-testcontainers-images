@@ -144,6 +144,11 @@ substitutes for MGR's embedded bindings; it does not establish native `CanRun`.
 Likewise, the clock operation's manifest/ELF admission is distinct from the
 publication check's complete filesystem and target-load qualification.
 
+Select each offline tool contract on the image that will run the tool.
+Before coordinated MON reopen, also select `monitor-validation` on the
+retained MON daemon image. These checks probe the Python supervisor and
+look up executables without running a store tool or opening a store.
+
 <!-- BEGIN library-preflight -->
 | Contract | Check key | Requirement | Documentation |
 | --- | --- | --- | --- |
@@ -161,6 +166,19 @@ publication check's complete filesystem and target-load qualification.
 | `immutable-object-cache` | `image.cache.binary` | Immutable object cache executable | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `immutable-object-cache` | `image.cache.plugin` | librbd parent_cache plugin | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `dashboard` | `image.dashboard` | Native MGR's Dashboard module availability and CanRun | [optional MGR role](ROLES.md#the-mgr-modules-role) |
+| `ceph-objectstore-tool` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
+| `ceph-objectstore-tool` | `image.ceph-objectstore-tool` | `ceph-objectstore-tool` executable lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `ceph-bluestore-tool` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
+| `ceph-bluestore-tool` | `image.ceph-bluestore-tool` | `ceph-bluestore-tool` executable lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `ceph-kvstore-tool` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
+| `ceph-kvstore-tool` | `image.ceph-kvstore-tool` | `ceph-kvstore-tool` executable lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `ceph-monstore-tool` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
+| `ceph-monstore-tool` | `image.ceph-monstore-tool` | `ceph-monstore-tool` executable lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `monitor-validation` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
+| `monitor-validation` | `image.ceph-kvstore-tool` | `ceph-kvstore-tool` executable lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `monitor-validation` | `image.ceph-monstore-tool` | `ceph-monstore-tool` executable lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
+| `monitor-validation` | `image.sh` | `sh` executable lookup | [common requirements](IMAGE_REQUIREMENTS.md#common-requirements) |
+| `monitor-validation` | `image.cat` | `cat` executable lookup | [common requirements](IMAGE_REQUIREMENTS.md#common-requirements) |
 <!-- END library-preflight -->
 
 ### Zone boundary helper
