@@ -92,7 +92,8 @@ it. For the builds listed in
 role extraction restores only the vendored upstream text pinned to the exact
 observed Ceph build commit and SHA256. Existing license files are preserved,
 every affected role records the addition in `license-supplement.json`, no Ceph
-executable is changed and the assembly stays offline.
+executable is changed and the assembly stays offline. The 17.2.8 record is for local extraction with
+`--restore-ceph-license 17.2.8` only. It adds no release to the catalogue.
 
 ## Unavailable cohorts
 

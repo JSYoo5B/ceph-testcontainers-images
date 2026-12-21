@@ -12,6 +12,15 @@ CANDIDATES = ('/usr/share/doc/ceph/COPYING', '/usr/share/licenses/ceph/COPYING',
               '/usr/share/doc/ceph-common/copyright')
 
 
+def required_path(root=Path('/')):
+    for candidate in CANDIDATES:
+        if (root / candidate.lstrip('/')).is_file():
+            return candidate
+    raise ValueError('Missing required Ceph COPYING or copyright file. Checked '
+                     + ', '.join(CANDIDATES)
+                     + '. Use --restore-ceph-license only for a verified exact build.')
+
+
 def load_record(release, version, directory):
     directory = Path(directory)
     mapping = json.loads((directory / 'ceph-licenses.json').read_text())

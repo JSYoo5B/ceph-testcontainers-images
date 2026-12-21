@@ -117,7 +117,7 @@ def configure(kind):
                  for p in pkg['files'] if str(Path(p).parent) in ('/usr/bin','/usr/sbin','/bin','/sbin')}
     excluded = {role: sorted(ceph_bins - executables[role] - contract.implementation_names(role, ceph_bins))
                 for role in roles}
-    copying = next(p for p in ceph_license.CANDIDATES if Path(p).is_file())
+    copying = ceph_license.required_path()
     # The required COPYING probe follows the actual retained license path;
     # an alternative source layout must not silently remove this proof.
     probe_paths = tuple(copying.lstrip('/') if p == 'usr/share/doc/ceph/COPYING' else p
