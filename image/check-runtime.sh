@@ -1,6 +1,7 @@
 #!/bin/sh
-# Quick check of the image requirements. No build metadata, package manager or
-# Python probes run only in roles that provide the interpreter. Run only in a disposable container as root.
+# Run the quick requirement check as root in a disposable container.
+# It needs no build metadata or package manager. Python probes run only
+# for roles that require the interpreter.
 set -u
 role=${1:?role required}
 shift

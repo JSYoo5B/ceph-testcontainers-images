@@ -30,7 +30,7 @@ source-packages.txt. Each row records its version, source package (origin),
 SPDX license expression, aports commit and upstream project URL. Package
 notices supplied by those packages are retained.
 Ceph's upstream license notice is /usr/share/licenses/ceph/COPYING.
-In control/all, modifications.json records the cephfs-mirror ELF GNU_STACK
+When present, modifications.json records the cephfs-mirror ELF GNU_STACK
 size adjustment, with original and modified hashes. Executable code and
 stack permission flags are unchanged; image/alpine/Dockerfile contains the
 complete adjustment procedure.

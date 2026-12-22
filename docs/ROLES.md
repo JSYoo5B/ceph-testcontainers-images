@@ -4,7 +4,7 @@ Each role supplies the following runtime capabilities.
 
 | Role | Required capability |
 | --- | --- |
-| essential | MON, MGR, OSD and offline store tools `ceph-bluestore-tool`, `ceph-objectstore-tool`, `ceph-kvstore-tool` and `ceph-monstore-tool`; ceph CLI, keyring/monmap bootstrap, Python command supervision, release always-on MGR modules and volumes/rbd_support/mirroring/snap_schedule with dependencies; BlueStore, rbd/rgw/cephfs/hello/lock classes, compressor and erasure-code plugins |
+| essential | MON, MGR, OSD and offline store tools `ceph-bluestore-tool`, `ceph-objectstore-tool`, `ceph-kvstore-tool` and `ceph-monstore-tool`; ceph CLI, keyring/monmap bootstrap, CRUSH map compilation with `crushtool`, Python command supervision, release always-on MGR modules and volumes/rbd_support/mirroring/snap_schedule with dependencies; BlueStore, rbd/rgw/cephfs/hello/lock classes, compressor and erasure-code plugins |
 | client | ceph/rados/rbd and offline CRUSH/OSD map diagnostics (`crushtool`, `osdmaptool`); Python rados/rbd/cephfs, ceph_argparse/ceph_daemon; libradosstriper, librbd LUKS1/LUKS2, libcryptsetup and cryptsetup executable; Python command supervision and [kernel client userspace](IMAGE_REQUIREMENTS.md#kernel-client-userspace) |
 | cephfs | MDS, cephfs-mirror and recovery tools `cephfs-journal-tool`, `cephfs-data-scan` and `cephfs-table-tool`, their libraries, local ceph CLI and Python process supervision for cephfs-mirror admin-socket reads |
 | rbd-aux | rbd-mirror and cache-capable client runtime: rados/rbd CLI/bindings, ceph-immutable-object-cache and the librbd parent_cache plugin, local ceph CLI and Python process supervision for cache operations |
@@ -21,7 +21,8 @@ plugin and consuming librbd client share the cache client's container/socket.
 The client quick check creates and prints an OSD map, exports its CRUSH map,
 decodes/recompiles it, then verifies exact CRUSH bytes after import/export.
 The package closure includes the map-tool owner package; unrelated daemon
-executables remain excluded. Essential retains its bootstrap `crushtool`.
+executables remain excluded. Tests can use `crushtool` in the essential control
+container to compile a custom CRUSH map.
 
 The essential role carries the offline tools for MON and OSD stores:
 
@@ -359,9 +360,7 @@ invariants and failure classification when changing test placement.
 Eleven image scenarios do not prove native cache use, scheduling, daemon
 failover or every protocol. Those retain explicit downstream Go coverage.
 Build, quick, selected functional, full functional and consumer results remain
-separate evidence. Remeasure final manifests/layers; the previous size PoC
-included RGW administration in the ordinary client and is not this contract's
-final size result. Image size does not establish startup/CPU/RAM savings.
+separate evidence. Measure size using the final manifests and layers. Image size does not establish startup/CPU/RAM savings.
 
 
 ## Measuring final images

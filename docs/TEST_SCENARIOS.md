@@ -80,7 +80,7 @@ the image's effective paths rather than a distribution's fixed layout.
 | Executable utilities | All | Find `sh`, `mkdir`, `cp`, `cat`, `rm`, `test`, `sleep`, `hostname` and `awk` as executable files on PATH, and check `/bin/sh`; establishes the bootstrap command prerequisites, including commands invoked directly through Docker exec |
 | Writable Ceph paths | All | Create a test file in each configuration/data/run/log path and `/tmp`, copy it, read and compare its content, then remove it; verifies the paths support bootstrap file operations |
 | New directories | All | Create a fresh directory below `/`, perform the same file operations and remove it; verifies the module can choose a new destination for copied files |
-| Temporary-directory permissions | All | Check `/tmp` has its sticky bit; Python-bearing roles also check mode `1777` through Python; verifies the expected temporary-directory permissions |
+| Temporary-directory permissions | All | Check `/tmp` has its sticky bit; only `essential` and `all` use Python to verify the exact mode `1777` |
 | Hostname resolution | All | Run `hostname -i` with a disposable hostname mapping and require a nonempty address; verifies the address lookup used to build the monmap can run |
 | Idle client process | All | Start `sleep infinity`, wait one second, require the process to remain alive, then terminate it; verifies an idle client container can stay available for later commands |
 | Ceph executables | Each role | Run the required Ceph binaries with `--version` and parse release/commit; verifies executable startup and reported version consistency within the image and release consistency across the supplied role set |

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Extract five local Ceph role images from the official Ceph image.
+"""Build the five baseline roles and the all image from official or distribution images.
+The official source also supplies the optional mgr-modules role.
 
 Only Docker and Python 3.9+ are required on the host. After the source pull,
 package inspection and assembly run offline inside the source image.

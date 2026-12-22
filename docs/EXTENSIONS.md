@@ -123,7 +123,7 @@ After the quick check, each `--target` gets its own scenario on a private bridge
 13. The restart capture, last on the dual-stack bridge because it moves its target to a new namespace: the filter `tcp port 7000 and host <peer's IPv4 address>`. The peer connects from source port 24000, then the target container is restarted (`docker restart -t 0`) while tcpdump runs. The target must run again in a new network sandbox. The checker records whether tcpdump still ran at that point, starts a new server in the new namespace and has the peer connect from source port 24001 to the target's address after the restart. The helper must not be in the new namespace, and neither the old nor the new interface of the target may be in the namespace it joined. tcpdump either exits with a nonzero status (`end: exited`) or keeps running and is stopped with `SIGTERM` (`end: kept running`); the report records which. Its file is partial evidence as in the abrupt capture, and every record must belong to the connection from port 24000. Any record of the connection from port 24001, the one after the restart, fails, and so does a record of any other connection.
 14. Every container and both networks carry the scenario's label and are removed; cleanup passes only when no labelled container or network remains.
 
-The first bridge stays IPv4 only, so steps 1 to 10 run as before the dual-stack bridge existed.
+Steps 1 to 10 use the IPv4-only bridge.
 
 Between steps 12 and 13, on the dual-stack bridge, the scenario also records a generator-admission observation under `ipv6_extension_probe`. It is not a requirement: it has `gating: false`, adds no capture to the set that publication requires, and cannot fail the scenario. It prepares a later IPv6 extension-header capture, whose sender would have to set one eight-byte Destination Options header (next header TCP, length 0, a PadN option of four zero bytes) with `IPV6_DSTOPTS`. In the Linux reference inspected (`ipv6_set_opt_hdr` in `net/ipv6/ipv6_sockglue.c`), that option needs `CAP_NET_RAW` in the network namespace's user namespace and is checked before the header is validated, so the peer, which runs with `--cap-drop=ALL`, is expected to be refused. The kernel pin is research evidence, not the runner's identity.
 
@@ -498,7 +498,7 @@ Each module of a `load` attempt gets one outcome:
 | `resident_after_interruption` | An interrupted insertion of this setup left it resident. Which binary the kernel holds is not established. |
 | `denied` | `insmod` failed with a permission or key error; the module is absent. |
 | `failed` | `insmod` failed otherwise (format, unknown symbol, ...); the module is absent. |
-| `refused` | A different file was inserted under this name earlier in the boot; replacing it needs a restart. |
+| `refused` | A different file was inserted under this name earlier in the boot (replacement requires a restart), or the engine restarted during setup (load result `uncertain`). |
 | `uncertain` | The insertion was interrupted; the journal keeps its intent. |
 
 Loading stops at the first module that is not resident. Modules inserted

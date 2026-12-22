@@ -2,8 +2,9 @@
 
 ## Purpose
 
-The role images are the default runtime for Ceph testcontainers. The upstream
-official image remains a complete aggregate compatibility reference for every
+The Go module requires callers to supply an image. Role images are optional,
+smaller replacements for the official Ceph image. The official image is the
+compatibility reference for every
 release in [the release catalogue](RELEASES.md). All baseline features
 must work with that image unmodified.
 
