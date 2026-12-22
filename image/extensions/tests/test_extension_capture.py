@@ -1167,6 +1167,7 @@ class CapturePublicationTests(unittest.TestCase):
             "missing target loss": change(lambda r: r["targets"][official]["captures"].pop("target_loss")),
             "missing abrupt": change(lambda r: r["targets"][official]["captures"].pop("abrupt")),
             "missing restart": change(lambda r: r["targets"][official]["captures"].pop("restart")),
+            "missing ipv6_ext": change(lambda r: r["targets"][official]["captures"].pop("ipv6_ext")),
             "missing ipv6": change(lambda r: r["targets"][official]["captures"].pop("ipv6")),
             "failed restart": change(lambda r: r["targets"][official]["captures"]["restart"].update(status="failed")),
             "ipv6 with problems": change(lambda r: r["targets"][official]["captures"]["ipv6"].update(problems=["x"])),

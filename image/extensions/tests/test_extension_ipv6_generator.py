@@ -327,13 +327,11 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual((probe["status"], probe["summary"]["capability_free_refused"]), ("inconclusive", None))
         self.assertEqual(result["status"], "passed")
 
-    def test_the_publication_gate_requires_the_extension_header_capture(self):
-        import publish
+    def test_capture_stop_set_and_documentation(self):
         keys = set(extension_capture.CAPTURE_STOPS)
         self.assertEqual(keys, {"traffic", "empty", "bound", "abrupt", "target_loss", "ipv6", "ipv6_ext", "restart"})
         docs = (Path(__file__).resolve().parents[3] / "docs" / "EXTENSIONS.md").read_text()
         self.assertNotIn("and IPv6 with extension headers.", docs)
-        self.assertTrue(callable(publish.extension_targets))
 
 
 if __name__ == "__main__":
