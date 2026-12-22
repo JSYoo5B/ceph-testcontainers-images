@@ -104,7 +104,7 @@ def configure(kind):
         for role in roles}
     executables = {role: contract.executables(role,
         {name for name in contract.OPTIONAL_EXECUTABLES.get(role, set())
-         if name in optional_available[role] and shutil.which(name)}, kind)
+         if name in optional_available[role] and shutil.which(name)})
         for role in roles}
     # Resolve executable paths in the source rather than impose a distro layout.
     required = {

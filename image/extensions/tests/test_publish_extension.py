@@ -525,6 +525,8 @@ class ExtensionPublicationTests(unittest.TestCase):
             self.assertEqual(observed[publish.extension_tag("netem")],
                              [publish.REGISTRY + "@" + digest(70), publish.REGISTRY + "@" + digest(71)])
             self.assertEqual(json.loads(args.output.read_text())["images"], {"netem": {"amd64": digest(70), "arm64": digest(71)}})
+            self.assertEqual(args.github_output.read_text(),
+                             "images=" + json.dumps(saved["images"], separators=(",", ":")) + "\n")
             self.assertEqual(publish.extension_tag("netem"), publish.REGISTRY + ":extension-netem-v1")
 
     def test_a_failed_extension_promotion_step_keeps_the_verified_steps_and_never_passes(self):

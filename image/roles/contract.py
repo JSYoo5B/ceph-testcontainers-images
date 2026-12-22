@@ -46,7 +46,7 @@ def roles(backend):
     return ROLES + tuple(role for role, backends in OPTIONAL_ROLES.items() if backend in backends)
 
 
-def executables(role, available, backend=None):
+def executables(role, available):
     names = EXECUTABLES[role] | (OPTIONAL_EXECUTABLES.get(role, set()) & set(available))
     return names
 
