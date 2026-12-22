@@ -134,11 +134,9 @@ def configure(kind):
                     if kind in ('rpm', 'deb') else None,
                     role_metadata=role_metadata, copying=copying, metadata_probe_paths=probe_paths, notices=notices)
     if kind == 'rpm':
-        # RPM materialization reads its own extra files, whereas planning
-        # reads the analyze extras. Generated required aliases reach both.
-        materialize = functools.partial(assemble.assemble_rpm, extra_files=tuple(sorted(
-            set(assemble.EXTRA_FILES) | utility_paths | entrypoint_aliases)))
-        return packaging.Build(extra_paths=frozenset(extras), materialize=materialize, **settings)
+        extras = frozenset(extras)
+        materialize = functools.partial(assemble.assemble_rpm, extra_paths=extras)
+        return packaging.Build(extra_paths=extras, materialize=materialize, **settings)
     # Preserve distribution licenses and the corresponding-source notice from
     # the fully installed source, including Alpine's documented ELF adjustment.
     extras = frozenset(extras | {copying})

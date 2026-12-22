@@ -7,13 +7,9 @@ import shutil
 import stat
 import subprocess
 
+import analyze
 
-OMIT = ("/usr/share/doc", "/usr/share/man", "/usr/share/info", "/dev", "/proc", "/sys")
-EXTRA_FILES = (
-    "/bin", "/lib", "/lib64", "/sbin", "/etc/alternatives",
-    "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/ld.so.cache",
-)
-EXTRA_TREES = ("/etc/pki/ca-trust", "/etc/pki/tls", "/etc/ssl")
+
 WRITABLE_DIRS = (
     "/etc/ceph", "/var/lib/ceph", "/var/run/ceph", "/var/log/ceph",
     "/tmp", "/tc", "/dev", "/proc", "/sys",
@@ -28,7 +24,7 @@ def query(*args):
 class Materializer:
     """One build's copy of source paths into its own destination root. It
     owns the root, the source paths already copied, the inodes already
-    linked and the license files kept even under OMIT; planning asks it for
+    linked and the license files kept even in excluded directories; planning asks it for
     the same destination rule that copying uses."""
 
     def __init__(self, root):
@@ -36,15 +32,6 @@ class Materializer:
         self.copied = set()
         self.hardlinks = {}
         self.license_files = set()
-
-    def omitted(self, path):
-        if path in self.license_files:
-            return False
-        return (
-            any(path == prefix or path.startswith(prefix + "/") for prefix in OMIT)
-            or "__pycache__" in Path(path).parts
-            or path.endswith((".pyc", ".pyo"))
-        )
 
     def destination(self, path):
         # Absolute symlinks inside a staging root would otherwise lead writes back
@@ -54,7 +41,7 @@ class Materializer:
 
     def copy_path(self, path):
         path = os.path.normpath(path)
-        if path in self.copied or self.omitted(path) or not os.path.lexists(path):
+        if path in self.copied or analyze.omitted(path, self.license_files) or not os.path.lexists(path):
             return
         self.copied.add(path)
         info = os.lstat(path)
@@ -89,13 +76,6 @@ class Materializer:
         # chown may clear set-id bits; restore source modes after ownership.
         shutil.copystat(path, target, follow_symlinks=False)
 
-    def copy_tree(self, path):
-        self.copy_path(path)
-        if os.path.isdir(path) and not os.path.islink(path):
-            for directory, dirs, files in os.walk(path, followlinks=False):
-                for name in dirs + files:
-                    self.copy_path(os.path.join(directory, name))
-
     def writable_dirs(self):
         for path in WRITABLE_DIRS:
             # /var/run is commonly an absolute symlink to /run.
@@ -104,7 +84,7 @@ class Materializer:
             target.chmod(0o1777 if path == "/tmp" else 0o755)
 
 
-def assemble_rpm(materializer, packages, extra_files=EXTRA_FILES):
+def assemble_rpm(materializer, packages, extra_paths):
     """Copy the installed RPM closure of packages, the extra files and trees
     and the writable directories into the materializer's empty root, with the
     package list as the runtime manifest."""
@@ -125,10 +105,8 @@ def assemble_rpm(materializer, packages, extra_files=EXTRA_FILES):
         if "l" in attributes:
             # Some packages keep %license files under otherwise omitted docs.
             materializer.license_files.add(os.path.normpath(path))
-    for path in sorted(set(files).union(extra_files)):
+    for path in sorted(set(files).union(extra_paths)):
         materializer.copy_path(path)
-    for path in EXTRA_TREES:
-        materializer.copy_tree(path)
     materializer.writable_dirs()
     manifest = root / "usr/share/ceph-testcontainers/runtime-packages.txt"
     manifest.parent.mkdir(parents=True, exist_ok=True)

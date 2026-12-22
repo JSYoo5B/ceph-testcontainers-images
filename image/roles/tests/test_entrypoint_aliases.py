@@ -82,6 +82,12 @@ class EntrypointAliasTests(unittest.TestCase):
     def test_rpm_configure_materializes_the_same_generated_alias_as_planning(self):
         copying = self.source / 'COPYING'
         copying.write_text('license fixture')
+        tree = self.source / 'certs'
+        tree.mkdir()
+        certificate = tree / 'root.pem'
+        certificate.write_text('certificate fixture')
+        bytecode = tree / 'skip.pyc'
+        bytecode.touch()
         inventory = {'ceph-osd-classic': {'files': [str(self.target)], 'licenses': set()}}
         def query(*args):
             # Only RPM metadata is substituted. Configure, filesystem copying,
@@ -94,9 +100,8 @@ class EntrypointAliasTests(unittest.TestCase):
                 return []
             return ['ceph-osd-classic-21.2.0']
         with ExitStack() as stack:
-            for module, name, value in ((assemble, 'EXTRA_FILES', ()), (assemble, 'EXTRA_TREES', ()),
-                    (assemble, 'WRITABLE_DIRS', ()), (assemble, 'query', query),
-                    (analyze, 'EXTRA_FILES', ()), (analyze, 'EXTRA_TREES', ()),
+            for module, name, value in ((analyze, 'EXTRA_FILES', (str(copying),)),
+                    (analyze, 'EXTRA_TREES', (str(tree),)),
                     (backend, 'load', lambda *_: (inventory, set, ())),
                     (backend, 'roots', lambda *_: {'essential': ('ceph-osd-classic',)}),
                     (contract, 'ROLES', ('essential',)), (contract, 'UTILITIES', {}),
@@ -112,14 +117,18 @@ class EntrypointAliasTests(unittest.TestCase):
         self.assertEqual(build.required_executables, {'essential': (str(self.entry),)})
         self.assertEqual(build.copying, str(copying))
         self.assertIn(str(self.entry), build.extra_paths)
-        self.assertIn(str(self.entry), build.materialize.keywords['extra_files'])
+        self.assertIs(build.extra_paths, build.materialize.keywords['extra_paths'])
         materializer = self.materializer('rpm-materialized')
-        with mock.patch.object(assemble, 'query', query), mock.patch.object(assemble, 'EXTRA_TREES', ()), \
+        with mock.patch.object(assemble, 'query', query), \
                 mock.patch.object(assemble, 'WRITABLE_DIRS', ()), mock.patch('sys.stdout'):
             build.materialize(materializer, ('ceph-osd-classic',))
         members = {p: {'essential'} for p in package_roles.plan_source_paths(
             {str(self.target)} | build.extra_paths, set(), materializer)}
         package_roles.validate_executables(materializer, members, build.required_executables)
+        for path in (copying, certificate, bytecode):
+            destination = materializer.destination(str(path))
+            self.assertEqual(destination.relative_to(materializer.root).as_posix() in members, path != bytecode)
+            self.assertEqual(destination.is_file(), path != bytecode)
         self.assertTrue(materializer.destination(str(self.entry)).is_file())
         self.assertTrue(materializer.destination(str(self.middle)).is_symlink())
         self.assertEqual(materializer.destination(str(self.target)).read_bytes(), self.target.read_bytes())
