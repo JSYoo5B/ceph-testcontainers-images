@@ -92,10 +92,16 @@ class CaptureQualificationTests(unittest.TestCase):
 
     def report(self, arch, image_id, minute):
         targets = {}
+        summaries = {
+            "abrupt": {"complete": "partial", "cut_tail": True},
+            "target_loss": {"complete": "partial", "cut_tail": False, "loss": {"end": "exited"}},
+            "restart": {"complete": "partial", "cut_tail": True, "restart": {"end": "kept running"}},
+        }
         for number, reference in enumerate(sorted(q.publish.extension_targets("capture"))):
             targets[reference] = {"status": "passed", "image_id": digest(200 + number), "helper_image_id": image_id,
                                   "platform": "linux/" + arch, "cleanup": {"status": "passed", "leftovers": []},
-                                  "captures": {kind: {"status": "passed", "problems": [], "end": "exited", "cut_tail": False}
+                                  "captures": {kind: {"status": "passed", "problems": [],
+                                                      "summary": summaries.get(kind, {})}
                                                for kind in q.publish.extensions().capture.CAPTURE_STOPS},
                                   "refusals": {name: {"status": "passed", "kind": value, "expected": value}
                                                for name, value in q.publish.extensions().capture.CAPTURE_REFUSALS.items()}}
@@ -223,6 +229,13 @@ class CaptureQualificationTests(unittest.TestCase):
         report = self.reject()
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual(len(report["verified_reports"]), 2)
+        for verified in report["verified_reports"]:
+            for reference in q.publish.extension_targets("capture"):
+                self.assertEqual(verified["targets"][reference]["partial_observations"], {
+                    "abrupt": {"end": None, "cut_tail": True},
+                    "target_loss": {"end": "exited", "cut_tail": False},
+                    "restart": {"end": "kept running", "cut_tail": True},
+                })
 
     def test_run_source_attempt_and_repository(self):
         for key, value in (("head_sha", "b" * 40), ("run_attempt", 1), ("id", 124), ("head_branch", "other")):
