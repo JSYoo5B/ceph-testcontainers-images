@@ -1,6 +1,7 @@
 import datetime
 import importlib.util
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -65,6 +66,24 @@ class RunnerTests(unittest.TestCase):
     def test_full_check_covers_single_and_multi_cluster_scenarios(self):
         self.assertEqual(set(suite.SCENARIOS), set(suite.SINGLE_FUNCTIONS) | set(suite.MULTI_FUNCTIONS))
         self.assertEqual(len(suite.MULTI_CLUSTER), 4)
+
+    def test_failed_inventory_is_not_an_empty_inventory(self):
+        for query in (["ps", "-aq"], ["network", "ls"]):
+            for phase in ("cleanup", "verification"):
+                with self.subTest(query=query, phase=phase), tempfile.TemporaryDirectory() as temporary:
+                    calls = []
+
+                    def run_docker(command, **kwargs):
+                        calls.append(command[1:3])
+                        fail = command[1:3] == query and calls.count(query) == (1 if phase == "cleanup" else 2)
+                        return subprocess.CompletedProcess(command, 1 if fail else 0, "", "unavailable" if fail else "")
+
+                    with mock.patch("subprocess.run", side_effect=run_docker):
+                        cleanup = suite.run({}, [], Path(temporary))["cleanup"]
+                    self.assertEqual(cleanup["status"], "failed")
+                    self.assertEqual(cleanup["failure_kind"], "cleanup_failure")
+                    self.assertIn("unavailable", cleanup["errors"][0])
+                    self.assertEqual("Cannot verify leftovers" in cleanup["errors"][0], phase == "verification")
 
     def test_cleanup_engine_failure_is_recorded_without_hiding_bootstrap_failure(self):
         with tempfile.TemporaryDirectory() as temporary, mock.patch.object(suite, "Docker") as docker, \

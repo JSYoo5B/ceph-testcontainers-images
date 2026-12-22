@@ -150,16 +150,19 @@ class Docker:
 
     def cleanup(self):
         """Remove every container and network this session created."""
-        containers = self("ps", "-aq", "--filter", "label=" + self.label(), check=False).split()
-        if containers:
-            self("rm", "-f", "-v", *containers, check=False)
-        networks = self("network", "ls", "-q", "--filter", "label=" + self.label(), check=False).split()
-        for network in networks:
-            self("network", "rm", network, check=False)
+        try:
+            containers = self("ps", "-aq", "--filter", "label=" + self.label()).split()
+            if containers:
+                self("rm", "-f", "-v", *containers, check=False)
+        finally:
+            # Still attempt network cleanup if container inventory failed.
+            networks = self("network", "ls", "-q", "--filter", "label=" + self.label()).split()
+            for network in networks:
+                self("network", "rm", network, check=False)
 
     def leftovers(self):
-        containers = self("ps", "-aq", "--filter", "label=" + self.label(), check=False).split()
-        networks = self("network", "ls", "-q", "--filter", "label=" + self.label(), check=False).split()
+        containers = self("ps", "-aq", "--filter", "label=" + self.label()).split()
+        networks = self("network", "ls", "-q", "--filter", "label=" + self.label()).split()
         return containers + networks
 
 
