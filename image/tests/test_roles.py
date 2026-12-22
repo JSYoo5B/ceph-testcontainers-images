@@ -190,10 +190,6 @@ class CephfsRecoveryToolTests(unittest.TestCase):
             self.assertIn(name, contract.executables('cephfs', {name}))
             self.assertTrue(contract.permits_path('cephfs', '/usr/bin/'+name, {name}))
 
-    def test_all_backends_keep_the_recovery_tools(self):
-        for backend in ('rpm', 'deb', 'apk'):
-            self.assertIn(JOURNAL_TOOL, contract.executables('cephfs', set(), backend))
-
     def role_file_lists(self, backend='deb'):
         """Runs the production file-selection step with runtime.configure's path filter."""
         import backend as backends
@@ -202,7 +198,7 @@ class CephfsRecoveryToolTests(unittest.TestCase):
         roots = backends.roots(backend)
         ceph_bins = {Path(p).name for name, pkg in inventory.items() for p in pkg['files']
                      if str(Path(p).parent) in ('/usr/bin', '/usr/sbin', '/bin', '/sbin')}
-        executables = {role: contract.executables(role, {n for n in contract.OPTIONAL_EXECUTABLES.get(role, ())}, backend)
+        executables = {role: contract.executables(role, contract.OPTIONAL_EXECUTABLES.get(role, ()))
                        for role in contract.ROLES}
         include_path = lambda role, path: contract.permits_path(role, path, ceph_bins)
         return {role: package_roles.role_files(role, inventory, closure(roots[role]), set(), include_path)
@@ -249,10 +245,8 @@ BLUESTORE_TOOL = 'ceph-bluestore-tool'
 class BlueStoreToolTests(unittest.TestCase):
     """ceph-bluestore-tool belongs to the essential role (Refs #24)."""
 
-    def test_selected_for_essential_on_every_backend(self):
-        for backend in (None, 'rpm', 'deb', 'apk'):
-            with self.subTest(backend=backend):
-                self.assertIn(BLUESTORE_TOOL, contract.executables('essential', set(), backend))
+    def test_selected_for_essential(self):
+        self.assertIn(BLUESTORE_TOOL, contract.executables('essential', set()))
         self.assertTrue(contract.permits_path('essential', '/usr/bin/'+BLUESTORE_TOOL, {BLUESTORE_TOOL}))
 
     def test_not_selected_for_other_roles(self):
@@ -280,8 +274,7 @@ class OfflineStoreToolTests(unittest.TestCase):
     TOOLS = {'ceph-objectstore-tool', 'ceph-kvstore-tool', 'ceph-monstore-tool'}
 
     def test_store_tools_stay_in_essential_and_all_only(self):
-        for backend in ('rpm', 'deb', 'apk'):
-            self.assertTrue(self.TOOLS <= contract.executables('essential', set(), backend))
+        self.assertTrue(self.TOOLS <= contract.executables('essential', set()))
         files, _, inventory, closure, roots = CephfsRecoveryToolTests.role_file_lists(self)
         owners = {p: name for name, pkg in inventory.items() for p in pkg['files']}
         for tool, package in (('ceph-objectstore-tool', 'ceph-osd'),
