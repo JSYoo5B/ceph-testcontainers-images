@@ -205,9 +205,13 @@ class Audit:
         targets = {}
         for reference, result in report["targets"].items():
             need(DIGEST.fullmatch(result.get("image_id", "")), "missing immutable target image ID")
-            targets[reference] = {"image_id": result["image_id"], "partial_observations": {
-                kind: {"end": result["captures"][kind].get("end"), "cut_tail": result["captures"][kind].get("cut_tail")}
-                for kind in ("abrupt", "target_loss", "restart")}}
+            observations = {}
+            for kind, branch in (("abrupt", None), ("target_loss", "loss"), ("restart", "restart")):
+                summary = result["captures"][kind].get("summary", {})
+                # SIGKILL has no interface-loss end observation.
+                end = summary.get(branch, {}).get("end") if branch else None
+                observations[kind] = {"end": end, "cut_tail": summary.get("cut_tail")}
+            targets[reference] = {"image_id": result["image_id"], "partial_observations": observations}
         self.reports.append({"artifact": artifact_name, "artifact_id": meta["id"], "zip_sha256": meta["digest"],
                              "report_sha256": sha(data), "platform": "linux/" + architecture,
                              "helper_image_id": report["image"]["image_id"], "targets": targets})

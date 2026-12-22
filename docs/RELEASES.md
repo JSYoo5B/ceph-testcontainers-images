@@ -287,6 +287,11 @@ a failed distribute job alone (not every failed job of the run, which would
 run the promotion again) therefore requests only the destinations that it has
 not verified.
 
+Do not re-run an older promotion after a newer publication of the same
+release. While the old candidates are still available, promotion can move
+the canonical tags back to the older build. To publish again, dispatch a
+new publication run from `main`.
+
 HTTP 429 from a registry is throttling, never a missing tag or a refusal: an
 anonymous read, the anonymous token request, the copy and the authenticated
 readback all wait and retry. A request waits as long as the registry's
