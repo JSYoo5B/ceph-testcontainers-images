@@ -26,11 +26,11 @@ and Docker Hub ([Distribution](#distribution)).
 
 ## Catalogue
 
-The catalogue holds 16 releases:
+The catalogue holds 19 releases:
 
-- Squid: 19.2.0 through 19.2.7.
-- Tentacle: 20.2.0 through 20.2.5. 20.2.4 is the default.
-- Umbrella: 21.2.0 and 21.2.1.
+- Squid: 19.2.0 through 19.2.8.
+- Tentacle: 20.2.0 through 20.2.6. 20.2.4 is the default.
+- Umbrella: 21.2.0 through 21.2.2.
 
 For every release it pins:
 
@@ -66,8 +66,8 @@ Debian images use Bookworm. The Debian packages of 19.2.0 to 19.2.3 carry the
 
 download.ceph.com has no Noble build of Squid, so Squid's Ubuntu images use
 Jammy. Tentacle 20.2.0 and 20.2.3 also use Jammy because their Noble
-repositories are absent; 20.2.1, 20.2.2, 20.2.4 and 20.2.5 use Noble. Umbrella uses
-Noble.
+repositories are absent; 20.2.1, 20.2.2, 20.2.4, 20.2.5 and 20.2.6 use
+Noble. Umbrella uses Noble.
 
 Squid's MGR `volumes` module imports `distutils.util`, which Bookworm and Jammy
 ship separately as `python3-distutils`. Squid's distribution inputs install it,
@@ -94,10 +94,12 @@ observed Ceph build commit and SHA256. Existing license files are preserved,
 every affected role records the addition in `license-supplement.json`, no Ceph
 executable is changed and the assembly stays offline. The 17.2.8 record is for local extraction with
 `--restore-ceph-license 17.2.8` only. It adds no release to the catalogue.
+The official amd64 and arm64 images for 19.2.8, 20.2.6 and 21.2.2 already
+contain `/usr/share/doc/ceph/COPYING` and need no supplement.
 
 ## Unavailable cohorts
 
-Of the 96 release/variant/architecture cohorts, 91 have usable inputs. The
+Of the 114 release/variant/architecture cohorts, 109 have usable inputs. The
 other five are marked unavailable in the catalogue with their reason. They are
 never built or substituted with another distribution or release, and promotion
 publishes those releases without that child: the variant's role indexes list
