@@ -109,7 +109,8 @@ class RuntimeEnvironmentTests(unittest.TestCase):
                 build.check_runtime_env(image, supplied)
         self.assertEqual(build.check_runtime_env({}, {}), {})
 
-    def execute_mocked_build(self, output, env, mismatch_role=None, *, extra=(), bundle=False, error=None):
+    def execute_mocked_build(self, output, env, mismatch_role=None, *, extra=(), bundle=False,
+                             error=None, fail=(), cleanup_error=None, smoke=False):
         # Test host orchestration/report failure boundaries only; no Docker image
         # or native smoke result is claimed by these mocked commands.
         plan = common_only_plan()
@@ -118,6 +119,12 @@ class RuntimeEnvironmentTests(unittest.TestCase):
         commands = []
         def run(arguments, **kwargs):
             commands.append(arguments)
+            if arguments[:3] == ["docker", "rm", "-f"] and cleanup_error:
+                raise cleanup_error
+            if fail and arguments[:len(fail)] == fail:
+                raise build.BuildError("primary failure")
+            if arguments[:3] == ["docker", "buildx", "build"]:
+                self.assertTrue((Path(arguments[-1]) / "groups/common.tar").is_file())
             if arguments[:2] == ["docker", "create"]:
                 return "owned-assembly"
             if arguments[:2] == ["docker", "inspect"]:
@@ -139,7 +146,7 @@ class RuntimeEnvironmentTests(unittest.TestCase):
                 actual[next(iter(actual))] = "unexpected"
             return dict(source, RootFS={"Layers": ["shared-common", "manifest-" + role]},
                         Config={"Env": ["PATH=/usr/bin"] + [name + "=" + value for name, value in actual.items()]})
-        cli = ["build.py", "--source-image", plan["source_image"], "--skip-pull", "--skip-smoke",
+        cli = ["build.py", "--source-image", plan["source_image"], "--skip-pull", *([] if smoke else ["--skip-smoke"]),
                "--output-dir", str(output), *extra]
         for name, value in env.items():
             cli += ["--runtime-env", name + "=" + value]
@@ -147,7 +154,7 @@ class RuntimeEnvironmentTests(unittest.TestCase):
                 mock.patch.object(build.shutil, "which", return_value="test-docker"), \
                 mock.patch.object(build, "run", side_effect=run), \
                 mock.patch.object(build, "inspect_image", side_effect=inspect), \
-                mock.patch.object(build.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                mock.patch.object(build.subprocess, "run", side_effect=AssertionError("No subprocess expected")), \
                 contextlib.redirect_stdout(io.StringIO()):
             if mismatch_role or error:
                 with self.assertRaisesRegex(build.BuildError, error or "differs from requested value"):
@@ -155,6 +162,42 @@ class RuntimeEnvironmentTests(unittest.TestCase):
             else:
                 build.main()
         return json.loads((output / "build-report.json").read_text()), inspected, commands
+
+    def test_partial_create_uses_reserved_name_for_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report, _, commands = self.execute_mocked_build(
+                Path(directory), {}, fail=["docker", "create"], error="primary failure")
+            create = commands[-2]
+            self.assertEqual(commands[-1], ["docker", "rm", "-f", create[create.index("--name") + 1]])
+            self.assertEqual(report["status"], "failed")
+
+    def test_archive_copy_preserves_primary_and_cleanup_errors(self):
+        for cleanup in (build.BuildError("rm failed"), OSError("cannot launch docker")):
+            with self.subTest(cleanup=cleanup), tempfile.TemporaryDirectory() as directory:
+                report, inspected, commands = self.execute_mocked_build(
+                    Path(directory), {"VALUE": "x"}, extra=["--check", "quick"],
+                    fail=["docker", "cp", "owned-assembly:/role-output/groups/common.tar"],
+                    error="primary failure", cleanup_error=cleanup)
+                self.assertEqual(commands[-1], ["docker", "rm", "-f", "owned-assembly"])
+                self.assertEqual(report["error"], "primary failure")
+                self.assertEqual(report["assembly_container_cleanup_error"], str(cleanup))
+                self.assertFalse(inspected)
+                self.assertEqual(report["checks"], {"runtime_env": "not_run", "smoke": "skipped",
+                                                   "image_check": "not_run"})
+
+    def test_role_failure_after_removal_does_not_remove_twice(self):
+        for smoke in (False, True):
+            with self.subTest(smoke=smoke), tempfile.TemporaryDirectory() as directory:
+                report, inspected, commands = self.execute_mocked_build(
+                    Path(directory), {"VALUE": "x"}, mismatch_role="client", smoke=smoke,
+                    extra=["--check", "quick"])
+                self.assertEqual([c for c in commands if c[:2] == ["docker", "rm"]],
+                                 [["docker", "rm", "owned-assembly"]])
+                self.assertEqual(inspected, ["essential", "client"])
+                self.assertEqual(list(report["images"]), ["essential"])
+                self.assertEqual(report["checks"], {"runtime_env": "failed",
+                                                   "smoke": "not_run" if smoke else "skipped",
+                                                   "image_check": "not_run"})
 
     def test_checker_receives_requested_or_inferred_platform(self):
         for level, flags in (("quick", ["--platform", "linux/arm64"]), ("full", [])):

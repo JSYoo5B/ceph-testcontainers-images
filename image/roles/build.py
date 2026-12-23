@@ -7,6 +7,7 @@ package inspection and assembly run offline inside the source image.
 """
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -373,6 +374,174 @@ def check_command(tags, level, output, modules=(), platform=None):
     return command + (["--full"] if level == "full" else [])
 
 
+def inspect_source(args, output, report):
+    run(["docker", "version"], log=output / "docker-version.log")
+    run(["docker", "buildx", "version"], log=output / "buildx-version.log")
+    pull_image(args.source_image, args, output / "source-pull.log")
+    source = inspect_image(args.source_image, args.platform)
+    immutable = args.source_image if "@sha256:" in args.source_image else next(iter(source.get("RepoDigests", [])), source["Id"])
+    platform = args.platform or "linux/" + source["Architecture"]
+    if source["Os"] != "linux":
+        raise BuildError("The source must be a Linux Ceph image")
+    report["source"] = {"resolved_image": immutable, "image_id": source["Id"], "platform": platform,
+                        "architecture": source["Architecture"], "local_size_bytes": source["Size"]}
+    save_json(output / "source-image.json", source)
+    if args.restore_ceph_license:
+        observed = run(["docker", "run", "--rm", "--network=none", "--platform", platform,
+                        "--entrypoint", "ceph", immutable, "--version"], capture=True)
+        license_record, _ = ceph_license.load_record(args.restore_ceph_license, observed, HERE)
+        report["ceph_license"] = license_record
+        save_json(output / "build-report.json", report)
+    return source
+
+
+@contextmanager
+def assembly_container(create, report):
+    # A failed create may have reached the daemon without returning its ID.
+    container = "ceph-roles-" + uuid.uuid4().hex
+    try:
+        identity = run([*create[:2], "--name", container, *create[2:]], capture=True)
+        container = identity or container
+        yield container
+        run(["docker", "rm", container])
+    except BaseException:
+        try:
+            run(["docker", "rm", "-f", container], capture=True)
+        except (BuildError, OSError) as cleanup:
+            report["assembly_container_cleanup_error"] = str(cleanup)
+        raise
+
+
+def prepare_plan(args, context, output, report):
+    source = report["source"]
+    immutable = source["resolved_image"]
+    plan = json.loads((context / "plan.json").read_text())
+    if plan["source_image"] != immutable or plan["oci_architecture"] != source["architecture"]:
+        raise BuildError("Assembly source/architecture differs from the inspected source image")
+    release = re.match(r"ceph version (\S+)", plan["ceph_version"])
+    if not release:
+        raise BuildError("Unexpected Ceph version output: " + plan["ceph_version"])
+    tag = args.tag or "official-" + release.group(1)
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}", tag):
+        raise BuildError("Invalid output tag prefix; specify --tag")
+    roles = plan_roles(plan)
+    tags = {}
+    for role in roles:
+        suffix = tag + "-" + role
+        if len(suffix) > 128:
+            raise BuildError("Output tag exceeds 128 characters for " + role)
+        tags[role] = args.repository + ":" + suffix
+    report.update({"ceph_version": plan["ceph_version"], "tags": tags})
+    save_json(output / "plan.json", plan)
+    return plan, tags
+
+
+def assemble(args, work, context, output, report):
+    source = report["source"]
+    immutable = source["resolved_image"]
+    platform = source["platform"]
+    license_record = report.get("ceph_license")
+    scripts = work / "ceph-roles"
+    scripts.mkdir()
+    for name in ("assemble.py", "analyze.py", "package_roles.py", "runtime.py", "contract.py", "backend.py", "ceph_license.py"):
+        shutil.copy2(HERE / name, scripts / name)
+    if license_record is not None:
+        save_json(scripts / "ceph-licenses.json", {"schema": 1, "releases": {
+            args.restore_ceph_license: license_record}})
+        (scripts / "licenses").mkdir()
+        shutil.copy2(HERE / license_record["asset"], scripts / license_record["asset"])
+    create = ["docker", "create", "--network=none", "--platform", platform,
+              "--label", "io.ceph-testcontainers.role-build=" + report["started_at_utc"],
+              "-e", "SOURCE_IMAGE=" + immutable, "-e", "SOURCE_IMAGE_ID=" + source["image_id"]]
+    create += ["-e", "PACKAGE_BACKEND=" + args.package_backend]
+    if license_record is not None:
+        create += ["-e", "RESTORE_CEPH_LICENSE=" + args.restore_ceph_license]
+    create += ["--entrypoint", "python3", immutable, "/tmp/ceph-roles/runtime.py"]
+    with assembly_container(create, report) as container_id:
+        run(["docker", "cp", str(scripts), container_id + ":/tmp/ceph-roles"], log=output / "source-copy.log")
+        print("Assembling package closures and shared file groups...", flush=True)
+        run(["docker", "start", "-a", container_id], log=output / "assembly.log")
+        exit_code = run(["docker", "inspect", "--format", "{{.State.ExitCode}}", container_id], capture=True)
+        if exit_code != "0":
+            raise BuildError("Source assembly failed with exit code " + exit_code)
+        run(["docker", "cp", container_id + ":/role-output/plan.json", str(context / "plan.json")])
+        plan, tags = prepare_plan(args, context, output, report)
+        archives = {archive_path(g["archive"], "groups") for g in plan["groups"].values()}
+        archives.update(archive_path(plan["roles"][role]["manifest_archive"], "manifests") for role in tags)
+        for archive in sorted(archives):
+            target = context / archive
+            target.parent.mkdir(exist_ok=True)
+            run(["docker", "cp", container_id + ":/role-output/" + archive, str(target)])
+    return plan, tags
+
+
+def prepare_context(args, source, plan, context, output, report):
+    immutable = report["source"]["resolved_image"]
+    platform = report["source"]["platform"]
+    modules = mgr_modules(plan, "mgr-modules") if "mgr-modules" in plan["roles"] else None
+    if modules is not None:
+        print("Probing the packaged MGR modules in the source image...", flush=True)
+        cannot = probe_source_mgr_modules(immutable, platform, modules, output / "source-mgr-modules.log")
+        plan["roles"]["mgr-modules"]["mgr_modules_source_cannot_run"] = cannot
+        report["mgr_modules_source_cannot_run"] = cannot
+        save_json(output / "plan.json", plan)
+        save_json(output / "build-report.json", report)
+    if args.source_runtime_env:
+        for entry in source.get("Config", {}).get("Env", []):
+            name, sep, value = entry.partition("=")
+            if sep and name in ("CEPH_ARGS", "TCMALLOC_STACKTRACE_METHOD"):
+                args.runtime_env.setdefault(name, value)
+    generated = dockerfile(plan, args.runtime_env)
+    (context / "Dockerfile").write_text(generated)
+    (output / "Dockerfile.generated").write_text(generated)
+
+
+def build_roles(args, plan, tags, context, output, report):
+    platform = report["source"]["platform"]
+    report["images"] = {}
+    if args.runtime_env:
+        report["checks"]["runtime_env"] = "running"
+    for role in tags:
+        print("Building " + tags[role], flush=True)
+        run(["docker", "buildx", "build", "--load", "--network=none", "--platform", platform,
+             "--provenance=false", "--target", role, "-t", tags[role], str(context)], log=output / ("build-" + role + ".log"))
+        built = inspect_image(tags[role], platform)
+        observed_runtime_env = check_runtime_env(built, args.runtime_env)
+        report["images"][role] = {"tag": tags[role], "image_id": built["Id"], "architecture": built["Architecture"],
+                                   "local_size_bytes": built["Size"], "rootfs_diff_ids": built["RootFS"]["Layers"],
+                                   "runtime_env": observed_runtime_env,
+                                   "logical_regular_file_bytes": plan["roles"][role]["logical_regular_file_bytes"]}
+        save_json(output / "build-report.json", report)
+    if args.runtime_env:
+        report["checks"]["runtime_env"] = "passed"
+    report["layer_sharing"] = check_layers(plan, report["images"])
+    if args.keep_context:
+        shutil.copytree(context, output / "context")
+
+
+def verify_roles(args, plan, tags, output, report):
+    platform = report["source"]["platform"]
+    if args.skip_smoke:
+        report["checks"]["smoke"] = "skipped"
+    else:
+        report["checks"]["smoke"] = "running"
+        save_json(output / "build-report.json", report)
+        for role in tags:
+            print("Smoke testing " + role, flush=True)
+            run(["docker", "run", "--rm", "-i", "--network=none", "--platform", platform,
+                 "--entrypoint", "/bin/sh", tags[role], "-s", "--", role],
+                stdin=HERE / "smoke-role.sh", log=output / ("smoke-" + role + ".log"))
+        report["checks"]["smoke"] = "passed"
+    if args.check:
+        print("Running the " + args.check + " image check...", flush=True)
+        report["checks"]["image_check"] = "running"
+        save_json(output / "build-report.json", report)
+        modules = checked_mgr_modules(plan, "mgr-modules") if "mgr-modules" in plan["roles"] else None
+        run(check_command(tags, args.check, output / "image-check", modules or (), platform=platform),
+            log=output / "image-check.log")
+        report["checks"]["image_check"] = "passed"
+
+
 def main():
     args = arguments()
     if not shutil.which("docker"):
@@ -390,135 +559,16 @@ def main():
                   "image_check": "pending" if args.check else "not_requested",
               }}
     save_json(output / "build-report.json", report)
-    container_id = None
     try:
-        run(["docker", "version"], log=output / "docker-version.log")
-        run(["docker", "buildx", "version"], log=output / "buildx-version.log")
-        pull_image(args.source_image, args, output / "source-pull.log")
-        source = inspect_image(args.source_image, args.platform)
-        immutable = args.source_image if "@sha256:" in args.source_image else next(iter(source.get("RepoDigests", [])), source["Id"])
-        platform = args.platform or "linux/" + source["Architecture"]
-        if source["Os"] != "linux":
-            raise BuildError("The source must be a Linux Ceph image")
-        report["source"] = {"resolved_image": immutable, "image_id": source["Id"], "platform": platform,
-                            "architecture": source["Architecture"], "local_size_bytes": source["Size"]}
-        save_json(output / "source-image.json", source)
-        license_record = None
-        if args.restore_ceph_license:
-            observed = run(["docker", "run", "--rm", "--network=none", "--platform", platform,
-                            "--entrypoint", "ceph", immutable, "--version"], capture=True)
-            license_record, _ = ceph_license.load_record(args.restore_ceph_license, observed, HERE)
-            report["ceph_license"] = license_record
-            save_json(output / "build-report.json", report)
-        with tempfile.TemporaryDirectory(prefix="ceph-roles-") as work:
-            work = Path(work)
+        source = inspect_source(args, output, report)
+        with tempfile.TemporaryDirectory(prefix="ceph-roles-") as directory:
+            work = Path(directory)
             context = work / "context"
             context.mkdir()
-            scripts = work / "ceph-roles"
-            scripts.mkdir()
-            for name in ("assemble.py", "analyze.py", "package_roles.py", "runtime.py", "contract.py", "backend.py", "ceph_license.py"):
-                shutil.copy2(HERE / name, scripts / name)
-            if license_record is not None:
-                save_json(scripts / "ceph-licenses.json", {"schema": 1, "releases": {
-                    args.restore_ceph_license: license_record}})
-                (scripts / "licenses").mkdir()
-                shutil.copy2(HERE / license_record["asset"], scripts / license_record["asset"])
-            create = ["docker", "create", "--network=none", "--platform", platform,
-                      "--label", "io.ceph-testcontainers.role-build=" + timestamp,
-                      "-e", "SOURCE_IMAGE=" + immutable, "-e", "SOURCE_IMAGE_ID=" + source["Id"]]
-            create += ["-e", "PACKAGE_BACKEND=" + args.package_backend]
-            if license_record is not None:
-                create += ["-e", "RESTORE_CEPH_LICENSE=" + args.restore_ceph_license]
-            script = "runtime.py"
-            create += ["--entrypoint", "python3", immutable, "/tmp/ceph-roles/" + script]
-            container_id = run(create, capture=True)
-            run(["docker", "cp", str(scripts), container_id + ":/tmp/ceph-roles"], log=output / "source-copy.log")
-            print("Assembling package closures and shared file groups...", flush=True)
-            run(["docker", "start", "-a", container_id], log=output / "assembly.log")
-            exit_code = run(["docker", "inspect", "--format", "{{.State.ExitCode}}", container_id], capture=True)
-            if exit_code != "0":
-                raise BuildError("Source assembly failed with exit code " + exit_code)
-            run(["docker", "cp", container_id + ":/role-output/plan.json", str(context / "plan.json")])
-            plan = json.loads((context / "plan.json").read_text())
-            if plan["source_image"] != immutable or plan["oci_architecture"] != source["Architecture"]:
-                raise BuildError("Assembly source/architecture differs from the inspected source image")
-            release = re.match(r"ceph version (\S+)", plan["ceph_version"])
-            if not release:
-                raise BuildError("Unexpected Ceph version output: " + plan["ceph_version"])
-            tag = args.tag or "official-" + release.group(1)
-            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}", tag):
-                raise BuildError("Invalid output tag prefix; specify --tag")
-            roles = plan_roles(plan)
-            tags = {}
-            for role in roles:
-                suffix = tag + "-" + role
-                if len(suffix) > 128:
-                    raise BuildError("Output tag exceeds 128 characters for " + role)
-                tags[role] = args.repository + ":" + suffix
-            report.update({"ceph_version": plan["ceph_version"], "tags": tags})
-            save_json(output / "plan.json", plan)
-            archives = {archive_path(g["archive"], "groups") for g in plan["groups"].values()}
-            archives.update(archive_path(plan["roles"][role]["manifest_archive"], "manifests") for role in roles)
-            for archive in sorted(archives):
-                target = context / archive
-                target.parent.mkdir(exist_ok=True)
-                run(["docker", "cp", container_id + ":/role-output/" + archive, str(target)])
-            run(["docker", "rm", container_id])
-            container_id = None
-            modules = mgr_modules(plan, "mgr-modules") if "mgr-modules" in plan["roles"] else None
-            if modules is not None:
-                print("Probing the packaged MGR modules in the source image...", flush=True)
-                cannot = probe_source_mgr_modules(immutable, platform, modules, output / "source-mgr-modules.log")
-                plan["roles"]["mgr-modules"]["mgr_modules_source_cannot_run"] = cannot
-                report["mgr_modules_source_cannot_run"] = cannot
-                save_json(output / "plan.json", plan)
-                save_json(output / "build-report.json", report)
-            if args.source_runtime_env:
-                for entry in source.get("Config", {}).get("Env", []):
-                    name, sep, value = entry.partition("=")
-                    if sep and name in ("CEPH_ARGS", "TCMALLOC_STACKTRACE_METHOD"):
-                        args.runtime_env.setdefault(name, value)
-            generated = dockerfile(plan, args.runtime_env)
-            (context / "Dockerfile").write_text(generated)
-            (output / "Dockerfile.generated").write_text(generated)
-            report["images"] = {}
-            if args.runtime_env:
-                report["checks"]["runtime_env"] = "running"
-            for role in roles:
-                print("Building " + tags[role], flush=True)
-                run(["docker", "buildx", "build", "--load", "--network=none", "--platform", platform,
-                     "--provenance=false", "--target", role, "-t", tags[role], str(context)], log=output / ("build-" + role + ".log"))
-                built = inspect_image(tags[role], platform)
-                observed_runtime_env = check_runtime_env(built, args.runtime_env)
-                report["images"][role] = {"tag": tags[role], "image_id": built["Id"], "architecture": built["Architecture"],
-                                           "local_size_bytes": built["Size"], "rootfs_diff_ids": built["RootFS"]["Layers"],
-                                           "runtime_env": observed_runtime_env,
-                                           "logical_regular_file_bytes": plan["roles"][role]["logical_regular_file_bytes"]}
-                save_json(output / "build-report.json", report)
-            if args.runtime_env:
-                report["checks"]["runtime_env"] = "passed"
-            report["layer_sharing"] = check_layers(plan, report["images"])
-            if args.keep_context:
-                shutil.copytree(context, output / "context")
-        if args.skip_smoke:
-            report["checks"]["smoke"] = "skipped"
-        else:
-            report["checks"]["smoke"] = "running"
-            save_json(output / "build-report.json", report)
-            for role in roles:
-                print("Smoke testing " + role, flush=True)
-                run(["docker", "run", "--rm", "-i", "--network=none", "--platform", platform,
-                     "--entrypoint", "/bin/sh", tags[role], "-s", "--", role],
-                    stdin=HERE / "smoke-role.sh", log=output / ("smoke-" + role + ".log"))
-            report["checks"]["smoke"] = "passed"
-        if args.check:
-            print("Running the " + args.check + " image check...", flush=True)
-            report["checks"]["image_check"] = "running"
-            save_json(output / "build-report.json", report)
-            modules = checked_mgr_modules(plan, "mgr-modules") if "mgr-modules" in plan["roles"] else None
-            run(check_command(tags, args.check, output / "image-check", modules or (), platform=platform),
-                log=output / "image-check.log")
-            report["checks"]["image_check"] = "passed"
+            plan, tags = assemble(args, work, context, output, report)
+            prepare_context(args, source, plan, context, output, report)
+            build_roles(args, plan, tags, context, output, report)
+        verify_roles(args, plan, tags, output, report)
         report["status"] = "passed"
         print("Built contract images; report: " + str(output / "build-report.json"), flush=True)
         print(json.dumps(tags, indent=2), flush=True)
@@ -530,10 +580,6 @@ def main():
                 report["checks"][check] = "failed" if state == "running" else "not_run"
         raise
     finally:
-        if container_id:
-            cleanup = subprocess.run(["docker", "rm", "-f", container_id], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            if cleanup.returncode:
-                report["assembly_container_cleanup_error"] = cleanup.stderr.strip()
         save_json(output / "build-report.json", report)
 
 
