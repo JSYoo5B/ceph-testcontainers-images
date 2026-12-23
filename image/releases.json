@@ -582,6 +582,70 @@
         }
       }
     },
+    "19.2.8": {
+      "codename": "squid",
+      "official": {
+        "source": "quay.io/ceph/ceph:v19.2.8@sha256:7ee84bfe74b0c3b13645338c71c21e08d4e1dd487e60200ddc9bfe230d2d765b",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:fef7d51a043acd5f8a8ee96f7db3ae8a65bdad93c3d969bdf927d70954014e33",
+          "arm64": "sha256:6e9e28a326a4060fb2479d10c88321b7bc2fd70b15d283657e3cc5d69d228fae"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "19.2.8-1bookworm",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-19.2.8/dists/bookworm/Release",
+          "release_sha256": "5824525c0f0d852de7a2d060b9a9e6624c33172b383724be758998b63a9e7401",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-19.2.8/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "5e9d483cdfa626863f851b763fbf8c0ad423212545439e4a26fd91637e1305a0"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-19.2.8/dists/bookworm/main/binary-arm64/Packages.gz",
+              "sha256": "32587eda98fbf7441af121c93955aade19d1c715c3c28a897cd7da73653a2191"
+            }
+          }
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "19.2.8-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-19.2.8/dists/jammy/Release",
+          "release_sha256": "3f434e08dab914fded619f6d158112933e19022fb4fc07f9f6fe6dd175fa2879",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-19.2.8/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "b28bcba32042409181094d109d5a4580c5699a2d888ba6e63f0eb93eacebf1ef"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-19.2.8/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "fb880ba0442f3bb35ab553fa85dc7ba3cbaad4311088b17521fdbf6a39e0ac8e"
+            }
+          }
+        }
+      }
+    },
     "20.2.0": {
       "codename": "tentacle",
       "official": {
@@ -1020,6 +1084,70 @@
         }
       }
     },
+    "20.2.6": {
+      "codename": "tentacle",
+      "official": {
+        "source": "quay.io/ceph/ceph:v20.2.6@sha256:63c595a2a5f2734e809a4581fe797e0415e1c868888bc78fcd4c80ac2cc1909b",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:146e3fbf54bb691f6e08a035db1548cfa99a432c931fa298871012a13cfbe2d9",
+          "arm64": "sha256:4ef879e0260ed6b2fe233ae6a5e7f28453e013746b1895491b59841b5e68ffc4"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "20.2.6-1bookworm",
+        "mgr_packages": "",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-20.2.6/dists/bookworm/Release",
+          "release_sha256": "81d0d00982772fd7d41e4a8123eb6456513af538ce315d5266c1341aa61b39e5",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-20.2.6/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "6fe6dd857ea1832cdf3f619b16b7de14fca0213b7699983297545cd4f79cbe8a"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-20.2.6/dists/bookworm/main/binary-arm64/Packages.gz",
+              "sha256": "41959ace1fb9e4900a9cf119a3e3799d8c830f37f4c73a71304f8539c845e3b9"
+            }
+          }
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55",
+        "base_name": "ubuntu:24.04",
+        "suite": "noble",
+        "package": "20.2.6-1noble",
+        "mgr_packages": "",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-20.2.6/dists/noble/Release",
+          "release_sha256": "8794272c68bd2cf4611dfa393fdda7d93868049e0958d16b60fb24c0c7f8f3c0",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-20.2.6/dists/noble/main/binary-amd64/Packages.gz",
+              "sha256": "32047933ff6400cbbc290f3176203c783da20760b79d5f14048e3338d388e7ca"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-20.2.6/dists/noble/main/binary-arm64/Packages.gz",
+              "sha256": "a2f521c94cefe4947b54c40a27a4bcd9f9a623d5fff6f39d4545e31f7faa9c2b"
+            }
+          }
+        }
+      }
+    },
     "21.2.0": {
       "codename": "umbrella",
       "published": {
@@ -1267,6 +1395,105 @@
               "filename": "pool/main/c/ceph/ceph-mgr-snap-schedule_21.2.1-1noble_all.deb",
               "size": 23158,
               "sha256": "04d48fcecae246488dc07562d8d6ac7d9b8c2f15080f700736d414205505edf9"
+            }
+          }
+        }
+      }
+    },
+    "21.2.2": {
+      "codename": "umbrella",
+      "official": {
+        "source": "quay.io/ceph/ceph:v21.2.2@sha256:f2b9ba5d37f385a605906d879ff33f680efcd7293f32739305e589a5a3cfdefb",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:a29a7c9db15192bf7555be91d71edde8e5e26c6120db7a8b6a0283459bc3b487",
+          "arm64": "sha256:ab42d5017baff02098392bc5f2dc75f2502efe9c12150ee0cf4e812fd4436814"
+        },
+        "cpu_baseline": {
+          "amd64": "x86-64-v3"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "21.2.2-1bookworm",
+        "mgr_packages": "ceph-mgr-mirroring=21.2.2-1bookworm ceph-mgr-snap-schedule=21.2.2-1bookworm",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-21.2.2/dists/bookworm/Release",
+          "release_sha256": "655f46c44f2956c44d9627aa8db690e5d67d03c5a8878618956932cbdb194c68",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-21.2.2/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "fcc48b0819a4d879d38b17f5e6f4fa6c0923d40c9176eecc45032050bae67620"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-21.2.2/dists/bookworm/main/binary-arm64/Packages.gz",
+              "sha256": "c928dde5d3569495500e69006f38677990470ccc2cd1d3b034acdf7bf3730dd7"
+            }
+          },
+          "additional_packages": {
+            "ceph-mgr-mirroring": {
+              "version": "21.2.2-1bookworm",
+              "architecture": "all",
+              "filename": "pool/main/c/ceph/ceph-mgr-mirroring_21.2.2-1bookworm_all.deb",
+              "size": 33996,
+              "sha256": "c9a943d85b15fced3e744ee3f411e470113c4bc8f2c12a3e7aafa3b5a420aa25"
+            },
+            "ceph-mgr-snap-schedule": {
+              "version": "21.2.2-1bookworm",
+              "architecture": "all",
+              "filename": "pool/main/c/ceph/ceph-mgr-snap-schedule_21.2.2-1bookworm_all.deb",
+              "size": 22756,
+              "sha256": "e2526cb360121ace666e9f963fe79fabaaa9d327b1a99edd64660c886bf9c70a"
+            }
+          }
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55",
+        "base_name": "ubuntu:24.04",
+        "suite": "noble",
+        "package": "21.2.2-1noble",
+        "mgr_packages": "ceph-mgr-mirroring=21.2.2-1noble ceph-mgr-snap-schedule=21.2.2-1noble",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-21.2.2/dists/noble/Release",
+          "release_sha256": "df9dd9f4b60a130453e4ae4303dff6d0d7cccb4b48437529b3fe931c82b368f2",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-21.2.2/dists/noble/main/binary-amd64/Packages.gz",
+              "sha256": "a1b9417155cfdad62a4ea9a82c057f7b7e661ebe31686358a68d65bd458af458"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-21.2.2/dists/noble/main/binary-arm64/Packages.gz",
+              "sha256": "225fe673a0bfa0959cb0aa4a3ce2909260d0a98966c928a22e46457a8255e135"
+            }
+          },
+          "additional_packages": {
+            "ceph-mgr-mirroring": {
+              "version": "21.2.2-1noble",
+              "architecture": "all",
+              "filename": "pool/main/c/ceph/ceph-mgr-mirroring_21.2.2-1noble_all.deb",
+              "size": 34648,
+              "sha256": "7df4544d08526f8a9adf649b352d15b20247d27e4c01358333aa64e11e2895a9"
+            },
+            "ceph-mgr-snap-schedule": {
+              "version": "21.2.2-1noble",
+              "architecture": "all",
+              "filename": "pool/main/c/ceph/ceph-mgr-snap-schedule_21.2.2-1noble_all.deb",
+              "size": 23158,
+              "sha256": "8bc8cb45f075036d5a6550fa54337be12e2fa9bc2160fadbbba49587063c535b"
             }
           }
         }

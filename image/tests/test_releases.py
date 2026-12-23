@@ -29,12 +29,20 @@ class ReleaseTests(unittest.TestCase):
                 self.assertRegex(values["package"], r"^" + re.escape(name) + r"-1(?:" + values["suite"] + r"|~bpo12\+1)$")
 
     def test_catalogue_cohorts_and_unavailable_inputs(self):
-        self.assertEqual(len(releases.RELEASES), 16)
-        self.assertEqual(sum(len(releases.cohorts(name)) for name in releases.RELEASES), 91)
+        self.assertEqual(len(releases.RELEASES), 19)
+        self.assertEqual(sum(len(releases.cohorts(name)) for name in releases.RELEASES), 109)
         self.assertEqual(releases.cohorts("20.2.4"), ALL_COHORTS)
         self.assertEqual(releases.cohorts("20.2.5"), ALL_COHORTS)
         self.assertEqual(releases.cohorts("21.2.0"), ALL_COHORTS)
         self.assertEqual(releases.cohorts("21.2.1"), ALL_COHORTS)
+        for name in ("19.2.8", "20.2.6", "21.2.2"):
+            self.assertEqual(releases.cohorts(name), ALL_COHORTS)
+            plan = releases.plan(name, one=True)
+            self.assertEqual(plan["releases"], [name])
+            self.assertCountEqual(
+                [(c["release"], c["variant"], c["architecture"]) for c in plan["matrix"]["include"]],
+                [(name, variant, arch) for variant, arch in ALL_COHORTS],
+            )
         for name in ("19.2.0", "19.2.1", "19.2.2", "19.2.3"):
             self.assertEqual(releases.cohorts(name), ALL_COHORTS - {("debian", "arm64")})
             self.assertIn("arm64", releases.release(name)["debian"]["unavailable"])
@@ -49,21 +57,22 @@ class ReleaseTests(unittest.TestCase):
         # Only Umbrella's official amd64 child needs a newer x86-64 level.
         self.assertEqual({(name, v, a) for name in releases.RELEASES for v, a in releases.cohorts(name)
                           if releases.cpu_baseline(name, v, a)},
-                         {(name, "official", "amd64") for name in ("21.2.0", "21.2.1")})
-        for name in ("21.2.0", "21.2.1"):
+                         {(name, "official", "amd64") for name in ("21.2.0", "21.2.1", "21.2.2")})
+        for name in ("21.2.0", "21.2.1", "21.2.2"):
             self.assertEqual(releases.cpu_baseline(name, "official", "amd64"), "x86-64-v3")
 
     def test_build_args_select_the_release_repository(self):
         args = releases.build_args("19.2.5", "ubuntu")
         self.assertEqual((args["CEPH_RELEASE"], args["CEPH_SUITE"], args["CEPH_PACKAGE_VERSION"], args["CEPH_MGR_PACKAGES"]),
                          ("19.2.5", "jammy", "19.2.5-1jammy", "python3-distutils"))
-        for name, suite in (("19.2.0", "jammy"), ("20.2.0", "jammy"),
+        for name, suite in (("19.2.0", "jammy"), ("19.2.8", "jammy"), ("20.2.0", "jammy"),
                             ("20.2.3", "jammy"), ("20.2.4", "noble"), ("20.2.5", "noble"),
-                            ("21.2.0", "noble"), ("21.2.1", "noble")):
+                            ("20.2.6", "noble"), ("21.2.0", "noble"), ("21.2.1", "noble"),
+                            ("21.2.2", "noble")):
             args = releases.build_args(name, "ubuntu")
             self.assertEqual((args["CEPH_RELEASE"], args["CEPH_SUITE"], args["CEPH_PACKAGE_VERSION"]),
                              (name, suite, name + "-1" + suite))
-        for name in ("21.2.0", "21.2.1"):
+        for name in ("21.2.0", "21.2.1", "21.2.2"):
             for variant in releases.DISTRIBUTIONS:
                 args = releases.build_args(name, variant)
                 version = args["CEPH_PACKAGE_VERSION"]
@@ -94,14 +103,14 @@ class ReleaseTests(unittest.TestCase):
     def test_selection_and_plan_list_only_available_cohorts(self):
         self.assertEqual(releases.selected("all"), list(releases.RELEASES))
         self.assertEqual(releases.selected("21.2.0,19.2.0"), ["21.2.0", "19.2.0"])
-        for bad in ("", "19.2.8", "19.2.0,19.2.0", "21.2.0;true", "latest"):
+        for bad in ("", "19.2.9", "19.2.0,19.2.0", "21.2.0;true", "latest"):
             with self.subTest(value=bad), self.assertRaises(ValueError):
                 releases.selected(bad)
         value = releases.plan("all")
         self.assertEqual(value["releases"], list(releases.RELEASES))
         cells = value["matrix"]["include"]
-        self.assertEqual(len(cells), 91)
-        self.assertEqual(len({(c["release"], c["variant"], c["architecture"]) for c in cells}), 91)
+        self.assertEqual(len(cells), 109)
+        self.assertEqual(len({(c["release"], c["variant"], c["architecture"]) for c in cells}), 109)
         self.assertNotIn({"release": "19.2.6", "variant": "ubuntu", "architecture": "arm64",
                           "runner": "ubuntu-24.04-arm"}, cells)
         self.assertTrue(all(c["runner"] == releases.RUNNERS[c["architecture"]] for c in cells))
