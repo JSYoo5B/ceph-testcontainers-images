@@ -315,7 +315,7 @@ own. Distributions take one lock per set of repositories,
 `images-distribution-<helper>` for a helper. Their copies never interleave
 and separate version runs never add up to a larger burst against a registry.
 As with promotion, a second waiting distribution replaces the first, which is
-cancelled and can be dispatched again. The promotion locks are unchanged.
+cancelled and can be dispatched again.
 
 ### Redistribution
 

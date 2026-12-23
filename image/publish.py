@@ -267,13 +267,9 @@ def promote_index(tag, expected, result, path):
 
 
 def promoted(args, result, digests):
-    """Only after every platform and index step: the passed receipt and the
-    GitHub output."""
+    """Save the passed receipt only after every platform and index step."""
     result.update(status="passed", images=digests, finished_at=datetime.now(timezone.utc).isoformat())
     save(args.output, result)
-    if args.github_output:
-        with args.github_output.open("a") as output:
-            output.write("images=" + json.dumps(digests, separators=(",", ":")) + "\n")
 
 
 def promote(args):
@@ -600,6 +596,9 @@ def promote_extension(args):
         promote_index(tag, {("linux", a): digests[extension][a] for a in ARCHITECTURES}, result, args.output)
         print("Promoted tested helper platforms: " + tag, flush=True)
     promoted(args, result, digests)
+    if args.github_output:
+        with args.github_output.open("a") as output:
+            output.write("images=" + json.dumps(digests, separators=(",", ":")) + "\n")
 
 
 def published_architectures(release):
@@ -727,7 +726,6 @@ def main():
                         help="Auxiliary functional-summary.json from image/ci.py; recorded, never a gate")
     promote_parser = commands.add_parser("promote")
     promote_parser.add_argument("--candidates", type=Path, required=True)
-    promote_parser.add_argument("--github-output", type=Path)
     for command in (upload, promote_parser):
         # One explicit release per staging or promotion; no default release.
         command.add_argument("--release", type=releases.single, required=True)

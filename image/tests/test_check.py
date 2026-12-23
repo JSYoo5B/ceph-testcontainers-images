@@ -340,9 +340,6 @@ class ParentCachePluginProbeTests(unittest.TestCase):
                                          "CHECK\tfailed\tlibrary-load:rbd-parent-cache",
                                          "FAILURE\tloading_failure\tlibrary-load:rbd-parent-cache"])
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class CephfsRecoveryToolQuickCheckTests(unittest.TestCase):
     """Runs the role gating and the cephfs-journal-tool check with a recording check()."""
@@ -657,3 +654,7 @@ class ImmutableCacheToolProbeTests(unittest.TestCase):
                                     timeout=120, cwd=temporary)
         self.assertIn("FAILURE\tmissing_file\tpath:sha256sum", result.stdout, result.stdout + result.stderr)
         self.assertNotEqual(result.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -341,7 +341,7 @@ class PublicationTests(unittest.TestCase):
                 path = root / "candidates" / name / "candidate.json"
                 value = json.loads(path.read_text()); value["functional"] = functional; publish.save(path, value)
             args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-3", release=RELEASE,
-                                   output=root / "promotion.json", github_output=root / "outputs")
+                                   output=root / "promotion.json")
             with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                     mock.patch.object(publish, "raw_manifest", side_effect=raw), mock.patch.object(publish, "verify_image") as verify, \
                     mock.patch("sys.stdout"):
@@ -360,7 +360,8 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(saved["functional"]["ubuntu"]["arm64"]["status"], "failed")
             self.assertEqual(saved["functional"]["official"]["amd64"]["status"], "passed")
             self.assertEqual(saved["functional"]["debian"]["amd64"], {"status": "not_recorded"})
-            self.assertTrue(args.github_output.read_text().startswith("images="))
+            self.assertEqual(saved["images"]["official"]["amd64"]["essential"],
+                             saved["platforms"][publish.release_tag(RELEASE, "official", "essential", "amd64")]["digest"])
 
 
     def test_a_failed_promotion_step_keeps_the_verified_steps_and_never_passes(self):
@@ -391,7 +392,7 @@ class PublicationTests(unittest.TestCase):
                         children.append({"platform": {"os": "linux", "architecture": "amd64"}, "digest": digest(998)})
                     return {"manifests": children}
                 args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-1",
-                                       release=RELEASE, output=root / "promotion.json", github_output=root / "outputs")
+                                       release=RELEASE, output=root / "promotion.json")
                 with mock.patch.object(publish, "run", side_effect=run), \
                         mock.patch.object(publish, "manifest", side_effect=manifest), \
                         mock.patch.object(publish, "raw_manifest", side_effect=raw), \
@@ -402,7 +403,7 @@ class PublicationTests(unittest.TestCase):
                 saved = json.loads(args.output.read_text())
                 self.assertEqual(saved["status"], "promoting")
                 self.assertNotIn("finished_at", saved)
-                self.assertFalse(args.github_output.exists())
+                self.assertNotIn("images", saved)
                 if name == "platform":
                     # Every platform written before the wrong one is recorded; it is not.
                     self.assertNotIn(platform, saved["platforms"])
@@ -478,7 +479,7 @@ class PublicationTests(unittest.TestCase):
                 return {"manifests": [{"platform": {"os": "linux", "architecture": a}, "digest": ref.split("@", 1)[1]}
                                       for a, ref in zip(architectures, observed[tag])]}
             args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-1",
-                                   release=UNAVAILABLE_RELEASE, output=root / "promotion.json", github_output=None)
+                                   release=UNAVAILABLE_RELEASE, output=root / "promotion.json")
             with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                     mock.patch.object(publish, "raw_manifest", side_effect=raw), mock.patch.object(publish, "verify_image") as verify:
                 publish.promote(args)

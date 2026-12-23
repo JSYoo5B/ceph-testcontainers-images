@@ -1,6 +1,7 @@
 # ceph-testcontainers-images
 
-Ceph testcontainers modules use smaller role images by default.
+Callers supply the image to the Go module. The role images are optional,
+smaller replacements for the official Ceph image.
 This repository defines their runtime requirements, builds the images and
 provides a checker for custom Ceph builds.
 

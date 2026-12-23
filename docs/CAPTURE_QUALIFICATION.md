@@ -114,12 +114,3 @@ Fixture coverage is Docker-free and synthetic. Actual publication qualification
 requires the corresponding retained reports, registry response bytes, API records
 and original artifact ZIPs; an otherwise green checker run with publication jobs
 skipped remains partial evidence.
-
-The existing main push [run 40001330263, attempt 1](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/40001330263)
-at `c44540d30ee06ef9acca34f2c1d14fcbc455d350` provides a partial replay control.
-Its original capture ZIPs (artifact IDs `12522795749` and `12521498909`) bind
-successful amd64/arm64 functional reports to their API checksums, producer jobs,
-source, guard and retained upload. The auditor reports `incomplete`: it was a
-push, and the candidate-upload steps did not run. Those reports establish neither
-promotion nor a published-digest recheck. This retrospective artifact replay is
-separate from a new native execution or a live registry observation.
