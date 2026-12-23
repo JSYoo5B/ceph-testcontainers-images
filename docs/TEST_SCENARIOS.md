@@ -84,7 +84,10 @@ the image's effective paths rather than a distribution's fixed layout.
 | Hostname resolution | All | Run `hostname -i` with a disposable hostname mapping and require a nonempty address; verifies the address lookup used to build the monmap can run |
 | Idle client process | All | Start `sleep infinity`, wait one second, require the process to remain alive, then terminate it; verifies an idle client container can stay available for later commands |
 | Ceph executables | Each role | Run the required Ceph binaries with `--version` and parse release/commit; verifies executable startup and reported version consistency within the image and release consistency across the supplied role set |
-| Python bindings | client | Import `rados`, `rbd`, `cephfs`, `ceph_argparse` and `ceph_daemon`; verifies the interpreter, bindings and import-time runtime dependencies load |
+| Python bindings | Every role | `python-cli` imports `rados`, `ceph_argparse` and `ceph_daemon`. On client/all, `python-bindings` also imports `rbd` and `cephfs`. On rbd-aux/all, `python-rbd` imports `rados` and `rbd`. |
+| Map tools | client/all | `path:crushtool`, `path:osdmaptool` and `map-tools-roundtrip` check executables, create and print an OSD map, then verify the CRUSH map through export, decode, compile, import and export. |
+| Stretch and checkpoint tools | essential/all | Create a temporary directory, compile and decode a CRUSH map and copy a checkpoint with `cp -a --sparse=always --reflink=never`. |
+| Key rotation and refresh | mgr-modules, cephfs, rgw, all | Run `mv -f` for manager rotation and `mv -fT` for service admin keyring refresh on cephfs, rgw and all. |
 | [Kernel client userspace](IMAGE_REQUIREMENTS.md#kernel-client-userspace) | client/all | Require successful `rbd help device map` with matching usage and resolve each libc symbol through isolated Python. No device access, mapping, formatting, mounting or kernel changes. |
 | Cryptsetup executable | client | Resolve the executable on PATH and run `cryptsetup --version`; verifies a runnable external command is available, independently of the shared library |
 | Control and gateway utilities | essential/rgw | Check MON cipher tools, directory listing and device stat on essential, file replacement and readlink on both. Essential also imports ssl and urllib.request. |

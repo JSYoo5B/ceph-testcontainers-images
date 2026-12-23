@@ -77,7 +77,30 @@ import argparse, errno, fcntl, gzip, hashlib, json, os, pathlib, platform, re, s
 '
 # The image carries loading tools only.
 no_payload() {
-    test -z "$(find / -xdev \( -name '*.ko' -o -name '*.ko.*' \) -print 2>/dev/null | head -n 1)"
+    python3 - / <<'PYTHON'
+import os
+import sys
+
+root = sys.argv[1]
+device = os.stat(root).st_dev
+pending = [root]
+while pending:
+    path = pending.pop()
+    try:
+        entries = os.scandir(path)
+    except PermissionError as error:
+        # With all capabilities dropped, apt may own private directories.
+        if path == root:
+            raise
+        print(error, file=sys.stderr)
+        continue
+    with entries:
+        for entry in entries:
+            if entry.name.endswith(".ko") or ".ko." in entry.name:
+                sys.exit("Unexpected module payload: " + entry.path)
+            if entry.is_dir(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_dev == device:
+                pending.append(entry.path)
+PYTHON
 }
 check payload:none no_payload
 no_builder() {

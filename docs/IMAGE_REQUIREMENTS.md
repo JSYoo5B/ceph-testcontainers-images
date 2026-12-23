@@ -96,6 +96,11 @@ The table lists what a testcontainers module does with each component. Rows mark
 | `grep`, `tr`, `ls -A`, `mv`, `stat -L -c`, `readlink` | `essential` | MON cipher detection and configuration, OSD device checks and control socket identity |
 | `ceph-conf` | common | Configuration lookup, including `plugin_dir` for the parent cache on rbd-aux and all |
 | `ceph-mon`, `monmaptool` | `essential` | Creating the initial monmap, starting MONs and adding or replacing MONs |
+| `mktemp -d` | `essential` | Creating a working directory for stretch mode startup |
+| `crushtool -d`, `crushtool -c` | `essential` | Decoding and compiling the stretch mode CRUSH map |
+| `cp -a --sparse=always --reflink=never` | `essential` | Copying the OSD checkpoint |
+| `mv -fT` | `cephfs`, `rgw` | Replacing the service admin keyring during refresh |
+| `mv -f` | `mgr-modules` | Rotating the manager key |
 | `ceph-authtool` | `essential` | Generating and reading the admin, daemon and client keyrings |
 | `ceph-mgr` | `essential` | Active and standby MGRs, health and placement group readiness |
 | `ceph` with `ceph_argparse`, `ceph_daemon`, Python `rados` | `client` | Every cluster command the module issues; the `ceph` CLI imports these modules |

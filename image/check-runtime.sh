@@ -258,6 +258,18 @@ if "$core"; then
     if ! "$cache"; then
         for utility in $essential_utilities; do check "path:$utility" external_command "$utility"; done
     fi
+    check stretch-tempdir /bin/sh -c 'dir=$(mktemp -d "$1/stretch.XXXXXX") && test -d "$dir"' sh "$work"
+    check stretch-crush /bin/sh -c '
+        printf "device 0 osd.0\ntype 0 osd\n" > "$1/map.txt" &&
+        crushtool -c "$1/map.txt" -o "$1/map.bin" &&
+        crushtool -d "$1/map.bin" -o "$1/decoded.txt" &&
+        grep -q "device 0 osd.0" "$1/decoded.txt"
+    ' sh "$work"
+    check checkpoint-copy /bin/sh -c '
+        printf checkpoint > "$1/checkpoint" &&
+        cp -a --sparse=always --reflink=never "$1/checkpoint" "$1/backup" &&
+        test "$(cat "$1/backup")" = checkpoint
+    ' sh "$work"
     check control-python python3 -I -c 'import ssl, urllib.request'
     check control-stat stat -L -c '%F %t %T %d %i@%z' "$work"
     check mon-list ls -A "$work"
@@ -267,7 +279,15 @@ elif "$rgw"; then
 fi
 if "$core" || "$rgw"; then
     check runtime-readlink /bin/sh -c 'test -n "$(readlink /proc/self/exe)"'
+fi
+if "$core" || "$rgw" || "$mgrbundle"; then
     check runtime-move /bin/sh -c ': > "$1/src" && : > "$1/dst" && mv -f "$1/src" "$1/dst"' sh "$work"
+fi
+if "$mds" || "$rgw"; then
+    check keyring-move /bin/sh -c '
+        printf key > "$1/new" && : > "$1/current" &&
+        mv -fT "$1/new" "$1/current" && test "$(cat "$1/current")" = key
+    ' sh "$work"
 fi
 # The command supervisor must observe an exited child while it still owns
 # the child's process group. A signal-zero call checks group access without

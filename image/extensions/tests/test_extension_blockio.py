@@ -81,6 +81,17 @@ class BlockioCheckTests(unittest.TestCase):
                 self.assertEqual(result.returncode, expected)
                 self.assertEqual(args.read_text(), "--help\n")
 
+    def test_step_publication_and_target_discovery_are_required(self):
+        for name in ("path:mv", "cli:dmsetup-targets"):
+            checks = [{"name": n} for n in extension_check.QUICK_CHECKS["blockio"] if n != name]
+            self.assertEqual(extension_check.probe_gaps(checks, "blockio"), [name])
+        script = PROBE.read_text()
+        function = re.search(r"cli_help\(\) \{.*?\n\}", script, re.S).group()
+        command = next(line for line in script.splitlines() if line.startswith("check cli:dmsetup-targets "))
+        for help_text, expected in (("create clear", 1), ("create clear targets", 0)):
+            program = function + '\ncheck() { shift; "$@"; }\ndmsetup() { test "$1" = --help && echo ' + help_text + '; }\n'
+            self.assertEqual(subprocess.run(["sh", "-c", program + command]).returncode, expected)
+
     def test_probe_shell_is_valid_and_dmsetup_has_no_kernel_query(self):
         self.assertEqual(subprocess.run(["sh", "-n", str(PROBE)]).returncode, 0)
         script = PROBE.read_text()

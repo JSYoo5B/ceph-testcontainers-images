@@ -61,7 +61,8 @@ jobs:
           driver: docker-container
       - name: Build the helper
         env:
-          BUILD_CACHE_REF: ghcr.io/jsyoo5b/ceph-testcontainers-images:buildcache-netem-${{ matrix.architecture }}
+          # Publication must run the Debian upgrade layer on the fresh builder.
+          BUILD_CACHE_REF: ${{ !inputs.publish && format('ghcr.io/jsyoo5b/ceph-testcontainers-images:buildcache-netem-{0}', matrix.architecture) || '' }}
         run: make netem-image PLATFORM="linux/${{ matrix.architecture }}" IMAGE_REPOSITORY=ceph-check
       - name: Check the contract, the kernel, a delay, the selectors, the rate and the packet faults in Ceph targets
         run: |
