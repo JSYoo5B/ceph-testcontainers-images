@@ -31,7 +31,7 @@ external_command() {
     done
     return 1)
 }
-for utility in sh sleep python3 dmsetup losetup blockdev; do
+for utility in sh sleep mv python3 dmsetup losetup blockdev; do
     check "path:$utility" external_command "$utility"
 done
 
@@ -60,6 +60,8 @@ cli_help() {
     done
 }
 check cli:dmsetup cli_help dmsetup create remove suspend resume load clear table info --verifyudev --noudevsync --uuid
+# Verify the subcommand in help without asking the kernel for registered targets.
+check cli:dmsetup-targets cli_help dmsetup targets
 check cli:losetup cli_help losetup --find --show --detach --associated --list --json --output
 check cli:blockdev cli_help blockdev --getsize64
 

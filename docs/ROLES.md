@@ -21,8 +21,8 @@ plugin and consuming librbd client share the cache client's container/socket.
 The client quick check creates and prints an OSD map, exports its CRUSH map,
 decodes/recompiles it, then verifies exact CRUSH bytes after import/export.
 The package closure includes the map-tool owner package; unrelated daemon
-executables remain excluded. Tests can use `crushtool` in the essential control
-container to compile a custom CRUSH map.
+executables remain excluded. Stretch mode startup requires `crushtool` in the
+essential control container to decode and recompile the CRUSH map.
 
 The essential role carries the offline tools for MON and OSD stores:
 

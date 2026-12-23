@@ -388,6 +388,46 @@ class ElfTests(unittest.TestCase):
 
 
 class CheckerTests(unittest.TestCase):
+    def test_payload_search_requires_a_runnable_search_and_rejects_modules(self):
+        script = extension_check.EXTENSIONS["insmoder"]["probe"].read_text()
+        probe = script[script.index("no_payload()"):script.index("check payload:none")]
+        probe = probe.replace("python3 - / ", 'python3 - "$1" ') + '\nno_payload "$1"'
+        with tempfile.TemporaryDirectory() as directory:
+            def search(root, prefix=""):
+                return subprocess.run(["/bin/sh", "-c", prefix + probe, "probe", str(root)],
+                                      capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(search(directory, "PATH=/nonexistent\n").returncode, 0)
+            self.assertNotEqual(search(Path(directory) / "absent").returncode, 0)
+            nested = Path(directory) / "nested"
+            nested.mkdir()
+            self.assertEqual(search(directory).returncode, 0)
+            for name in ("module.ko", "module.ko.xz"):
+                module = nested / name
+                module.touch()
+                result = search(directory)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(str(module), result.stderr)
+                module.unlink()
+
+    def test_unreadable_subdirectory_is_logged(self):
+        script = extension_check.EXTENSIONS["insmoder"]["probe"].read_text()
+        source = script.split("<<'PYTHON'\n", 1)[1].split("\nPYTHON", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            private = Path(directory) / "private"
+            private.mkdir()
+            import os
+            scan = os.scandir
+
+            def restricted(path):
+                if path == str(private):
+                    raise PermissionError("cannot read " + path)
+                return scan(path)
+
+            with mock.patch.object(os, "scandir", restricted), mock.patch.object(sys, "argv", ["-", directory]), \
+                    contextlib.redirect_stderr(io.StringIO()) as log:
+                exec(source, {})
+            self.assertIn(str(private), log.getvalue())
+
     def test_published_quick_only_contract(self):
         self.assertIn("insmoder", extension_check.PUBLISHED)
         self.assertEqual(extension_check.EXTENSIONS["insmoder"]["gate"], "quick")

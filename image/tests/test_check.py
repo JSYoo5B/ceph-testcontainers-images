@@ -250,7 +250,8 @@ class ControlProbeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         for tool in ("grep", "tr", "ls", "mv", "stat", "readlink", "ceph-conf"):
             self.assertIn("FAILURE\tmissing_file\tpath:" + tool, result.stdout)
-        for probe in ("control-python", "python-supervisor", "control-stat", "runtime-readlink"):
+        for probe in ("control-python", "python-supervisor", "control-stat", "runtime-readlink",
+                      "stretch-tempdir", "stretch-crush", "checkpoint-copy"):
             self.assertIn("CHECK\tfailed\t" + probe, result.stdout)
 
     def test_role_requirements(self):
@@ -265,6 +266,10 @@ class ControlProbeTests(unittest.TestCase):
             self.assertIn("version:ceph-conf", names)
             self.assertEqual("python-supervisor" in names, role != "mgr-modules")
             self.assertEqual("control-python" in names, role in ("essential", "all"))
+            for probe in ("stretch-tempdir", "stretch-crush", "checkpoint-copy"):
+                self.assertEqual(names.count(probe), int(role in ("essential", "all")))
+            self.assertEqual(names.count("keyring-move"), int(role in ("cephfs", "rgw", "all")))
+            self.assertEqual(names.count("runtime-move"), int(role in ("essential", "rgw", "mgr-modules", "all")))
             if role == "essential":
                 for tool in ("grep", "tr", "ls", "mv", "stat", "readlink"):
                     self.assertIn("path:" + tool, names)

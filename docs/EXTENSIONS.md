@@ -214,8 +214,8 @@ privileged-runtime support is implied by passing that check.
 | --- | --- |
 | Platform and user | Linux `amd64` or `arm64`; the module runs the helper as root. |
 | Entry | The module overrides entrypoint and command; `sleep infinity` keeps the helper idle. |
-| Executables on `PATH` | `sh`, `sleep`, `python3`, `dmsetup`, `losetup`, `blockdev`. |
-| Device-mapper CLI | `dmsetup --help` loads and advertises `create`, `remove`, `suspend`, `resume`, `load`, `table`, `info`, `--verifyudev`, `--noudevsync` and `--uuid`. |
+| Executables on `PATH` | `sh`, `sleep`, `mv` (to publish step results), `python3`, `dmsetup`, `losetup`, `blockdev`. |
+| Device-mapper CLI | `dmsetup --help` loads and advertises `create`, `remove`, `suspend`, `resume`, `load`, `clear`, `targets`, `table`, `info`, `--verifyudev`, `--noudevsync` and `--uuid`. |
 | Loop CLI | `losetup --help` advertises `--find`, `--show`, `--detach`, `--associated`, `--list`, `--json` and `--output`; `losetup --version` reports util-linux. |
 | Block CLI | `blockdev --help` advertises `--getsize64`; `blockdev --version` reports util-linux. |
 | Command supervision | `python3` imports `base64`, `ctypes`, `errno`, `json`, `os`, `select`, `signal`, `struct`, `subprocess`, `sys`, `tempfile` and `time`; `prctl(PR_SET_CHILD_SUBREAPER)` succeeds through `ctypes`. |
@@ -409,6 +409,10 @@ functional compatibility nor a trusted origin.
 | Commands | `insmoder check`, `load --confirm-engine-kernel`, `status`, `verify-restart` and `retire`; `insmoder --help` lists them. |
 | Refusal without input | `insmoder check` without a plan exits 2 and prints a result with `"result": "refused"` and `"kind": "invalid_input"`, before any kernel query. |
 | Contents | No file named `*.ko` or `*.ko.*`, and no `gcc`, `cc`, `make` or `ld` on `PATH`. |
+
+The payload search stays on the root filesystem. It fails if it cannot start
+or finds a module. With capabilities dropped, a private subdirectory can be
+unreadable. The probe logs its path and continues with the accessible entries.
 
 The reference image declares `io.ceph-testcontainers.extension=insmoder` and
 `io.ceph-testcontainers.extension.contract=1`. Labels do not establish
@@ -774,6 +778,9 @@ attempt of the same workflow run and revision. Candidates from another run,
 another revision or a future attempt are refused. The promotion records each
 architecture's staging run/attempt in `candidate_runs` alongside its own
 `run_id`; the immutable image verification and per-helper gate are unchanged.
+
+Do not retry an older promotion after a newer publication of the same helper.
+Re-running failed jobs can move the helper tags back to the older candidates.
 
 ### Selecting a helper
 
