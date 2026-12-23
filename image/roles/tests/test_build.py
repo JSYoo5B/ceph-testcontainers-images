@@ -109,10 +109,12 @@ class RuntimeEnvironmentTests(unittest.TestCase):
                 build.check_runtime_env(image, supplied)
         self.assertEqual(build.check_runtime_env({}, {}), {})
 
-    def execute_mocked_build(self, output, env, mismatch_role=None):
+    def execute_mocked_build(self, output, env, mismatch_role=None, *, extra=(), bundle=False, error=None):
         # Test host orchestration/report failure boundaries only; no Docker image
         # or native smoke result is claimed by these mocked commands.
         plan = common_only_plan()
+        if bundle:
+            plan["roles"]["mgr-modules"] = dict(plan["roles"]["essential"], manifest_archive="manifests/mgr-modules.tar")
         commands = []
         def run(arguments, **kwargs):
             commands.append(arguments)
@@ -131,28 +133,55 @@ class RuntimeEnvironmentTests(unittest.TestCase):
             source = {"Id": "sha256:source", "Os": "linux", "Architecture": "arm64", "Size": 1}
             if image.startswith("source"):
                 return source
-            role = next(role for role in sorted(build.ROLES,key=len,reverse=True) if image.endswith("-"+role)); inspected.append(role)
+            role = next(role for role in sorted(plan["roles"], key=len, reverse=True) if image.endswith("-"+role)); inspected.append(role)
             actual = dict(env)
             if role == mismatch_role:
                 actual[next(iter(actual))] = "unexpected"
             return dict(source, RootFS={"Layers": ["shared-common", "manifest-" + role]},
                         Config={"Env": ["PATH=/usr/bin"] + [name + "=" + value for name, value in actual.items()]})
         cli = ["build.py", "--source-image", plan["source_image"], "--skip-pull", "--skip-smoke",
-               "--output-dir", str(output)]
+               "--output-dir", str(output), *extra]
         for name, value in env.items():
             cli += ["--runtime-env", name + "=" + value]
         with mock.patch.object(build.sys, "argv", cli), \
                 mock.patch.object(build.shutil, "which", return_value="test-docker"), \
                 mock.patch.object(build, "run", side_effect=run), \
                 mock.patch.object(build, "inspect_image", side_effect=inspect), \
-                mock.patch.object(build.subprocess, "run", side_effect=AssertionError("No subprocess expected")), \
+                mock.patch.object(build.subprocess, "run", return_value=mock.Mock(returncode=0)), \
                 contextlib.redirect_stdout(io.StringIO()):
-            if mismatch_role:
-                with self.assertRaisesRegex(build.BuildError, "differs from requested value"):
+            if mismatch_role or error:
+                with self.assertRaisesRegex(build.BuildError, error or "differs from requested value"):
                     build.main()
             else:
                 build.main()
         return json.loads((output / "build-report.json").read_text()), inspected, commands
+
+    def test_checker_receives_requested_or_inferred_platform(self):
+        for level, flags in (("quick", ["--platform", "linux/arm64"]), ("full", [])):
+            with self.subTest(level=level), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory)
+                report, _, commands = self.execute_mocked_build(output, {}, extra=["--check", level, *flags])
+                tags = {role: report["tags"][role] for role in build.ROLES}
+                expected = build.check_command(tags, level, output.resolve() / "image-check",
+                                               platform="linux/arm64")
+                self.assertEqual(commands[-1], expected)
+                self.assertEqual(commands[-1][commands[-1].index("--platform") + 1], "linux/arm64")
+                self.assertEqual("--full" in commands[-1], level == "full")
+
+    def test_longest_planned_tag_is_validated_before_any_build(self):
+        for bundle, limit in ((False, 118), (True, 116)):
+            for length in (limit, limit + 1):
+                with self.subTest(bundle=bundle, length=length), tempfile.TemporaryDirectory() as directory:
+                    report, inspected, commands = self.execute_mocked_build(
+                        Path(directory), {}, extra=["--tag", "a" * length], bundle=bundle,
+                        error="exceeds 128" if length > limit else None)
+                    if length == limit:
+                        role = "mgr-modules" if bundle else "essential"
+                        self.assertEqual(len(report["tags"][role].split(":")[-1]), 128)
+                        self.assertEqual(report["status"], "passed")
+                    else:
+                        self.assertFalse(inspected)
+                        self.assertFalse(any(c[:3] == ["docker", "buildx", "build"] for c in commands))
 
     def test_build_report_binds_requested_and_inspected_values_for_all_role_images(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -449,7 +449,12 @@ def main():
             if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}", tag):
                 raise BuildError("Invalid output tag prefix; specify --tag")
             roles = plan_roles(plan)
-            tags = {role: "%s:%s-%s" % (args.repository, tag, role) for role in roles}
+            tags = {}
+            for role in roles:
+                suffix = tag + "-" + role
+                if len(suffix) > 128:
+                    raise BuildError("Output tag exceeds 128 characters for " + role)
+                tags[role] = args.repository + ":" + suffix
             report.update({"ceph_version": plan["ceph_version"], "tags": tags})
             save_json(output / "plan.json", plan)
             archives = {archive_path(g["archive"], "groups") for g in plan["groups"].values()}
@@ -511,7 +516,7 @@ def main():
             report["checks"]["image_check"] = "running"
             save_json(output / "build-report.json", report)
             modules = checked_mgr_modules(plan, "mgr-modules") if "mgr-modules" in plan["roles"] else None
-            run(check_command(tags, args.check, output / "image-check", modules or ()),
+            run(check_command(tags, args.check, output / "image-check", modules or (), platform=platform),
                 log=output / "image-check.log")
             report["checks"]["image_check"] = "passed"
         report["status"] = "passed"
