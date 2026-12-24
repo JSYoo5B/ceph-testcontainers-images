@@ -80,7 +80,7 @@ def configure(kind):
     notices = {}
     release = os.environ.get('RESTORE_CEPH_LICENSE')
     if release:
-        version = subprocess.check_output(['ceph', '--version'], text=True).strip()
+        version = subprocess.check_output(['ceph', '--version'], universal_newlines=True).strip()
         supplement = ceph_license.restore(release, version, Path(__file__).resolve().parent)
         # A source that kept its COPYING needs no restore and no supplement.
         if supplement is not None:

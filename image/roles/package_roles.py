@@ -6,7 +6,6 @@ No per-overlay package copying or symlink target traversal occurs: all
 overlay content comes from the single fully materialized runtime filesystem.
 """
 
-import dataclasses
 import json
 import os
 from pathlib import Path
@@ -18,6 +17,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from typing import NamedTuple
 
 import analyze
 import assemble
@@ -67,8 +67,8 @@ def source_notice(source_image, ceph_version):
     return SOURCE_NOTICE.format(source_image=source_image, release=release, commit=commit)
 
 
-@dataclasses.dataclass
-class Build:
+# Early Reef images ship Python 3.6 without dataclasses.
+class Build(NamedTuple):
     """What one role build uses, stated by the package backend and the role
     contract: the installed inventory and its dependency closure, the base
     and per-role root packages, each role's required and excluded
@@ -86,11 +86,11 @@ class Build:
     # materialize(materializer, packages) copies the runtime of the root
     # packages into the materializer's root.
     materialize: object
+    # Role-specific inventory recorded in a role's image manifest.
+    role_metadata: dict
+    notices: dict
     # The roles whose union is the aggregate all image; optional roles are not.
     aggregate_roles: tuple = contract.ROLES
-    # Role-specific inventory recorded in a role's image manifest.
-    role_metadata: dict = dataclasses.field(default_factory=dict)
-    notices: dict = dataclasses.field(default_factory=dict)
     copying: str = COPYING
     metadata_probe_paths: tuple = METADATA_PROBE_PATHS
     # Whether every metadata probe path must exist; otherwise only those
@@ -392,7 +392,7 @@ def main(build):
         group_metadata[name] = group_summary(materialized, groups[name], name, overlay)
 
     ceph_version = subprocess.run(
-        ["ceph", "--version"], check=True, text=True, stdout=subprocess.PIPE,
+        ["ceph", "--version"], check=True, universal_newlines=True, stdout=subprocess.PIPE,
     ).stdout.strip()
     architecture = platform.machine()
     oci_architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(architecture, architecture)

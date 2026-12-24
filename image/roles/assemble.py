@@ -17,7 +17,7 @@ WRITABLE_DIRS = (
 
 
 def query(*args):
-    result = subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE)
+    result = subprocess.run(args, check=True, universal_newlines=True, stdout=subprocess.PIPE)
     return result.stdout.splitlines()
 
 
