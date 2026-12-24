@@ -333,7 +333,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[1]) as directory:
     root = Path(directory)
     osdmap, exported, text, compiled, restored = (root/name for name in ('osdmap', 'exported', 'crush.txt', 'compiled', 'restored'))
     def run(*args):
-        return subprocess.run(args, check=True, capture_output=True, text=True, errors='backslashreplace', timeout=30).stdout
+        return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors='backslashreplace', timeout=30).stdout
     run('osdmaptool', str(osdmap), '--createsimple', '2')
     printed = run('osdmaptool', str(osdmap), '--print')
     assert 'max_osd 2' in printed.splitlines(), 'synthetic OSD map lost its device limit: '+printed
@@ -408,7 +408,7 @@ for name, (fallback, symbols) in libraries.items():
 if sys.argv[1] in ('all','rbd-aux'):
     try:
         lookup = subprocess.run(['ceph-conf', '--show-config-value', 'plugin_dir'],
-                                capture_output=True, text=True, errors='backslashreplace', check=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors='backslashreplace', check=True)
         plugin_dir = lookup.stdout.strip()
     except (OSError, subprocess.CalledProcessError) as error:
         print(error)
@@ -439,7 +439,7 @@ if sys.argv[1] != 'rbd-aux':
         result('python-client-features', False, 'loading_failure')
     else:
         result('python-client-features', True, 'loading_failure')
-    help_output = subprocess.run(['rados', '--help'], capture_output=True, text=True, errors='backslashreplace')
+    help_output = subprocess.run(['rados', '--help'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors='backslashreplace')
     result('rados-striper-option', help_output.returncode == 0 and '--striper' in help_output.stdout,
            'unsupported_feature')
 sys.exit(1 if failed else 0)

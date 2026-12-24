@@ -131,8 +131,21 @@ class MGRModuleProbeTests(unittest.TestCase):
             expected = set(ALWAYS_ON) | {"volumes", "rbd_support", "mirroring", "snap_schedule"}
             self.assertEqual({name.split(":", 1)[1] for name in checks if name.startswith("mgr-module:")}, expected)
             self.assertTrue(all(status == "passed" for status in checks.values()), checks)
-            for release in ("18.2.8", "19.2.5", "21.2.0"):
+            for release in ("19.2.5", "21.2.0"):
                 self.assertEqual(self.run_probe(root, release)[0].returncode, 0)
+
+    def test_reef_baseline_matches_each_stable_patch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            module_tree(root)
+            for patch in (0, 1, 2, 4, 5, 6, 7, 8):
+                release = f"18.2.{patch}"
+                with self.subTest(release=release):
+                    self.assertCountEqual(mgr_modules.ALWAYS_ON[release], ALWAYS_ON)
+                    result, checks, _ = self.run_probe(root, release)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual({key.split(":", 1)[1] for key in checks if key.startswith("mgr-module:")},
+                                     set(ALWAYS_ON) | {"mirroring", "snap_schedule"})
 
     def version_probe(self, body):
         with tempfile.TemporaryDirectory() as folder:
@@ -726,9 +739,10 @@ class MGRModuleProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             module_tree(root)
-            result, checks, kinds = self.run_probe(root, "22.2.0")
-            self.assertEqual((result.returncode, checks["mgr-baseline-list"]), (1, "failed"))
-            self.assertIn("22.2.0", result.stdout)
+            for release in ("18.2.3", "18.2.9", "22.2.0"):
+                result, checks, kinds = self.run_probe(root, release)
+                self.assertEqual((result.returncode, checks["mgr-baseline-list"]), (1, "failed"))
+                self.assertIn(release, result.stdout)
             result, checks, kinds = self.run_probe(root / "absent")
             self.assertEqual((result.returncode, kinds["mgr-module-path"]), (1, "missing_file"))
 
