@@ -199,6 +199,15 @@ class DistributionTests(unittest.TestCase):
         self.assertFalse([source for source in published if ":ci-" in source or "-linux-" in source])
         self.assertEqual(published, distribute.published_mapping())
 
+    def test_reef_distribution_omits_unavailable_debian_inputs(self):
+        first = distribute.release_mapping("18.2.0")
+        self.assertEqual(set(first), {publish.release_tag("18.2.0", variant, role)
+                                     for variant in ("official", "ubuntu") for role in publish.active_roles(variant)})
+        self.assertTrue(all(value["architectures"] == ["amd64", "arm64"] for value in first.values()))
+        later = distribute.release_mapping("18.2.8")
+        for role in publish.active_roles("debian"):
+            self.assertEqual(later[publish.release_tag("18.2.8", "debian", role)]["architectures"], ["amd64"])
+
     def test_promotion_copies_each_accepted_index_by_digest_to_both_registries(self):
         registries = Registries()
         receipt = release_receipt(registries)

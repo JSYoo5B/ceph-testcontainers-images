@@ -25,12 +25,16 @@ class ReleaseTests(unittest.TestCase):
                                  "quay.io/ceph/ceph:v" + name + "@" + release["official"]["children"][architecture])
             for distribution in releases.DISTRIBUTIONS:
                 values = release[distribution]
+                if not values["architectures"]:
+                    self.assertEqual((name, distribution), ("18.2.0", "debian"))
+                    self.assertEqual(set(values["unavailable"]), set(releases.ARCHITECTURES))
+                    continue
                 self.assertRegex(values["base"], r"^" + re.escape(values["base_name"]) + r"@sha256:[0-9a-f]{64}$")
                 self.assertRegex(values["package"], r"^" + re.escape(name) + r"-1(?:" + values["suite"] + r"|~bpo12\+1)$")
 
     def test_catalogue_cohorts_and_unavailable_inputs(self):
-        self.assertEqual(len(releases.RELEASES), 19)
-        self.assertEqual(sum(len(releases.cohorts(name)) for name in releases.RELEASES), 109)
+        self.assertEqual(len(releases.RELEASES), 27)
+        self.assertEqual(sum(len(releases.cohorts(name)) for name in releases.RELEASES), 148)
         self.assertEqual(releases.cohorts("20.2.4"), ALL_COHORTS)
         self.assertEqual(releases.cohorts("20.2.5"), ALL_COHORTS)
         self.assertEqual(releases.cohorts("21.2.0"), ALL_COHORTS)
@@ -60,6 +64,48 @@ class ReleaseTests(unittest.TestCase):
                          {(name, "official", "amd64") for name in ("21.2.0", "21.2.1", "21.2.2")})
         for name in ("21.2.0", "21.2.1", "21.2.2"):
             self.assertEqual(releases.cpu_baseline(name, "official", "amd64"), "x86-64-v3")
+
+    def test_reef_plans_only_signed_distribution_inputs(self):
+        reef = {f"18.2.{patch}" for patch in (0, 1, 2, 4, 5, 6, 7, 8)}
+        self.assertEqual({name for name in releases.names() if name.startswith("18.")}, reef)
+        for name in reef:
+            expected = ALL_COHORTS - {("debian", "arm64")}
+            if name == "18.2.0":
+                expected -= {("debian", "amd64")}
+            cells = releases.plan(name, one=True)["matrix"]["include"]
+            self.assertCountEqual([(c["variant"], c["architecture"]) for c in cells], expected)
+            for variant, arch in expected:
+                if variant == "official":
+                    continue
+                args = releases.build_args(name, variant)
+                suffix = "-1jammy" if variant == "ubuntu" else "-1~bpo12+1"
+                self.assertEqual(args["CEPH_PACKAGE_VERSION"], name + suffix)
+                self.assertEqual(args["CEPH_MGR_PACKAGES"], "python3-distutils")
+                metadata = releases.release(name)[variant]["metadata"]
+                self.assertIn("/debian-" + name + "/", metadata["release_url"])
+                self.assertRegex(metadata["indexes"][arch]["sha256"], r"^[a-f0-9]{64}$")
+
+    def test_only_variants_with_inputs_can_be_recorded_as_published(self):
+        name = "18.2.0"
+        entry = copy.deepcopy(releases.release(name))
+        entry["published"] = {v: list(releases.roles(v)) for v in ("official", "ubuntu")}
+        data = {"schema": 1, "releases": {name: entry, releases.DEFAULT: releases.release(releases.DEFAULT)}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "releases.json"
+            path.write_text(json.dumps(data))
+            with mock.patch.dict(releases.RELEASES, releases.load(path)):
+                self.assertEqual(releases.published_roles(name, "debian"), ())
+                with self.assertRaises(KeyError):
+                    releases.published_role(name, "debian", "all")
+            entry["published"]["debian"] = list(releases.ROLES)
+            path.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                releases.load(path)
+            del entry["published"]["debian"]
+            entry["debian"]["unavailable"]["amd64"] = ""
+            path.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                releases.load(path)
 
     def test_build_args_select_the_release_repository(self):
         args = releases.build_args("19.2.5", "ubuntu")
@@ -109,8 +155,8 @@ class ReleaseTests(unittest.TestCase):
         value = releases.plan("all")
         self.assertEqual(value["releases"], list(releases.RELEASES))
         cells = value["matrix"]["include"]
-        self.assertEqual(len(cells), 109)
-        self.assertEqual(len({(c["release"], c["variant"], c["architecture"]) for c in cells}), 109)
+        self.assertEqual(len(cells), 148)
+        self.assertEqual(len({(c["release"], c["variant"], c["architecture"]) for c in cells}), 148)
         self.assertNotIn({"release": "19.2.6", "variant": "ubuntu", "architecture": "arm64",
                           "runner": "ubuntu-24.04-arm"}, cells)
         self.assertTrue(all(c["runner"] == releases.RUNNERS[c["architecture"]] for c in cells))

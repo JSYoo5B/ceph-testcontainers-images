@@ -109,7 +109,9 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
         import sys
         sys.path.insert(0, str(ROOT / "image"))
         import releases
-        for release, architecture, restored in (("21.2.0", "arm64", False), ("19.2.0", "amd64", True)):
+        for release, architecture, restored in (("21.2.0", "arm64", False), ("19.2.0", "amd64", True),
+                                                ("18.2.0", "amd64", True), ("18.2.7", "arm64", True),
+                                                ("18.2.8", "arm64", False)):
             with self.subTest(release=release, architecture=architecture):
                 result, commands = self.run_make("role-images", platform="linux/" + architecture, release=release)
                 self.assertEqual(result.returncode, 0, result.stderr)

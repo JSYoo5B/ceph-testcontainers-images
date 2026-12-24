@@ -2,6 +2,486 @@
   "schema": 1,
   "purpose": "Pinned inputs of every Ceph release this repository builds, checks and publishes; see docs/RELEASES.md.",
   "releases": {
+    "18.2.0": {
+      "codename": "reef",
+      "official": {
+        "source": "quay.io/ceph/ceph:v18.2.0@sha256:1793ff3af6ae74527c86e1a0b22401e9c42dc08d0ebb8379653be07db17d0007",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:d58cf65589d0abf9d5261cd46fb62be3bfb29098febc78c0fcdf116a15274d27",
+          "arm64": "sha256:40fa0dfba4a91dd13c0dfe0a77ebc933afff54c17572e4d2b2c84c611f25c34b"
+        }
+      },
+      "debian": {
+        "architectures": [],
+        "unavailable": {
+          "amd64": "No Debian suite in the upstream 18.2.0 repository (Bookworm, Bullseye, Buster and Trixie return 404).",
+          "arm64": "No Debian suite in the upstream 18.2.0 repository (Bookworm, Bullseye, Buster and Trixie return 404)."
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "18.2.0-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.0/dists/jammy/Release",
+          "release_sha256": "8078786b6cc9de592ae023875bbfc4a101707a7f901d93cb834c29ee300f6c9b",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.0/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "d2c0160d30563c6496212159a52dbc5f4fad870cff41b8939d15754f55e8f4db"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-18.2.0/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "3952c123c7520f2eb73638c6de3174d9438f8dc75e2e6285f200f8314eaf62f7"
+            }
+          }
+        }
+      }
+    },
+    "18.2.1": {
+      "codename": "reef",
+      "official": {
+        "source": "quay.io/ceph/ceph:v18.2.1@sha256:9f35728f6070a596500c0804814a12ab6b98e05067316dc64876fb4b28d04af3",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:e8e55db8b4fd270dbec25bc764437a2a3abb707971c4dba5f559fb83018049dc",
+          "arm64": "sha256:f59c25c2caa717621b8b8dfe86729300e7b7488d6520582b7bc6bd64a69d9763"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "18.2.1-1~bpo12+1",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.1/dists/bookworm/Release",
+          "release_sha256": "50c0bc6ef3d0846123f8ddca66c9ecbb8b6afbbf478a45e242f6412881c9b47a",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.1/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "65a4dc442a6c904d29b034d6f8d25621dde688a05f490cc1a86d0dc0f34117f1"
+            }
+          }
+        },
+        "unavailable": {
+          "arm64": "The signed Bookworm index lacks all 13 architecture-specific Ceph inputs. Alternate Debian suites return 404."
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "18.2.1-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.1/dists/jammy/Release",
+          "release_sha256": "295f7b6eba96bf75a37fabc897b169f75adcf6643c4cbfc98fe57ac49b304415",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.1/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "bedbdb26e03811eb4fb1e2e104878e5c2bc6bc683117af6a78e4b86a8678fb94"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-18.2.1/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "a96a2dbb8be0b173d645eda57bd0c5962075e1575c3cfcf17da2428f5ef18b93"
+            }
+          }
+        }
+      }
+    },
+    "18.2.2": {
+      "codename": "reef",
+      "official": {
+        "source": "quay.io/ceph/ceph:v18.2.2@sha256:f8d467dcf49d13b8ea42229d89be642581110175d8ce36e216aefc9b32b0854d",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:3e68dc0096b95143e9ffcd863c42821b0af62b6f4924f19cc7134be66cd2cfa7",
+          "arm64": "sha256:29d46eb38fc5c71b6514e9f247899270569997d29ebda6cc57ddbe5a448af1c4"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "18.2.2-1~bpo12+1",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.2/dists/bookworm/Release",
+          "release_sha256": "a57a3cba55099f98a2c3906bd7dc8825b8cdbd9006fbc149a858a3a1e73a7ce7",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.2/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "f1bf3e69c9ef9828c54eb35caf5db0c518b7e7adeff7dc247f8e102643491ecb"
+            }
+          }
+        },
+        "unavailable": {
+          "arm64": "The signed Bookworm index lacks all 13 architecture-specific Ceph inputs. Alternate Debian suites return 404."
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "18.2.2-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.2/dists/jammy/Release",
+          "release_sha256": "f9184b97e8dfd45795d267b262b95f08f368effa9b0e035c113e9252dbcb908a",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.2/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "b12637696a1011aa8a6c759e49eca35d7c96508afd6546d2f53b1c643d126907"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-18.2.2/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "a4c0cff3530750cd4bb8b4e235b739b1b6da92e95dfb9d9a15134523be8c01bb"
+            }
+          }
+        }
+      }
+    },
+    "18.2.4": {
+      "codename": "reef",
+      "official": {
+        "source": "quay.io/ceph/ceph:v18.2.4@sha256:6ac7f923aa1d23b43248ce0ddec7e1388855ee3d00813b52c3172b0b23b37906",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:ac06cdca6f2512a763f1ace8553330e454152b82f95a2b6bf33c3f3ec2eeac77",
+          "arm64": "sha256:259cbcf17122953765b8febf2e01682caf11c883bd41ffcea12d2afb88f5b9b5"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "18.2.4-1~bpo12+1",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.4/dists/bookworm/Release",
+          "release_sha256": "6b3233c1409d53ba4d31fdb3f6f85bbca0477940d194e0f3af2c5c7aaae37332",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.4/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "886147f4764663e2392ea27f5b03a7121298f60d0066096fca362387e6a85615"
+            }
+          }
+        },
+        "unavailable": {
+          "arm64": "The signed Bookworm index lacks all 13 architecture-specific Ceph inputs. Alternate Debian suites return 404."
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "18.2.4-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.4/dists/jammy/Release",
+          "release_sha256": "3410f784aea1fd2ef09014067c652290375bd9cc32ebb6577550c3f01f12f199",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.4/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "cb9dfb5b4569c83251783c8c4dc83222f1ea3c67d031b96207d0edddbc03285d"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-18.2.4/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "fe27847ceed07abc424ba6a08261970e3e009bafbc3f7b984caeb3d029bd9d35"
+            }
+          }
+        }
+      }
+    },
+    "18.2.5": {
+      "codename": "reef",
+      "official": {
+        "source": "quay.io/ceph/ceph:v18.2.5@sha256:47de8754d1f72fadb61523247c897fdf673f9a9689503c64ca8384472d232c5c",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:5f7aaa5038b72d5a8852dc5b7af105df25cf59d8db5aaf520edb12f27ccc34c8",
+          "arm64": "sha256:ff97e6fb7bbe2f69be42455d307d968f7c281f53e1c1aefc8c2e21a731da65ce"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "18.2.5-1~bpo12+1",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.5/dists/bookworm/Release",
+          "release_sha256": "56fe6bb30162ab172078685e330d44196bb6e0cf1ec9e94f717bd601d89f9066",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.5/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "490696cb3655edbecfa88b162568cb8374f976ce16c838adf1651900e1012aca"
+            }
+          }
+        },
+        "unavailable": {
+          "arm64": "The signed Bookworm index lacks all 13 architecture-specific Ceph inputs. Alternate Debian suites return 404."
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "18.2.5-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.5/dists/jammy/Release",
+          "release_sha256": "1f19d6bf0679714fcf566f0149b066a5440666702c77c6abd654441aadb9b874",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.5/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "c370bde4790cd3ecb3eea0730accfd5321a43628f769ea7d8f2ff019f53030bf"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-18.2.5/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "34dcba96f26bbc9737a7e1a3e6a624edfb143ad4c0dbcebf273d7451a2e6ea10"
+            }
+          }
+        }
+      }
+    },
+    "18.2.6": {
+      "codename": "reef",
+      "official": {
+        "source": "quay.io/ceph/ceph:v18.2.6@sha256:1607a746adb9332f71b42e98768e8a16ed96e71c1449794fcece9f6ada16b140",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:848ef15fd4bb29a42d1063aba7b2543432ecec78afe35e7b64cc91f9748de551",
+          "arm64": "sha256:2d4b56cf23ae5cf13d826822212ab45709f3c2d6fda1ea7cdfe27572ed7715fe"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "18.2.6-1~bpo12+1",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.6/dists/bookworm/Release",
+          "release_sha256": "031fef48514163690d0e6689fcf0b01aee18ce1ec8c73fbd1a47e6129dde5cea",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.6/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "7bf129d780c667a0a346451172b92bf1de4082948431218eabf9a2026455ec7c"
+            }
+          }
+        },
+        "unavailable": {
+          "arm64": "The signed Bookworm index lacks all 13 architecture-specific Ceph inputs. Alternate Debian suites return 404."
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "18.2.6-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.6/dists/jammy/Release",
+          "release_sha256": "5771f60d5d31f224370a68d4e53e63f1ca0fdb2749f2da91566bec097babd6ac",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.6/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "949e76459f2c3ecce086fdc5bb8ebe33eb551291b4d5a9549552701041cbc2c7"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-18.2.6/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "81af61bc02d6d5a5e231a778a9d6014985578d6a413044d219d3d6e95659a499"
+            }
+          }
+        }
+      }
+    },
+    "18.2.7": {
+      "codename": "reef",
+      "official": {
+        "source": "quay.io/ceph/ceph:v18.2.7@sha256:1b9158ce28975f95def6a0ad459fa19f1336506074267a4b47c1bd914a00fec0",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:7d8bb82696d5d9cbeae2a2828dc12b6835aa2dded890fa3ac5a733cb66b72b1c",
+          "arm64": "sha256:1cb10098d981ae0e2ddb2ea9f02424787e646b9eb8480cf5738ee446600472e8"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "18.2.7-1~bpo12+1",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.7/dists/bookworm/Release",
+          "release_sha256": "27d5d0eacd51dbd0c17aa6eeaae4f99d8fd31d9d27351f95b22d0c3817046864",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.7/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "c0f668a15b0c85d96c3b00404f5c2315b51ceac28833125505b5095b9d0ca723"
+            }
+          }
+        },
+        "unavailable": {
+          "arm64": "The signed Bookworm index lacks all 13 architecture-specific Ceph inputs. Alternate Debian suites return 404."
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "18.2.7-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.7/dists/jammy/Release",
+          "release_sha256": "26fddbb87b0efe7469cd45485d929cd51e3976b3e66d450cad2909bf10e81ff5",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.7/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "b6f2f33f70a5fd424ba6b8bbe4521ad4f2a05a41bdbe6d58d56d083b1a36ec1d"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-18.2.7/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "855b0e4718aaaf9f4c43df41f27953fab1baabaa864e10815cf3e0b632de2007"
+            }
+          }
+        }
+      }
+    },
+    "18.2.8": {
+      "codename": "reef",
+      "official": {
+        "source": "quay.io/ceph/ceph:v18.2.8@sha256:69cbef90eb58cf96e572e7497227a2bcb0ec9175bc2247809c0a37857db9b820",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "children": {
+          "amd64": "sha256:239258a155b151a2190eb4b0795c8def30bb862af1f0c0513ea53f1a54d33a9d",
+          "arm64": "sha256:13053f1094c6dcfd26bfa9b7bd495591365f52b9ba06f7a1631a5eab967c069d"
+        }
+      },
+      "debian": {
+        "base": "debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251",
+        "base_name": "debian:bookworm-slim",
+        "suite": "bookworm",
+        "package": "18.2.8-1~bpo12+1",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.8/dists/bookworm/Release",
+          "release_sha256": "e64ab1bc3446a2f5e722c85e6578bb48fd09468f006bbb847a41cc6a5cfc740e",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.8/dists/bookworm/main/binary-amd64/Packages.gz",
+              "sha256": "2a5a6d342f84d786add953cbf80ce9b63df7f84e0ae976f8ed034e38d992b739"
+            }
+          }
+        },
+        "unavailable": {
+          "arm64": "The signed Bookworm index lacks all 13 architecture-specific Ceph inputs. Alternate Debian suites return 404."
+        }
+      },
+      "ubuntu": {
+        "base": "ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401",
+        "base_name": "ubuntu:22.04",
+        "suite": "jammy",
+        "package": "18.2.8-1jammy",
+        "mgr_packages": "python3-distutils",
+        "architectures": [
+          "amd64",
+          "arm64"
+        ],
+        "metadata": {
+          "release_url": "https://download.ceph.com/debian-18.2.8/dists/jammy/Release",
+          "release_sha256": "867cb1c05bba4226a0e613b6a0dffa7264cab6e92621a10b5c58ed7ba334724c",
+          "indexes": {
+            "amd64": {
+              "url": "https://download.ceph.com/debian-18.2.8/dists/jammy/main/binary-amd64/Packages.gz",
+              "sha256": "0817ec7a158d06699b2ba32ec6046774613314caa11a99f4b1178e713571906e"
+            },
+            "arm64": {
+              "url": "https://download.ceph.com/debian-18.2.8/dists/jammy/main/binary-arm64/Packages.gz",
+              "sha256": "60e3751ef85a78c8421b04fef9782d79e01850378b797780381b5ee30bdaf500"
+            }
+          }
+        }
+      }
+    },
     "19.2.0": {
       "codename": "squid",
       "official": {
