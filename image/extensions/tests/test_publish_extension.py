@@ -766,9 +766,12 @@ print(json.dumps({"admitted": admitted, "accepted": accepted,
 sys.path.insert(0, sys.argv[1])
 from types import SimpleNamespace
 import publish
-indexes = {publish.releases.published_role(r,v,k) for r in publish.releases.published() for v in publish.VARIANTS for k in publish.releases.published_roles(r,v)}
+indexes = {publish.releases.published_role(r, v, k): arches
+           for r in publish.releases.published()
+           for v, arches in publish.published_architectures(r).items()
+           for k in publish.releases.published_roles(r, v)}
 publish.raw_manifest = lambda reference: {"config": {}} if reference not in indexes else {"manifests": [
-    {"platform": {"os": "linux", "architecture": a}, "digest": "sha256:" + "1" * 64} for a in ("amd64", "arm64")]}
+    {"platform": {"os": "linux", "architecture": a}, "digest": "sha256:" + "1" * 64} for a in indexes[reference]]}
 publish.health(SimpleNamespace(releases=publish.releases.published()))
 print("extension_check" in sys.modules)
 """
