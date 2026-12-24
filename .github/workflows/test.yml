@@ -41,8 +41,9 @@ jobs:
           - architecture: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # Checking both targets for each of nine published releases takes about 70 minutes.
-    timeout-minutes: 90
+    # 18 targets took up to 65 minutes. Allow for 34 targets across 17
+    # published releases and variable TCP recovery under packet corruption.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
