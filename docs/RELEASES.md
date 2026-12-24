@@ -140,6 +140,41 @@ distribution tags or published roles for that release.
   full expected and observed identities. No integrity check is disabled to use
   the mismatching archive.
 
+## Reef publication
+
+The following runs published all eight stable patches from `1fd77f7` on
+2026-12-24. Official and Ubuntu cover Linux amd64 and arm64 throughout.
+Debian coverage follows the [input gaps](#unavailable-cohorts). Each available
+variant publishes essential, client, cephfs, rbd-aux, rgw and all. Official
+also publishes mgr-modules. All 39 available cohorts passed the quick check.
+
+| Patch | Final run attempt | Debian | Canonical indexes | Platform tags | Distributed tags | Auxiliary full checks |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| 18.2.0 | [51571464897](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464897/attempts/2) | none | 13 | 26 | 26 | 4 failed |
+| 18.2.1 | [51571464867](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464867/attempts/1) | amd64 | 19 | 32 | 38 | 5 failed |
+| 18.2.2 | [51571465048](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571465048/attempts/2) | amd64 | 19 | 32 | 38 | 5 failed |
+| 18.2.4 | [51571464883](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464883/attempts/2) | amd64 | 19 | 32 | 38 | 5 failed |
+| 18.2.5 | [51571464984](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464984/attempts/2) | amd64 | 19 | 32 | 38 | 5 failed |
+| 18.2.6 | [51571464789](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464789/attempts/1) | amd64 | 19 | 32 | 38 | 5 failed |
+| 18.2.7 | [51571464799](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464799/attempts/1) | amd64 | 19 | 32 | 38 | 5 failed |
+| 18.2.8 | [51571464747](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464747/attempts/2) | amd64 | 19 | 32 | 38 | 5 passed |
+
+Anonymous GHCR reads of all 146 canonical indexes matched the SHA-256 and
+platform descriptors in each run's `promotion.json`. All 250 child manifests
+were read both by platform tag and by digest, matching the promoted manifest
+and config digests. Each `distribution.json` identifies the same promotion by
+its SHA-256. On each of GHCR and Docker Hub, the records show successful
+readback and anonymous access for 146 tags with 250 platform entries.
+Every destination matched its canonical index digest and exact platform
+digest set. These counts describe the initial publication. Tags can change
+on republication.
+
+In the promotion records for the 34 cohorts before 18.2.8, only
+`rbd-snapshot-mirror` failed, in both the `mixed` and `all` topologies.
+The records do not establish the cause. All five 18.2.8 cohorts passed.
+The separate `rgw-only` checks passed across all eight patches. These
+functional results are supplementary and do not affect publication.
+
 ## Host requirements
 
 Umbrella's official `amd64` image is built on Rocky Linux 10, whose executables
