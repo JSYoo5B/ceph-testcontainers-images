@@ -27,7 +27,7 @@
         "base_name": "ubuntu:22.04",
         "suite": "jammy",
         "package": "18.2.0-1jammy",
-        "mgr_packages": "python3-distutils",
+        "mgr_packages": "python3-distutils python3-bcrypt",
         "architectures": [
           "amd64",
           "arm64"
@@ -66,7 +66,7 @@
         "base_name": "debian:bookworm-slim",
         "suite": "bookworm",
         "package": "18.2.1-1~bpo12+1",
-        "mgr_packages": "python3-distutils",
+        "mgr_packages": "python3-distutils python3-bcrypt",
         "architectures": [
           "amd64"
         ],
@@ -89,7 +89,7 @@
         "base_name": "ubuntu:22.04",
         "suite": "jammy",
         "package": "18.2.1-1jammy",
-        "mgr_packages": "python3-distutils",
+        "mgr_packages": "python3-distutils python3-bcrypt",
         "architectures": [
           "amd64",
           "arm64"
@@ -128,7 +128,7 @@
         "base_name": "debian:bookworm-slim",
         "suite": "bookworm",
         "package": "18.2.2-1~bpo12+1",
-        "mgr_packages": "python3-distutils",
+        "mgr_packages": "python3-distutils python3-bcrypt",
         "architectures": [
           "amd64"
         ],
@@ -151,7 +151,7 @@
         "base_name": "ubuntu:22.04",
         "suite": "jammy",
         "package": "18.2.2-1jammy",
-        "mgr_packages": "python3-distutils",
+        "mgr_packages": "python3-distutils python3-bcrypt",
         "architectures": [
           "amd64",
           "arm64"

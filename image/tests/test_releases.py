@@ -80,7 +80,10 @@ class ReleaseTests(unittest.TestCase):
                 args = releases.build_args(name, variant)
                 suffix = "-1jammy" if variant == "ubuntu" else "-1~bpo12+1"
                 self.assertEqual(args["CEPH_PACKAGE_VERSION"], name + suffix)
-                self.assertEqual(args["CEPH_MGR_PACKAGES"], "python3-distutils")
+                extras = ["python3-distutils"]
+                if name in ("18.2.0", "18.2.1", "18.2.2"):
+                    extras.append("python3-bcrypt")
+                self.assertEqual(args["CEPH_MGR_PACKAGES"].split(), extras)
                 metadata = releases.release(name)[variant]["metadata"]
                 self.assertIn("/debian-" + name + "/", metadata["release_url"])
                 self.assertRegex(metadata["indexes"][arch]["sha256"], r"^[a-f0-9]{64}$")
