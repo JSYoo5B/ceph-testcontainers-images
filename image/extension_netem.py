@@ -120,6 +120,9 @@ FAULT_LEAVES = [(4, "peer-b", SELECTED_PORT), (6, "peer-b", SELECTED_PORT)]
 FAULT_CONTROL = "peer-c"
 FAULT_TRANSFER_BYTES = 8000000
 FAULT_TRANSFER_TIMEOUT = 60
+# Under 20% corruption TCP retransmission backoff can stall a single
+# sendall for more than a minute. Keep the full transfer and checksum gate.
+CORRUPT_TRANSFER_TIMEOUT = 180
 # A selected transfer must raise its effect's counter by at least
 # EFFECT_FLOOR and by EFFECT_MARGIN over its noise: the most that a baseline
 # transfer raised it. A transfer without the fault may exceed the noise by
@@ -1766,13 +1769,13 @@ def fault_scenario(helper, target, run, output):
         result["offloads"] = {"sender": offloads(names["driver"], device),
                               "receiver": offloads(names["peer-b"], peer_interface["name"])}
 
-        def observe(paths, phase):
+        def observe(paths, phase, timeout=FAULT_TRANSFER_TIMEOUT):
             """Each path's transfer alone, between two reads of its
             receiver's counters."""
             observed = {}
             for name, spec in paths.items():
                 before = receiver_counters(receivers[name])
-                transfer = transfers(names["driver"], {name: spec}, size, FAULT_TRANSFER_TIMEOUT, phase, output)
+                transfer = transfers(names["driver"], {name: spec}, size, timeout, phase, output)
                 after = receiver_counters(receivers[name])
                 observed[name] = {"transfer": transfer["transfers"][name], "counters": counter_delta(before, after)}
             return observed
@@ -1793,7 +1796,8 @@ def fault_scenario(helper, target, run, output):
             # The unselected peer runs first, so the child must count none of it.
             phase["controls"] = observe(controls, effect + " control")
             phase["after_controls"] = qdiscs()
-            phase["selected"] = observe(selected, effect)
+            timeout = CORRUPT_TRANSFER_TIMEOUT if effect == "corrupt" else FAULT_TRANSFER_TIMEOUT
+            phase["selected"] = observe(selected, effect, timeout)
             phase["after_selected"] = qdiscs()
             phase["removed_preferences"] = remove_hierarchy(names["shaper"], device, leaves)
             phase["root_after"] = root_qdisc(names["shaper"], device)

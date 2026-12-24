@@ -41,8 +41,9 @@ jobs:
           - architecture: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # Checking both targets for each of nine published releases takes about 70 minutes.
-    timeout-minutes: 90
+    # 18 targets took up to 65 minutes. Allow for 34 targets across 17
+    # published releases and variable TCP recovery under packet corruption.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -371,7 +372,7 @@ jobs:
   clock-extension:
     # The clock helper is built and quick-checked on both architectures: its
     # files, read without starting it, and the load of its interposer in a
-    # container of each published release's official image and published
+    # container of each clock-compatible published release's official image and
     # essential role image. The quick check is its publication gate. A manual
     # run with publish on the default branch keeps the checked image of each
     # architecture for its stage job.
@@ -408,7 +409,7 @@ jobs:
       - name: Check the clock contract and load the interposer in Ceph targets
         run: |
           targets=()
-          for release in $(python3 image/releases.py published); do
+          for release in $(python3 image/releases.py clock-releases); do
             for reference in "$(python3 image/releases.py official "$release")" \
                 "$(python3 image/releases.py role "$release" official essential)"; do
               docker pull --platform "linux/${{ matrix.architecture }}" "$reference"

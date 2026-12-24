@@ -273,8 +273,17 @@ class ClockPublicationTests(unittest.TestCase):
         good = clock_report()
         publish.validate_extension_report(good, "clock", "amd64")
         targets = publish.extension_targets("clock")
-        self.assertEqual(targets, publish.extension_targets("netem"))
-        self.assertEqual(len(targets), 2 * len(publish.releases.published()))
+        releases = publish.releases
+        incompatible = {"18.2.0", "18.2.1", "18.2.2"}
+        expected = [r for r in releases.published() if r not in incompatible]
+        cli = subprocess.check_output([sys.executable, releases.__file__, "clock-releases"], text=True)
+        self.assertEqual(cli.splitlines(), expected)
+        self.assertEqual(targets, {ref for r in expected for ref in (
+            releases.official(r), releases.published_role(r, "official", "essential"))})
+        self.assertEqual(publish.extension_targets("netem") - targets, {
+            ref for r in incompatible for ref in (
+                releases.official(r), releases.published_role(r, "official", "essential"))})
+        self.assertEqual(len(publish.extension_targets("netem")), 2 * len(releases.published()))
         first = sorted(targets)[0]
         bad = {}
         def case(name, change):
@@ -374,6 +383,8 @@ class ClockPublicationTests(unittest.TestCase):
         self.assertIn("--extension clock --image \"$reference\"", recheck)
         self.assertIn('python3 image/releases.py role "$release" official essential', recheck)
         self.assertNotIn("--functional", recheck)
+        for route in (job, recheck):
+            self.assertIn("for release in $(python3 image/releases.py clock-releases); do", route)
 
 
 class ExtensionPublicationTests(unittest.TestCase):
@@ -766,9 +777,12 @@ print(json.dumps({"admitted": admitted, "accepted": accepted,
 sys.path.insert(0, sys.argv[1])
 from types import SimpleNamespace
 import publish
-indexes = {publish.releases.published_role(r,v,k) for r in publish.releases.published() for v in publish.VARIANTS for k in publish.releases.published_roles(r,v)}
+indexes = {publish.releases.published_role(r, v, k): arches
+           for r in publish.releases.published()
+           for v, arches in publish.published_architectures(r).items()
+           for k in publish.releases.published_roles(r, v)}
 publish.raw_manifest = lambda reference: {"config": {}} if reference not in indexes else {"manifests": [
-    {"platform": {"os": "linux", "architecture": a}, "digest": "sha256:" + "1" * 64} for a in ("amd64", "arm64")]}
+    {"platform": {"os": "linux", "architecture": a}, "digest": "sha256:" + "1" * 64} for a in indexes[reference]]}
 publish.health(SimpleNamespace(releases=publish.releases.published()))
 print("extension_check" in sys.modules)
 """

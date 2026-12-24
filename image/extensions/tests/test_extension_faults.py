@@ -179,6 +179,16 @@ class FaultTests(unittest.TestCase):
             self.assertEqual((engine.containers, engine.networks), ({}, {}))
         return result
 
+    def test_only_selected_corruption_transfers_get_the_longer_socket_timeout(self):
+        engine = self.engine()
+        with mock.patch.object(extension_netem, "transfers", wraps=extension_netem.transfers) as transfers:
+            result = self.scenario(engine)
+        self.assertEqual(result["status"], "passed", result)
+        self.assertEqual(sum(call.args[4] == "corrupt" for call in transfers.call_args_list), 2)
+        for call in transfers.call_args_list:
+            timeout, phase = call.args[3:5]
+            self.assertEqual(timeout, 180 if phase == "corrupt" else 60, phase)
+
     # The parser: the image alone, without any capability.
 
     def test_a_tc_that_parses_every_fault_is_refused_by_the_kernel_without_net_admin(self):

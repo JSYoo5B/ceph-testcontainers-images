@@ -327,13 +327,14 @@ def extension_targets(extension):
     every published release. The capture helper: the official image of every
     published release, which is what its CI job checks. The blockio and
     insmoder helpers have no target: the quick check is the whole gate. The
-    clock helper: the same images as netem, which its quick check loads the
-    interposer in."""
+    clock helper loads its interposer in both images of each compatible
+    published release."""
     if extension in ("blockio", "insmoder"):
         return set()
     if extension == "capture":
         return {releases.official(release) for release in releases.published()}
-    return {reference for release in releases.published()
+    selected = releases.clock_releases() if extension == "clock" else releases.published()
+    return {reference for release in selected
             for reference in (releases.official(release), releases.published_role(release, "official", "essential"))}
 
 
