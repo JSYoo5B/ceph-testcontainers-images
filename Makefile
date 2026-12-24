@@ -33,11 +33,14 @@ official-check:
 # dependency assembler below builds the published role images.
 role-images:
 	@case "$(VARIANT)" in official|debian|ubuntu|alpine) ;; *) exit 2 ;; esac
-	@set --; license_args=""; if [ "$(VARIANT)" = official ]; then \
+	@set --; license_args=""; runtime_args=""; if [ "$(VARIANT)" = official ]; then \
 		source="$(OFFICIAL_SOURCE)"; backend=rpm; docker pull --platform "$(PLATFORM)" "$$source" || exit 1; \
 		license_args="$(CEPH_LICENSE_ARGS)"; \
+		case "$(PLATFORM)/$(CEPH_RELEASE)" in linux/arm64/18.2.[45678]) \
+			runtime_args="--runtime-env TCMALLOC_STACKTRACE_METHOD=generic_fp";; esac; \
 	else \
 		backend=deb; \
+		if [ "$(VARIANT)/$(CEPH_RELEASE)" = ubuntu/18.2.0 ]; then license_args="$(CEPH_LICENSE_ARGS)"; fi; \
 		if [ "$(VARIANT)" = alpine ]; then backend=apk; else \
 			build_args="$$(python3 image/releases.py build-args $(CEPH_RELEASE) $(VARIANT))" || exit 1; \
 			eval "set -- $$build_args"; fi; \
@@ -45,7 +48,7 @@ role-images:
 		docker buildx build --load --platform "$(PLATFORM)" --provenance=false --target all "$$@" $$cache_args \
 			-t "$(ROLE_SOURCE)" image/$(VARIANT) || exit 1; source="$(ROLE_SOURCE)"; \
 	fi; \
-	python3 image/roles/build.py --package-backend $$backend --source-runtime-env $$license_args \
+	python3 image/roles/build.py --package-backend $$backend --source-runtime-env $$license_args $$runtime_args \
 		--source-image "$$source" --skip-pull --platform "$(PLATFORM)" --repository "$(IMAGE_REPOSITORY)" \
 		--tag "$(ROLE_TAG)" $(if $(filter none,$(ROLE_CHECK)),,--check $(ROLE_CHECK)) --output-dir "$(ROLE_OUTPUT)"
 

@@ -15,10 +15,12 @@ import tempfile
 ALWAYS_ON = dict.fromkeys(('19', '20', '21'), (
     'balancer', 'crash', 'devicehealth', 'orchestrator', 'pg_autoscaler', 'progress',
     'rbd_support', 'status', 'telemetry', 'volumes'))
-# v18.2.8 MgrMonitor.cc, CEPH_RELEASE_REEF. Limit this observation to that build.
-ALWAYS_ON['18.2.8'] = (
+# MgrMonitor.cc defines the same CEPH_RELEASE_REEF list at each stable tag.
+# The early 18.2.3 build was retagged as 18.2.4.
+ALWAYS_ON.update(dict.fromkeys((
+    '18.2.0', '18.2.1', '18.2.2', '18.2.4', '18.2.5', '18.2.6', '18.2.7', '18.2.8'), (
     'crash', 'status', 'progress', 'balancer', 'devicehealth', 'orchestrator',
-    'rbd_support', 'volumes', 'pg_autoscaler', 'telemetry')
+    'rbd_support', 'volumes', 'pg_autoscaler', 'telemetry')))
 BASELINE = ('volumes', 'rbd_support', 'mirroring', 'snap_schedule')
 # Files a module needs besides Python, checked only when it is selected.
 ASSETS = {'dashboard': ('frontend/dist',)}
@@ -44,6 +46,17 @@ def result(name, passed, kind, detail=''):
 CATCHES = {'ModuleNotFoundError': {'ModuleNotFoundError', 'ImportError', 'Exception', 'BaseException'},
            'ImportError': {'ImportError', 'Exception', 'BaseException'},
            'SystemExit': {'SystemExit', 'BaseException'}}
+# Python 3.6 in early Reef images predates the unified Constant nodes,
+# positional-only parameters and assignment expressions.
+NONE_NODE = type(ast.parse('None', mode='eval').body)
+STRING_NODE = type(ast.parse("'version'", mode='eval').body)
+NAMED_EXPR = getattr(ast, 'NamedExpr', ())
+
+
+def positional_args(args):
+    return getattr(args, 'posonlyargs', []) + args.args
+
+
 TRY = tuple(t for t in (ast.Try, getattr(ast, 'TryStar', None)) if t)
 # Calls that end the interpreter: sys.exit raises SystemExit, and os._exit
 # and os.abort end the process, which the MGR import does not survive either.
@@ -414,7 +427,7 @@ class VersionProof:
         handler = self.parents.get(assignment)
         guarded = self.parents.get(handler)
         return (isinstance(assignment, ast.Assign) and len(assignment.targets) == 1
-                and isinstance(assignment.value, ast.Constant) and assignment.value.value is None
+                and isinstance(assignment.value, NONE_NODE) and assignment.value.value is None
                 and isinstance(handler, ast.ExceptHandler) and isinstance(handler.type, ast.Name)
                 and handler.type.id == 'ImportError' and isinstance(guarded, TRY)
                 and any(isinstance(n, ast.Import) and any((a.asname or a.name.split('.')[0]) == name for a in n.names)
@@ -428,7 +441,7 @@ class VersionProof:
                 test = parent.test
                 if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.IsNot) \
                         and isinstance(test.left, ast.Name) and test.left.id == name \
-                        and isinstance(test.comparators[0], ast.Constant) and test.comparators[0].value is None:
+                        and isinstance(test.comparators[0], NONE_NODE) and test.comparators[0].value is None:
                     return True
             child, parent = parent, self.parents.get(parent)
         return False
@@ -438,7 +451,7 @@ class VersionProof:
             return self.local_cache[scope]
         names = {name for parameter in getattr(scope, 'type_params', ()) for name in binding_names(parameter)}
         if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            names.update(a.arg for a in scope.args.posonlyargs + scope.args.args + scope.args.kwonlyargs)
+            names.update(a.arg for a in positional_args(scope.args) + scope.args.kwonlyargs)
             if scope.args.vararg:
                 names.add(scope.args.vararg.arg)
             if scope.args.kwarg:
@@ -516,7 +529,7 @@ class VersionProof:
         Project a known helper's unsafe parameters onto its actual arguments;
         an unknown callable/receiver may mutate every value it receives.
         """
-        parameters = {a.arg for a in scope.args.posonlyargs + scope.args.args + scope.args.kwonlyargs} \
+        parameters = {a.arg for a in positional_args(scope.args) + scope.args.kwonlyargs} \
                      if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)) else set()
         if scope in seen:
             return parameters
@@ -524,7 +537,7 @@ class VersionProof:
         for node in ast.walk(scope):
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
                 parent = self.parents.get(node)
-                if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.Return, ast.Yield,
+                if isinstance(parent, (ast.Assign, ast.AnnAssign, NAMED_EXPR, ast.Return, ast.Yield,
                                        ast.List, ast.Tuple, ast.Set, ast.Dict, ast.Attribute, ast.Subscript)):
                     exposed.add(node.id)
             if not isinstance(node, ast.Call):
@@ -536,7 +549,7 @@ class VersionProof:
             if target and target[0] == 'function' and target[1] not in self.escaped:
                 called = self.functions[target[1]]
                 unsafe = set(stored_names(called.body)) | self.exposed_names(target[1][0], called, seen + (scope,))
-                positional = called.args.posonlyargs + called.args.args
+                positional = positional_args(called.args)
                 supplied = {a.arg: value for a, value in zip(positional, node.args)}
                 supplied.update({kw.arg: kw.value for kw in node.keywords if kw.arg is not None})
                 # Named-parameter projection does not account for values
@@ -556,10 +569,10 @@ class VersionProof:
         if key in self.cache:
             return self.cache[key]
         function = self.functions[key]
-        names = [arg.arg for arg in function.args.posonlyargs + function.args.args + function.args.kwonlyargs]
+        names = [arg.arg for arg in positional_args(function.args) + function.args.kwonlyargs]
         incoming = {name: set() for name in names}
         for path, scope, call in self.calls.get(key, []):
-            positional = function.args.posonlyargs + function.args.args
+            positional = positional_args(function.args)
             supplied = {arg.arg: value for arg, value in zip(positional, call.args)}
             supplied.update({kw.arg: kw.value for kw in call.keywords if kw.arg is not None})
             unknown = any(isinstance(arg, ast.Starred) for arg in call.args) or any(kw.arg is None for kw in call.keywords)
@@ -576,8 +589,8 @@ class VersionProof:
         return result
 
     def value(self, path, scope, node, seen=()):
-        if isinstance(node, ast.Constant):
-            value = numeric_version(node.value)
+        if isinstance(node, STRING_NODE):
+            value = numeric_version(ast.literal_eval(node))
             return ('text', value) if value is not None else None
         if isinstance(node, ast.Name) and isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
             key = (path, scope.name)
@@ -863,7 +876,7 @@ def load(names):
     with tempfile.TemporaryFile() as channel:
         output = subprocess.run([sys.executable, '-I', '-c', program, str(channel.fileno())] + sorted(names),
                                 cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.PIPE, text=True, errors='backslashreplace', timeout=120, pass_fds=(channel.fileno(),))
+                                stderr=subprocess.PIPE, errors='backslashreplace', timeout=120, pass_fds=(channel.fileno(),))
         channel.seek(0)
         written = channel.read()
     try:
@@ -965,9 +978,12 @@ CAN_RUN = r"""
 import importlib, json, os, sys, types
 channel = os.fdopen(int(sys.argv[1]), "w")
 root, name = sys.argv[2], sys.argv[3]
-native = types.ModuleType("ceph_module")
-native.__getattr__ = lambda attribute: type(attribute, (), {})
-sys.modules["ceph_module"] = native
+# Python 3.6 only honors __getattr__ on the module's type.
+class NativeModule(types.ModuleType):
+    def __getattr__(self, attribute):
+        return type(attribute, (), {})
+
+sys.modules["ceph_module"] = NativeModule("ceph_module")
 sys.path.insert(0, root)
 try:
     base = importlib.import_module("mgr_module").MgrModule
@@ -1005,7 +1021,7 @@ def can_run(name):
         try:
             output = subprocess.run([sys.executable, '-I', '-B', '-c', CAN_RUN, str(channel.fileno()), str(root), name],
                                     cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.PIPE, text=True, errors='backslashreplace',
+                                    stderr=subprocess.PIPE, errors='backslashreplace',
                                     timeout=RUN_TIMEOUT, pass_fds=(channel.fileno(),))
         except subprocess.TimeoutExpired:
             return 'timeout', 'loading the module took more than %d seconds' % RUN_TIMEOUT
@@ -1088,7 +1104,7 @@ if __name__ == "__main__":
         if 'cephadm' in requested:
             # The cephadm module reads the executable it deploys at load time.
             option = subprocess.run(['ceph-mgr', '--show-config-value', 'cephadm_path'],
-                                    capture_output=True, text=True, errors='backslashreplace').stdout.strip()
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors='backslashreplace').stdout.strip()
             ok = bool(option) and os.path.isfile(option) and os.access(option, os.R_OK)
             result('mgr-module-assets:cephadm', ok, 'missing_file',
                    '' if ok else 'cephadm_path %r is not a readable file' % option)

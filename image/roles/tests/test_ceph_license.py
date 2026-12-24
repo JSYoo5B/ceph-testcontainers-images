@@ -108,10 +108,28 @@ class LicenseRestorationTests(unittest.TestCase):
         self.assertEqual(record['sha256'],
                          'afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6')
 
+    def test_reef_restores_the_copying_text_for_the_observed_build(self):
+        directory = Path(__file__).resolve().parents[1]
+        for patch, commit, digest in (
+                (4, 'e7ad5345525c7aa95470c26863873b581076945d',
+                 'afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6'),
+                (5, 'a5b0e13f9c96f3b45f596a95ad098f51ca0ccce1',
+                 '50e206a50a45b11da7de11b6ca62772d56dfea937fe0fa2cc6bb25263c7c87be')):
+            release = f'18.2.{patch}'
+            with self.subTest(release=release):
+                root = self.root / release
+                version = f'ceph version {release} ({commit}) reef (stable)'
+                record = ceph_license.restore(release, version, directory, root)
+                restored = root / ceph_license.required_path(root).lstrip('/')
+                self.assertEqual(hashlib.sha256(restored.read_bytes()).hexdigest(), digest)
+                self.assertEqual(record['commit'], commit)
+
     def test_vendored_records_bind_each_patch_to_its_immutable_asset(self):
         directory = Path(__file__).resolve().parents[1]
         records = json.loads((directory / 'ceph-licenses.json').read_text())['releases']
-        self.assertEqual(set(records), {"17.2.8"} | {f'19.2.{p}' for p in range(8)} | {f'20.2.{p}' for p in range(6)})
+        reef = {f'18.2.{p}' for p in (0, 1, 2, 4, 5, 6, 7)}
+        self.assertEqual(set(records), {"17.2.8"} | reef | {f'19.2.{p}' for p in range(8)}
+                         | {f'20.2.{p}' for p in range(6)})
         for release, record in records.items():
             version = 'ceph version ' + release + ' (' + record['commit'] + ') release (stable)'
             loaded, content = ceph_license.load_record(release, version, directory)

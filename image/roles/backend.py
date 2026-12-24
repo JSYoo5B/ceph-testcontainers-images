@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 def run(args):
-    return subprocess.check_output(args, text=True).splitlines()
+    return subprocess.check_output(args, universal_newlines=True).splitlines()
 
 def load(kind, analyze):
     if kind == "rpm":

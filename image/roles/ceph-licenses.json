@@ -8,6 +8,55 @@
       "sha256": "afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6",
       "url": "https://raw.githubusercontent.com/ceph/ceph/f817ceb7f187defb1d021d6328fa833eb8e943b3/COPYING"
     },
+    "18.2.0": {
+      "release": "18.2.0",
+      "commit": "5dd24139a1eada541a3bc16b6941c5dde975e26d",
+      "asset": "licenses/COPYING-afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6.txt",
+      "sha256": "afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6",
+      "url": "https://raw.githubusercontent.com/ceph/ceph/5dd24139a1eada541a3bc16b6941c5dde975e26d/COPYING"
+    },
+    "18.2.1": {
+      "release": "18.2.1",
+      "commit": "7fe91d5d5842e04be3b4f514d6dd990c54b29c76",
+      "asset": "licenses/COPYING-afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6.txt",
+      "sha256": "afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6",
+      "url": "https://raw.githubusercontent.com/ceph/ceph/7fe91d5d5842e04be3b4f514d6dd990c54b29c76/COPYING"
+    },
+    "18.2.2": {
+      "release": "18.2.2",
+      "commit": "531c0d11a1c5d39fbfe6aa8a521f023abf3bf3e2",
+      "asset": "licenses/COPYING-afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6.txt",
+      "sha256": "afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6",
+      "url": "https://raw.githubusercontent.com/ceph/ceph/531c0d11a1c5d39fbfe6aa8a521f023abf3bf3e2/COPYING"
+    },
+    "18.2.4": {
+      "release": "18.2.4",
+      "commit": "e7ad5345525c7aa95470c26863873b581076945d",
+      "asset": "licenses/COPYING-afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6.txt",
+      "sha256": "afd1f78a89231e1837e2fede012c842950145e20d11803e0594ba55403c26ad6",
+      "url": "https://raw.githubusercontent.com/ceph/ceph/e7ad5345525c7aa95470c26863873b581076945d/COPYING"
+    },
+    "18.2.5": {
+      "release": "18.2.5",
+      "commit": "a5b0e13f9c96f3b45f596a95ad098f51ca0ccce1",
+      "asset": "licenses/COPYING-50e206a50a45b11da7de11b6ca62772d56dfea937fe0fa2cc6bb25263c7c87be.txt",
+      "sha256": "50e206a50a45b11da7de11b6ca62772d56dfea937fe0fa2cc6bb25263c7c87be",
+      "url": "https://raw.githubusercontent.com/ceph/ceph/a5b0e13f9c96f3b45f596a95ad098f51ca0ccce1/COPYING"
+    },
+    "18.2.6": {
+      "release": "18.2.6",
+      "commit": "ff498e17d264a1a4d588c361cbce9cc65afa2327",
+      "asset": "licenses/COPYING-50e206a50a45b11da7de11b6ca62772d56dfea937fe0fa2cc6bb25263c7c87be.txt",
+      "sha256": "50e206a50a45b11da7de11b6ca62772d56dfea937fe0fa2cc6bb25263c7c87be",
+      "url": "https://raw.githubusercontent.com/ceph/ceph/ff498e17d264a1a4d588c361cbce9cc65afa2327/COPYING"
+    },
+    "18.2.7": {
+      "release": "18.2.7",
+      "commit": "6b0e988052ec84cf2d4a54ff9bbbc5e720b621ad",
+      "asset": "licenses/COPYING-50e206a50a45b11da7de11b6ca62772d56dfea937fe0fa2cc6bb25263c7c87be.txt",
+      "sha256": "50e206a50a45b11da7de11b6ca62772d56dfea937fe0fa2cc6bb25263c7c87be",
+      "url": "https://raw.githubusercontent.com/ceph/ceph/6b0e988052ec84cf2d4a54ff9bbbc5e720b621ad/COPYING"
+    },
     "19.2.0": {
       "release": "19.2.0",
       "commit": "16063ff2022298c9300e49a547a16ffda59baf13",

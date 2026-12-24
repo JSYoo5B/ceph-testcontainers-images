@@ -41,14 +41,20 @@ def load(path=None):
         if not VERSION.fullmatch(name) or not set(VARIANTS) | {"codename"} <= set(entry) <= set(VARIANTS) | {
                 "codename", "published"}:
             raise ValueError("Invalid catalogued release: " + name)
-        if "published" in entry:
-            validate_published(name, entry["published"])
         for variant in VARIANTS:
             value = entry[variant]
             arches = value.get("architectures")
-            if (not isinstance(arches, list) or not arches or len(arches) != len(set(arches))
+            if (not isinstance(arches, list) or len(arches) != len(set(arches))
                     or not set(arches) <= set(ARCHITECTURES)):
                 raise ValueError("Invalid catalogued architectures")
+            unavailable = value.get("unavailable", {})
+            if (not isinstance(unavailable, dict) or set(unavailable) != set(ARCHITECTURES) - set(arches)
+                    or any(not isinstance(reason, str) or not reason.strip() for reason in unavailable.values())):
+                raise ValueError("Every unavailable architecture needs an explicit reason")
+            if not arches:
+                if variant == "official" or set(value) != {"architectures", "unavailable"}:
+                    raise ValueError("Only a distribution without inputs can omit all architectures")
+                continue
             if variant == "official":
                 prefix = "quay.io/ceph/ceph:v" + name + "@"
                 if not value.get("source", "").startswith(prefix) or not DIGEST.fullmatch(value["source"][len(prefix):]):
@@ -72,16 +78,17 @@ def load(path=None):
             if (not isinstance(baseline, dict) or not set(baseline) <= set(arches) & {"amd64"}
                     or any(not re.fullmatch(r"x86-64-v[234]", str(level)) for level in baseline.values())):
                 raise ValueError("A CPU baseline names the x86-64 level of an available amd64 cohort")
-            if set(value.get("unavailable", {})) != set(ARCHITECTURES) - set(arches):
-                raise ValueError("Every unavailable architecture needs an explicit reason")
+        if "published" in entry:
+            available = {v for v in VARIANTS if entry[v]["architectures"]}
+            validate_published(name, entry["published"], available)
     return data["releases"]
 
 
-def validate_published(name, value):
-    """The published roles of a release: every variant, each with every
+def validate_published(name, value, available):
+    """The published roles of a release: every available variant, each with every
     baseline role and only the optional roles that variant publishes."""
-    if not isinstance(value, dict) or set(value) != set(VARIANTS):
-        raise ValueError("A published release names the published roles of every variant: " + name)
+    if not isinstance(value, dict) or set(value) != available:
+        raise ValueError("A published release names the published roles of every available variant: " + name)
     for variant, published_roles in value.items():
         if (not isinstance(published_roles, list) or len(published_roles) != len(set(published_roles))
                 or not set(ROLES) <= set(published_roles) <= set(ROLES) | {
@@ -163,6 +170,8 @@ def build_args(name, distribution):
     if distribution not in DISTRIBUTIONS:
         raise KeyError("Unknown distribution " + repr(distribution))
     values = release(name)[distribution]
+    if not values["architectures"]:
+        raise KeyError("No " + distribution + " inputs for " + name)
     return {"BASE_IMAGE": values["base"], "BASE_NAME": values["base_name"], "CEPH_RELEASE": name,
             "CEPH_SUITE": values["suite"], "CEPH_PACKAGE_VERSION": values["package"],
             "CEPH_MGR_PACKAGES": values["mgr_packages"]}
@@ -182,7 +191,7 @@ def published_roles(name, variant):
         raise KeyError("Release " + name + " has no published role images")
     if variant not in VARIANTS:
         raise KeyError("Unknown variant " + repr(variant))
-    return tuple(role for role in roles(variant) if role in entry["published"][variant])
+    return tuple(role for role in roles(variant) if role in entry["published"].get(variant, ()))
 
 
 def role_tag(name, variant, role, architecture=None):

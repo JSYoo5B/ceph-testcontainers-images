@@ -109,7 +109,9 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
         import sys
         sys.path.insert(0, str(ROOT / "image"))
         import releases
-        for release, architecture, restored in (("21.2.0", "arm64", False), ("19.2.0", "amd64", True)):
+        for release, architecture, restored in (("21.2.0", "arm64", False), ("19.2.0", "amd64", True),
+                                                ("18.2.0", "amd64", True), ("18.2.7", "arm64", True),
+                                                ("18.2.8", "arm64", False)):
             with self.subTest(release=release, architecture=architecture):
                 result, commands = self.run_make("role-images", platform="linux/" + architecture, release=release)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -121,6 +123,30 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
                 self.assertEqual(build[build.index("--tag") + 1], "official-" + release)
                 self.assertEqual("--restore-ceph-license" in build, restored)
                 if restored:
+                    self.assertEqual(build[build.index("--restore-ceph-license") + 1], release)
+
+    def test_reef_workarounds_use_only_the_affected_inputs(self):
+        for patch in (0, 1, 2, 4, 5, 6, 7, 8):
+            release = f"18.2.{patch}"
+            for arch in ("amd64", "arm64"):
+                with self.subTest(release=release, arch=arch):
+                    result, _ = self.run_make("role-images", release=release, platform="linux/" + arch)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    build, = self.role_builds
+                    unwind = arch == "arm64" and patch >= 4
+                    self.assertEqual("--runtime-env" in build, unwind)
+                    if unwind:
+                        self.assertEqual(build[build.index("--runtime-env") + 1],
+                                         "TCMALLOC_STACKTRACE_METHOD=generic_fp")
+        for variant, release in (("ubuntu", "18.2.0"), ("ubuntu", "18.2.1"), ("debian", "18.2.2")):
+            with self.subTest(variant=variant, release=release):
+                result, commands = self.run_make(variant + "-images", release=release)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("CEPH_MGR_PACKAGES=python3-distutils python3-bcrypt", commands[0])
+                build, = self.role_builds
+                self.assertNotIn("--runtime-env", build)
+                self.assertEqual("--restore-ceph-license" in build, release == "18.2.0")
+                if release == "18.2.0":
                     self.assertEqual(build[build.index("--restore-ceph-license") + 1], release)
 
     def test_extension_cache_uses_its_own_reference(self):
