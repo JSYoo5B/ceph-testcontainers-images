@@ -61,9 +61,10 @@ apart from functional evidence. The quick check is the publication gate
 are optional evidence and never block publication
 ([Building, checking and publishing](docs/RELEASES.md#building-checking-and-publishing)).
 Netem and capture require functional checks in addition to their quick checks.
-Clock, blockio and insmoder require quick checks. Netem and clock use each
-published release's official and essential images, so an unavailable essential
-tag can block those helpers. Capture uses official images. Blockio and
+Clock, blockio and insmoder require quick checks. Netem uses the official and essential images of every
+published release. Clock uses both images of each
+[clock-compatible release](docs/EXTENSIONS.md#clock-helper-contract-1).
+A missing essential tag can block either helper. Capture uses official images. Blockio and
 insmoder need no target.
 
 A requirement may not be removed from an existing tag

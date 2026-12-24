@@ -182,6 +182,12 @@ def published():
     return [name for name in names() if "published" in RELEASES[name]]
 
 
+def clock_releases():
+    """Published releases whose official and essential images can load clock v1."""
+    # These official bases predate GLIBC_2.34, required by the interposer.
+    return [name for name in published() if name not in ("18.2.0", "18.2.1", "18.2.2")]
+
+
 def published_roles(name, variant):
     """The roles a published release has published for a variant, in role
     order. An optional role is absent until a publication of its release
@@ -211,6 +217,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="Print every catalogued release, default first")
     commands.add_parser("published", help="Print every release with published role images, default first")
+    commands.add_parser("clock-releases", help="Print published releases compatible with the clock helper")
     official_parser = commands.add_parser("official", help="Print the official source image of a release")
     official_parser.add_argument("release")
     official_parser.add_argument("architecture", nargs="?", choices=ARCHITECTURES,
@@ -232,6 +239,8 @@ def main(argv=None):
         print("\n".join(names()))
     elif args.command == "published":
         print("\n".join(published()))
+    elif args.command == "clock-releases":
+        print("\n".join(clock_releases()))
     elif args.command == "official":
         print(official(args.release, args.architecture))
     elif args.command == "role":

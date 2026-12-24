@@ -8,8 +8,8 @@ name: published extension
 # and every capture and negative control in the namespace of a container of
 # every published release's official image. The blockio helper: its quick
 # check, which is its publication gate. The clock helper: its quick check, its
-# publication gate, with the interposer loaded in a container of every published
-# release's official image and published essential role image. The insmoder
+# publication gate, with the interposer loaded in the official and essential
+# images of each clock-compatible published release. The insmoder
 # helper: its quick check, which is its publication gate.
 on:
   workflow_call:
@@ -217,7 +217,7 @@ jobs:
           platform="linux/$IMAGE_ARCHITECTURE"
           docker pull --platform "$platform" "$reference"
           targets=()
-          for release in $(python3 image/releases.py published); do
+          for release in $(python3 image/releases.py clock-releases); do
             for target in "$(python3 image/releases.py official "$release")" \
                 "$(python3 image/releases.py role "$release" official essential)"; do
               docker pull --platform "$platform" "$target"

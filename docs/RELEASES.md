@@ -271,8 +271,10 @@ annotation.
 The first promotion of a release is followed by a change that adds its
 `published` entry to the catalogue, with the roles that the promotion
 published for each variant. A later publication of the same tags needs no
-change. The extension checks target the published releases and select their
-role images by tag, and the weekly
+change. Netem checks every published release. Clock checks the subset listed
+by `python3 image/releases.py clock-releases` because the official and
+essential images of 18.2.0, 18.2.1 and 18.2.2 lack
+[`GLIBC_2.34`](EXTENSIONS.md#clock-helper-contract-1). The weekly
 [published image health workflow](../.github/workflows/published-health.yml)
 checks that every published role tag still resolves and lists exactly its
 available platforms, without comparing it with any recorded digest. A release
