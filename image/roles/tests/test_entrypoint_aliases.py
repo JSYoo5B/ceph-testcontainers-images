@@ -133,6 +133,18 @@ class EntrypointAliasTests(unittest.TestCase):
         self.assertTrue(materializer.destination(str(self.middle)).is_symlink())
         self.assertEqual(materializer.destination(str(self.target)).read_bytes(), self.target.read_bytes())
 
+    def test_distribution_keeps_restored_copying_outside_the_package_inventory(self):
+        docs = self.source / 'usr/share/doc/ceph'
+        docs.mkdir(parents=True)
+        copying, other = docs / 'COPYING', docs / 'manual'
+        copying.write_bytes(b'license')
+        other.write_bytes(b'manual')
+        materializer = self.materializer('deb-materialized')
+        with mock.patch.object(analyze, 'OMIT', (str(docs),)), mock.patch.object(assemble, 'WRITABLE_DIRS', ()):
+            runtime.assemble_installed(materializer, (), {}, set, {str(copying), str(other)}, str(copying))
+        self.assertEqual(materializer.destination(str(copying)).read_bytes(), b'license')
+        self.assertFalse(materializer.destination(str(other)).exists())
+
     def test_a_license_restore_that_restores_nothing_adds_no_supplement(self):
         copying = self.source / 'COPYING'
         copying.write_text('license fixture')

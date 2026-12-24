@@ -77,6 +77,10 @@ and Jammy ship separately as `python3-distutils`. Both releases install it
 and retain it in essential and `all`. Tentacle and Umbrella do
 not import it.
 
+On Reef 18.2.0 through 18.2.2, the available distribution inputs also
+install `python3-bcrypt` explicitly for the unconditional import in
+`mgr_util.py`. The essential package closure carries it into `all`.
+
 Umbrella moved manager modules out of `ceph-mgr-modules-core`. Of the four
 modules that essential requires, `volumes` and `rbd_support` stay in
 modules-core, `mirroring` is in `ceph-mgr-mirroring` and `snap_schedule` is in
@@ -90,14 +94,15 @@ chain and its `ceph-osd-classic` target in essential, so the public entrypoint
 is unchanged.
 
 Some official images omit Ceph's `COPYING` although their RPM metadata names
-it. For the builds listed in
-[image/roles/ceph-licenses.json](../image/roles/ceph-licenses.json), official
+it. Ubuntu 18.2.0 also lacks both that file and the ceph-common copyright
+file. For these inputs listed in
+[image/roles/ceph-licenses.json](../image/roles/ceph-licenses.json), role
 role extraction restores only the vendored upstream text pinned to the exact
 observed Ceph build commit and SHA256. Existing license files are preserved,
 every affected role records the addition in `license-supplement.json`, no Ceph
 executable is changed and the assembly stays offline. The 17.2.8 record is for local extraction with
 `--restore-ceph-license 17.2.8` only. It adds no release to the catalogue.
-On both architectures, Reef 18.2.0, 18.2.1, 18.2.2 and 18.2.4 use the
+On both architectures, official Reef 18.2.0, 18.2.1, 18.2.2 and 18.2.4 use the
 same supplement. Reef 18.2.5 through 18.2.7 use a revised text.
 The official amd64 and arm64 images for 18.2.8, 19.2.8, 20.2.6 and 21.2.2 already
 contain `/usr/share/doc/ceph/COPYING` and need no supplement.
@@ -106,6 +111,11 @@ The official images for 18.2.0 through 18.2.2 use Python 3.6. The assembler
 and requirement checks run in that interpreter. Each stable Reef tag's
 `MgrMonitor.cc` lists the same ten always-on modules. The checker records
 the exact patch versions and adds the fixture modules as usual.
+
+On official arm64 images for 18.2.4 through 18.2.8, `ceph-osd` segfaulted
+even on `--version` on the native runners. These roles select the frame
+pointer unwinder with `TCMALLOC_STACKTRACE_METHOD=generic_fp`. The OSD
+version, object class and plugin checks still run in full.
 
 ## Unavailable cohorts
 

@@ -62,12 +62,15 @@ def distribution_source_notice(source, version):
             + version + '\n' + Path('/usr/share/ceph-testcontainers/SOURCES.txt').read_text())
 
 
-def assemble_installed(materializer, packages, inventory, closure, extras):
+def assemble_installed(materializer, packages, inventory, closure, extras, copying):
     """Copy the installed closure of packages from a deb or apk inventory,
     with its license files, the extra paths and the writable directories."""
     selected = closure(packages)
     materializer.root.mkdir(parents=True, exist_ok=True)
     materializer.license_files.update(set().union(*(inventory[p]['licenses'] for p in selected)))
+    # A restored COPYING is outside the package inventory and would otherwise
+    # be filtered with the rest of /usr/share/doc.
+    materializer.license_files.add(copying)
     files = set(extras).union(*(set(inventory[p]['files']) for p in selected))
     for p in sorted(files):
         materializer.copy_path(p)
@@ -141,7 +144,8 @@ def configure(kind):
     # the fully installed source, including Alpine's documented ELF adjustment.
     extras = frozenset(extras | {copying})
     notices.update({p.name: p.read_bytes() for p in Path('/usr/share/ceph-testcontainers').glob('modifications.json')})
-    materialize = functools.partial(assemble_installed, inventory=inventory, closure=closure, extras=extras)
+    materialize = functools.partial(assemble_installed, inventory=inventory, closure=closure,
+                                    extras=extras, copying=copying)
     return packaging.Build(extra_paths=extras, materialize=materialize, require_metadata_probes=False,
                            source_columns=('corresponding-source', 'origin'),
                            source_notice=distribution_source_notice, **settings)
