@@ -99,6 +99,16 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(result["cleanup"]["errors"])
 
 
+class ClientToolTests(unittest.TestCase):
+    def test_tool_failure_propagates_with_both_streams_captured(self):
+        client = probe("client_capabilities")
+        with self.assertRaises(subprocess.CalledProcessError) as failure:
+            client.run_tool([sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr); sys.exit(7)"])
+        self.assertEqual(failure.exception.returncode, 7)
+        self.assertEqual(failure.exception.stdout.strip(), b"out")
+        self.assertEqual(failure.exception.stderr.strip(), b"err")
+
+
 class HeaderIsolationTests(unittest.TestCase):
     def test_updates_never_extend_past_header_including_short_last_block(self):
         client = probe("client_capabilities")

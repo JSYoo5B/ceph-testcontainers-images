@@ -14,6 +14,11 @@ proof = {}
 CHUNK = 1 << 20
 
 
+def run_tool(command):
+    # Keep tool output out of the probe protocol on Python 3.6 as well.
+    subprocess.run(command, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -121,9 +126,8 @@ def encryption(pool):
                             for position in range(0, size, CHUNK):
                                 stream.write(image.read(position, min(CHUNK, size - position)))
                 stage = label + ":external-passphrase-change"
-                subprocess.run([executable, "--batch-mode", "luksChangeKey", "--key-file", str(old_path),
-                                "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000",
-                                str(raw_path), str(new_path)], check=True, capture_output=True, timeout=120)
+                run_tool([executable, "--batch-mode", "luksChangeKey", "--key-file", str(old_path),
+                          "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000", str(raw_path), str(new_path)])
                 stage = label + ":exported-ciphertext-unchanged"
                 assert raw_path.stat().st_size == size, "export size changed"
                 assert file_tail_hash(raw_path, header_size) == ciphertext_hash, "external tool changed ciphertext"
@@ -227,16 +231,16 @@ def striper(pool):
                 source, target = Path(temporary) / "source", Path(temporary) / "target"
                 source.write_bytes(data)
                 stage = "striper-put"
-                subprocess.run(command + ["put", name, str(source)], check=True, capture_output=True, timeout=120)
+                run_tool(command + ["put", name, str(source)])
                 stage = "striper-shards"
                 shards = sorted(obj.key for obj in io.list_objects())
                 assert len(shards) >= 3 and all(key.startswith(name + ".") for key in shards), \
                     "striper did not create multiple shards"
                 stage = "striper-get"
-                subprocess.run(command + ["get", name, str(target)], check=True, capture_output=True, timeout=120)
+                run_tool(command + ["get", name, str(target)])
                 assert target.read_bytes() == data, "striped round trip differs"
                 stage = "striper-rm"
-                subprocess.run(command + ["rm", name], check=True, capture_output=True, timeout=120)
+                run_tool(command + ["rm", name])
                 assert not list(io.list_objects()), "striper rm left objects"
             proof = {"bytes": len(data), "default_object_size": 4 << 20, "shards": shards,
                      "payload_sha256": digest(data), "exact_round_trip": True,
