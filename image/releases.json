@@ -46,6 +46,25 @@
             }
           }
         }
+      },
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
       }
     },
     "18.2.1": {
@@ -108,6 +127,33 @@
             }
           }
         }
+      },
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
       }
     },
     "18.2.2": {
@@ -170,6 +216,33 @@
             }
           }
         }
+      },
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
       }
     },
     "18.2.4": {
@@ -232,6 +305,33 @@
             }
           }
         }
+      },
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
       }
     },
     "18.2.5": {
@@ -294,6 +394,33 @@
             }
           }
         }
+      },
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
       }
     },
     "18.2.6": {
@@ -356,6 +483,33 @@
             }
           }
         }
+      },
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
       }
     },
     "18.2.7": {
@@ -418,6 +572,33 @@
             }
           }
         }
+      },
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
       }
     },
     "18.2.8": {
@@ -480,6 +661,33 @@
             }
           }
         }
+      },
+      "published": {
+        "official": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all",
+          "mgr-modules"
+        ],
+        "debian": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ],
+        "ubuntu": [
+          "essential",
+          "client",
+          "cephfs",
+          "rbd-aux",
+          "rgw",
+          "all"
+        ]
       }
     },
     "19.2.0": {

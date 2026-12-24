@@ -88,10 +88,18 @@ class ReleaseTests(unittest.TestCase):
                 self.assertIn("/debian-" + name + "/", metadata["release_url"])
                 self.assertRegex(metadata["indexes"][arch]["sha256"], r"^[a-f0-9]{64}$")
 
+    def test_reef_published_roles_match_the_promotions(self):
+        for patch in (0, 1, 2, 4, 5, 6, 7, 8):
+            name = f"18.2.{patch}"
+            with self.subTest(release=name):
+                self.assertIn(name, releases.published())
+                self.assertEqual(releases.published_roles(name, "official"), releases.ROLES + ("mgr-modules",))
+                self.assertEqual(releases.published_roles(name, "ubuntu"), releases.ROLES)
+                self.assertEqual(releases.published_roles(name, "debian"), releases.ROLES if patch else ())
+
     def test_only_variants_with_inputs_can_be_recorded_as_published(self):
         name = "18.2.0"
         entry = copy.deepcopy(releases.release(name))
-        entry["published"] = {v: list(releases.roles(v)) for v in ("official", "ubuntu")}
         data = {"schema": 1, "releases": {name: entry, releases.DEFAULT: releases.release(releases.DEFAULT)}}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "releases.json"
