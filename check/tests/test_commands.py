@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 from check import extension_check, extension_test, role_check
-from distros import source
+from distros import own_build, own_files, own_packages, source
 from extensions import build
 from roles import extract
 
@@ -33,7 +33,7 @@ class CommandTests(unittest.TestCase):
             return module.main()
 
     def test_every_command_has_its_own_help(self):
-        self.assertEqual(len(COMMANDS), 8)
+        self.assertEqual(len(COMMANDS), 11)
         for path in COMMANDS:
             with self.subTest(command=path.name):
                 result = subprocess.run([str(path), "--help"], capture_output=True, text=True)
@@ -49,6 +49,10 @@ class CommandTests(unittest.TestCase):
                                 (("test-extension", "blockio", "x", "image"), "netem"),
                                 (("test-extension", "netem", "jitter", "image"), "packet-faults"),
                                 (("test-extension", "clock", "load", "image", "--release", "18.2.0"), "18.2.4"),
+                                (("build-source-from-packages", "alpine-3.24", "."), "debian-12"),
+                                (("build-source-from-files", "image", "/nonexistent"), "not a directory"),
+                                (("build-source-from-build", "image", "/nonexistent"), "CMakeCache.txt"),
+                                (("extract-roles", "image", "--role", "osd"), "essential"),
                                 (("extract-roles", "image", "--platform", "linux/s390x"), "linux/arm64")):
             with self.subTest(command=command):
                 result = subprocess.run([str(BIN / command[0]), *command[1:]], capture_output=True, text=True)
@@ -65,7 +69,25 @@ class CommandTests(unittest.TestCase):
         run.assert_called_once_with("netem", "linux/arm64", None)
         with mock.patch.object(extract, "extract") as run:
             self.run_command("extract-roles", "mine:source", "--output-name", "mine:tag", "--output-dir", "out")
-        run.assert_called_once_with("mine:source", None, "mine:tag", Path("out"))
+        run.assert_called_once_with("mine:source", None, "mine:tag", Path("out"), None)
+        with mock.patch.object(extract, "extract") as run:
+            self.run_command("extract-roles", "mine:source", "--role", "rgw")
+        run.assert_called_once_with("mine:source", None, None, None, "rgw")
+
+    def test_own_inputs_reach_the_code_that_builds_them(self):
+        record = {"files": [], "left_out": [], "packages": [], "packages_removed": []}
+        options = ("--assign", "rgw=/a", "--leave-out", "/b", "--keep-debug", "--output-name", "mine:tag")
+        for module, command, expected in (
+                (own_packages, ("build-source-from-packages", "debian-12", "debs", "--platform", "linux/arm64"),
+                 mock.call("debian-12", Path("debs"), "linux/arm64", None)),
+                (own_files, ("build-source-from-files", "image", "tree", *options),
+                 mock.call("image", Path("tree"), None, "mine:tag", ["rgw=/a"], ["/b"], True)),
+                (own_build, ("build-source-from-build", "image", "build", "--target", "ceph-osd", "--build-image", "env", *options),
+                 mock.call("image", Path("build"), ["ceph-osd"], "env", "mine:tag", ["rgw=/a"], ["/b"], True))):
+            with self.subTest(command=command[0]), \
+                    mock.patch.object(module, "build", return_value=("tag", record, Path("report.json"))) as run:
+                self.run_command(*command)
+                self.assertEqual(run.call_args, expected)
 
     def test_checks_return_the_result_of_the_checker(self):
         for code in (0, 1):

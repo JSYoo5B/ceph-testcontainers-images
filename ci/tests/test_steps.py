@@ -69,6 +69,9 @@ class ChangedTests(unittest.TestCase):
         for path in ("distros/source.py", "distros/write-deb-sources.sh"):
             self.assertEqual({cell[1] for cell in cohorts(steps.changed([path]))}, set(releases.BASES))
 
+        # No CI build uses the code for a user's own Ceph.
+        self.assertEqual(steps.changed(["distros/own_build.py", "distros/own-place.py"]), steps.steps(["distros"]))
+
     def test_no_change_starts_a_functional_test(self):
         everything = steps.changed([rule[0].replace("*", "x") for rule in steps.RULES])
         self.assertEqual(tests(everything), [])

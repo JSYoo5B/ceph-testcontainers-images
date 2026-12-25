@@ -6,24 +6,26 @@
 
 The source is an official Ceph image, an image of bin/build-source or any
 other image with Ceph installed from rpm, deb or apk packages. It is pulled
-when it is not local. The role images stay local: <NAME>-<role> for each role.
+when it is not local. The role images stay local: <NAME>-<role> for each role,
+or for the one that --role names.
 """
 import argparse
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from roles import extract
+from roles import contract, extract
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("source", metavar="source-image")
+    parser.add_argument("--role", choices=(*contract.ROLES, *contract.OPTIONAL_ROLES, "all"), help="default: every role")
     parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"), help="default: that of the source image")
     parser.add_argument("--output-name", metavar="NAME", help="default: ceph-testcontainers:<base>-<release>")
     parser.add_argument("--output-dir", type=Path, help="empty directory for the report and logs (default: below artifacts/)")
     args = parser.parse_args()
-    extract.extract(args.source, args.platform, args.output_name, args.output_dir)
+    extract.extract(args.source, args.platform, args.output_name, args.output_dir, args.role)
     return 0
 
 

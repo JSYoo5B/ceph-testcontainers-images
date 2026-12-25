@@ -62,6 +62,24 @@ def distribution_source_notice(source, version):
             + version + '\n' + Path('/usr/share/ceph-testcontainers/SOURCES.txt').read_text())
 
 
+def supplied_record():
+    """The record of the packages and files that the user supplied to the
+    source image (distros/own-packages.py and own-place.py), or None."""
+    path = Path('/') / packaging.MANIFEST_DIRECTORY / 'supplied.json'
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def supplied_paths(record, roles):
+    """The new files of each role: no package lists them, so the record does."""
+    return {role: frozenset(entry['path'] for entry in record['files'] if role in entry.get('roles', ()))
+            for role in roles}
+
+
+def supplied_source_notice(notice, source, version):
+    return ("This image holds packages or files that its builder supplied. supplied.json lists them, and only\n"
+            "the builder can provide their source. The notice below is about everything else.\n\n" + notice(source, version))
+
+
 def assemble_installed(materializer, packages, inventory, closure, extras, copying):
     """Copy the installed closure of packages from a deb or apk inventory,
     with its license files, the extra paths and the writable directories."""
@@ -129,7 +147,15 @@ def configure(kind):
     utility_paths.discard(None)
     entrypoint_aliases = required_entrypoint_aliases(required)
     extras = analyze.extra_paths() | utility_paths | entrypoint_aliases
-    settings = dict(inventory=inventory, closure=closure, base=base, root_packages=root_packages, roles=roles,
+    source_notice = packaging.source_notice if kind == 'rpm' else distribution_source_notice
+    role_paths = {}
+    supplied = supplied_record()
+    if supplied is not None:
+        role_paths = supplied_paths(supplied, roles)
+        notices['supplied.json'] = (json.dumps(supplied, indent=2) + '\n').encode()
+        source_notice = functools.partial(supplied_source_notice, source_notice)
+    new_paths = frozenset().union(*role_paths.values())
+    settings = dict(role_paths=role_paths, source_notice=source_notice, inventory=inventory, closure=closure, base=base, root_packages=root_packages, roles=roles,
                     required_executables=required, excluded_executables=excluded,
                     include_path=lambda role, p: contract.permits_path(role, p, ceph_bins, executables[role])
                     and not backend.in_package_database(kind, p),
@@ -138,17 +164,16 @@ def configure(kind):
                     role_metadata=role_metadata, copying=copying, metadata_probe_paths=probe_paths, notices=notices)
     if kind == 'rpm':
         extras = frozenset(extras)
-        materialize = functools.partial(assemble.assemble_rpm, extra_paths=extras)
+        materialize = functools.partial(assemble.assemble_rpm, extra_paths=extras | new_paths)
         return packaging.Build(extra_paths=extras, materialize=materialize, **settings)
     # Preserve distribution licenses and the corresponding-source notice from
     # the fully installed source, including Alpine's documented ELF adjustment.
     extras = frozenset(extras | {copying})
     notices.update({p.name: p.read_bytes() for p in Path('/usr/share/ceph-testcontainers').glob('modifications.json')})
     materialize = functools.partial(assemble_installed, inventory=inventory, closure=closure,
-                                    extras=extras, copying=copying)
+                                    extras=extras | new_paths, copying=copying)
     return packaging.Build(extra_paths=extras, materialize=materialize, require_metadata_probes=False,
-                           source_columns=('corresponding-source', 'origin'),
-                           source_notice=distribution_source_notice, **settings)
+                           source_columns=('corresponding-source', 'origin'), **settings)
 
 
 if __name__ == '__main__':

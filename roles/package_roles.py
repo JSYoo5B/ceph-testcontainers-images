@@ -98,6 +98,8 @@ class Build(NamedTuple):
     require_metadata_probes: bool = True
     source_columns: tuple = ("source-rpm", "vendor")
     source_notice: object = source_notice
+    # The paths outside every package that a role receives as well.
+    role_paths: dict = {}
     # package_database(packages, root) writes the role's own package database
     # under root and returns its path; None writes none.
     package_database: object = None
@@ -358,7 +360,7 @@ def main(build):
         licenses = set().union(*(inventory[p]["licenses"] for p in selected[role]))
         licenses.add(build.copying)
         files = role_files(role, inventory, selected[role], build.extra_paths, build.include_path)
-        files.update(licenses)
+        files.update(licenses, build.role_paths.get(role, ()))
         for path in plan_source_paths(files, licenses, materializer):
             path_members.setdefault(path, set()).add(role)
         # These generated directories are required in every runtime image.

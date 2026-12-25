@@ -50,10 +50,10 @@ bin/extract-roles quay.io/ceph/ceph:v20.2.6
 ```
 
 This makes `ceph-testcontainers:official-20.2.6-<role>` for the five roles,
-`all` and `mgr-modules`. `--output-name` changes the name before `-<role>`. The
+`all` and `mgr-modules`; `--role` makes only one. `--output-name` changes the name before `-<role>`. The
 source can also be any other image with Ceph installed from rpm, deb or apk
 packages: the extraction reads the package format, the base and the Ceph version
-from the image.
+from the image. [Your own Ceph](OWN_CEPH.md) becomes a source image too.
 
 The extraction runs offline inside the source image:
 

@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Build a source image from your own packages of Ceph.
+
+  bin/build-source-from-packages debian-12 ./my-debs
+  bin/build-source-from-packages quay.io/ceph/ceph:v20.2.6 ./my-rpms
+
+.deb files are installed on a Debian or Ubuntu base, .rpm files over an
+official Ceph image. Other dependencies come from the repositories of the base,
+but a missing Ceph package is an error. The image stays local.
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catalog import releases
+from distros import own_packages
+from roles import extract
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("base", help=", ".join(own_packages.deb_bases()) + " or an official Ceph image")
+    parser.add_argument("directory", type=Path, help="directory with the package files")
+    parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"), default="linux/" + releases.native_architecture(),
+                        help="default: this machine's, %(default)s")
+    parser.add_argument("--output-name", metavar="NAME", help="default: ceph-source:<base>-<release>-own")
+    args = parser.parse_args()
+    name, record, report = own_packages.build(args.base, args.directory, args.platform, args.output_name)
+    print("%d of %d packages installed" % (sum(package["installed"] for package in record["packages"]), len(record["packages"])))
+    if record["packages_removed"]:
+        print("Removed from the image and not supplied: " + ", ".join(record["packages_removed"]))
+    print("Report: " + str(report))
+    print(name)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (extract.BuildError, ValueError, OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(2)

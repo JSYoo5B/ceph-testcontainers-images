@@ -44,6 +44,7 @@ echo "ceph $(ceph --version)"
 for path in %s; do
     if [ -f "$path" ]; then echo "license $path"; fi
 done
+if [ -f /usr/share/ceph-testcontainers/supplied.json ]; then echo "own yes"; fi
 """ % " ".join(ceph_license.CANDIDATES)
 
 
@@ -126,7 +127,7 @@ def describe_source(image, platform):
     # The official image is the only rpm source.
     base = "official" if backend == "rpm" else name + ".".join(number.split(".")[:2])
     return {"backend": backend, "base": base, "ceph_version": facts["ceph"], "release": version[1],
-            "has_license": "license" in facts}
+            "has_license": "license" in facts, "own": "own" in facts}
 
 
 def archive_path(value, prefix):
@@ -280,7 +281,7 @@ def probe_source_mgr_modules(image, platform, modules, log):
     return {name: reasons[name][0] for name in sorted(refused)}
 
 
-def dockerfile(plan, runtime_env=None):
+def dockerfile(plan, runtime_env=None, roles=None):
     """Reuse identical independent tar layers across every target, including all."""
     groups = plan["groups"]
     ordered = plan["ordered_groups"]
@@ -304,7 +305,7 @@ def dockerfile(plan, runtime_env=None):
         "LABEL io.ceph-testcontainers.source-notice=" + json.dumps(NOTICE),
     ]
     lines += runtime_env_lines(runtime_env or {})
-    for role in plan_roles(plan):
+    for role in roles or plan_roles(plan):
         selected = plan["roles"][role]["groups"]
         if selected != [group for group in ordered if group in selected] or selected[0] != "common":
             raise BuildError("Invalid group ordering for role " + role)
@@ -332,7 +333,7 @@ def dockerfile(plan, runtime_env=None):
 def check_layers(plan, images):
     by_group = {}
     uses = {}
-    for role in plan_roles(plan):
+    for role in images:
         selected = plan["roles"][role]["groups"]
         layers = images[role]["rootfs_diff_ids"]
         if len(layers) != len(selected) + 1:
@@ -397,11 +398,17 @@ def prepare_plan(args, context, output, report):
     plan = json.loads((context / "plan.json").read_text())
     if plan["source_image"] != immutable or plan["oci_architecture"] != source["architecture"]:
         raise BuildError("Assembly source/architecture differs from the inspected source image")
-    name = args.output_name or "ceph-testcontainers:" + source["base"] + "-" + source["release"]
+    # Roles of a user's own Ceph never take the name of the released ones.
+    name = args.output_name or "ceph-testcontainers:" + source["base"] + "-" + re.sub(
+        r"[^\w.-]", "-", source["release"]) + ("-own" if source["own"] else "")
     repository, _, tag = name.rpartition(":")
     if not repository or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}", tag):
         raise BuildError("The output name must be REPOSITORY:TAG, not " + repr(name))
     roles = plan_roles(plan)
+    if args.role:
+        if args.role not in roles:
+            raise BuildError("This source image has no role " + args.role + "; choose from " + ", ".join(roles))
+        roles = (args.role,)
     tags = {}
     for role in roles:
         suffix = tag + "-" + role
@@ -443,7 +450,8 @@ def assemble(args, work, context, output, report):
             raise BuildError("Source assembly failed with exit code " + exit_code)
         run(["docker", "cp", container_id + ":/role-output/plan.json", str(context / "plan.json")])
         plan, tags = prepare_plan(args, context, output, report)
-        archives = {archive_path(g["archive"], "groups") for g in plan["groups"].values()}
+        archives = {archive_path(plan["groups"][name]["archive"], "groups")
+                    for role in tags for name in plan["roles"][role]["groups"]}
         archives.update(archive_path(plan["roles"][role]["manifest_archive"], "manifests") for role in tags)
         for archive in sorted(archives):
             target = context / archive
@@ -455,7 +463,7 @@ def assemble(args, work, context, output, report):
 def prepare_context(args, source, plan, context, output, report):
     immutable = report["source"]["resolved_image"]
     platform = report["source"]["platform"]
-    modules = mgr_modules(plan, "mgr-modules") if "mgr-modules" in plan["roles"] else None
+    modules = mgr_modules(plan, "mgr-modules") if "mgr-modules" in report["tags"] else None
     if modules is not None:
         print("Probing the packaged MGR modules in the source image...", flush=True)
         cannot = probe_source_mgr_modules(immutable, platform, modules, output / "source-mgr-modules.log")
@@ -470,7 +478,7 @@ def prepare_context(args, source, plan, context, output, report):
             args.runtime_env.setdefault(name, value)
     if args.runtime_env:
         report["checks"]["runtime_env"] = "pending"
-    generated = dockerfile(plan, args.runtime_env)
+    generated = dockerfile(plan, args.runtime_env, tuple(report["tags"]))
     (context / "Dockerfile").write_text(generated)
     (output / "Dockerfile.generated").write_text(generated)
 
@@ -514,11 +522,11 @@ def verify_roles(tags, output, report):
     report["checks"]["smoke"] = "passed"
 
 
-def extract(source_image, platform=None, output_name=None, output_dir=None):
-    """Extract every role image of a source image, and return their tags."""
+def extract(source_image, platform=None, output_name=None, output_dir=None, role=None):
+    """Extract the role images of a source image, all or one, and return their tags."""
     if not shutil.which("docker"):
         raise BuildError("docker is required")
-    args = SimpleNamespace(source_image=source_image, platform=platform, output_name=output_name, runtime_env={})
+    args = SimpleNamespace(source_image=source_image, platform=platform, output_name=output_name, role=role, runtime_env={})
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     output = (output_dir or PROJECT / "artifacts" / ("roles-" + timestamp + "-" + uuid.uuid4().hex[:8])).resolve()
     if output.exists() and any(output.iterdir()):

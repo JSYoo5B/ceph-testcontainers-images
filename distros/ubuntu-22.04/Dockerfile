@@ -7,6 +7,19 @@ FROM ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf
 # it. The same setting makes the amd64 daemons crash.
 ENV TCMALLOC_STACKTRACE_METHOD=generic_fp
 
+# The same with the user's own packages:
+# bin/build-source-from-packages ubuntu-22.04 <directory>
+FROM base-${TARGETARCH} AS own-packages
+ENV DEBIAN_FRONTEND=noninteractive
+COPY own-debs.sh own-packages.py write-deb-sources.sh /usr/local/lib/ceph-testcontainers/
+RUN --mount=type=bind,from=packages,target=/packages \
+    sh /usr/local/lib/ceph-testcontainers/own-debs.sh python3-distutils python3-bcrypt \
+    && python3 /usr/local/lib/ceph-testcontainers/own-packages.py \
+    && sh /usr/local/lib/ceph-testcontainers/write-deb-sources.sh
+
+FROM scratch AS report
+COPY --from=own-packages /usr/share/ceph-testcontainers/supplied.json /
+
 FROM base-${TARGETARCH} AS source
 ARG CEPH_RELEASE
 ENV DEBIAN_FRONTEND=noninteractive
