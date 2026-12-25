@@ -1,0 +1,75 @@
+name: checks
+
+# The automatic checks of a change, on every pull request and on main:
+# image/ci_plan.py selects the host unit tests, helper builds and role builds
+# that the changed paths need. No functional test runs here; the repository
+# owner requests one with a /ci comment (docs/CI_ACCESS.md).
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      units: ${{ steps.plan.outputs.units }}
+      helpers: ${{ steps.plan.outputs.helpers }}
+      roles: ${{ steps.plan.outputs.roles }}
+    steps:
+      # A pull request checks out its merge commit, whose first parent is the
+      # base; on main the first parent is the previous state.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the steps of the changed paths
+        id: plan
+        run: python3 image/ci_plan.py changed --base HEAD^1 --github-output "$GITHUB_OUTPUT"
+
+  unit:
+    needs: select
+    if: needs.select.outputs.units != '[]'
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      ref: ${{ github.sha }}
+      units: ${{ needs.select.outputs.units }}
+
+  helper:
+    needs: select
+    if: needs.select.outputs.helpers != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.select.outputs.helpers) }}
+    uses: ./.github/workflows/helper-checks.yml
+    with:
+      ref: ${{ github.sha }}
+      helper: ${{ matrix.helper }}
+      architecture: ${{ matrix.architecture }}
+      runner: ${{ matrix.runner }}
+      tests: ${{ toJSON(matrix.tests) }}
+
+  roles:
+    needs: select
+    if: needs.select.outputs.roles != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.select.outputs.roles) }}
+    uses: ./.github/workflows/role-checks.yml
+    with:
+      ref: ${{ github.sha }}
+      release: ${{ matrix.release }}
+      variant: ${{ matrix.variant }}
+      architecture: ${{ matrix.architecture }}
+      runner: ${{ matrix.runner }}
+      scenarios: ${{ toJSON(matrix.scenarios) }}

@@ -1,8 +1,15 @@
-name: CI command
+name: requested checks
+
+# Runs the checks that the repository owner names in a /ci comment on a pull
+# request, on its head commit, and reports them as one commit status named
+# after the request. They are extra evidence and never required
+# (docs/CI_ACCESS.md lists the commands).
 on:
   issue_comment:
     types: [created]
+
 permissions: {}
+
 jobs:
   command:
     if: github.event.issue.pull_request && contains(github.event.comment.body, '/ci')
@@ -14,9 +21,7 @@ jobs:
     outputs:
       accepted: ${{ steps.select.outputs.accepted }}
       sha: ${{ steps.select.outputs.sha }}
-      matrix: ${{ steps.select.outputs.matrix }}
-      context: ${{ steps.select.outputs.context }}
-      key: ${{ steps.select.outputs.key }}
+      command: ${{ steps.select.outputs.command }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,49 +38,114 @@ jobs:
         run: >-
           python3 image/ci_command.py --event "$GITHUB_EVENT_PATH" --pull "$RUNNER_TEMP/pull.json"
           --triggering-actor "$GITHUB_TRIGGERING_ACTOR" --github-output "$GITHUB_OUTPUT"
+
   pending:
     needs: command
     if: needs.command.outputs.accepted == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       statuses: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ needs.command.outputs.sha }}
-          STATUS_CONTEXT: ${{ needs.command.outputs.context }}
+          STATUS_CONTEXT: ${{ needs.command.outputs.command }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: >-
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=pending
-          -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL" -f description='Requested image checks'
-  checks:
+          -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL" -f description='Requested check'
+
+  plan:
     needs: [command, pending]
-    if: needs.command.outputs.accepted == 'true'
-    concurrency:
-      group: image-checks-${{ needs.command.outputs.key }}
-      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: read
-    uses: ./.github/workflows/image-checks.yml
+    outputs:
+      units: ${{ steps.plan.outputs.units }}
+      helpers: ${{ steps.plan.outputs.helpers }}
+      roles: ${{ steps.plan.outputs.roles }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner
+        run: python3 image/authorize.py require --scope build
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.command.outputs.sha }}
+          persist-credentials: false
+      # The requested commit's own catalogue and checks give the meaning of
+      # the words. The answer to /ci list, or the reason of a refusal with the
+      # valid choices, is the summary of the run.
+      - name: Select the requested steps
+        id: plan
+        shell: bash
+        env:
+          COMMAND: ${{ needs.command.outputs.command }}
+        run: python3 image/ci_plan.py request "$COMMAND" --github-output "$GITHUB_OUTPUT" 2>&1 | sed 's/^/    /' | tee "$GITHUB_STEP_SUMMARY"
+
+  unit:
+    needs: [command, plan]
+    if: needs.plan.outputs.units != '[]'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/unit-tests.yml
     with:
       ref: ${{ needs.command.outputs.sha }}
-      matrix: ${{ needs.command.outputs.matrix }}
+      units: ${{ needs.plan.outputs.units }}
+
+  helper:
+    needs: [command, plan]
+    if: needs.plan.outputs.helpers != '[]'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.helpers) }}
+    uses: ./.github/workflows/helper-checks.yml
+    with:
+      ref: ${{ needs.command.outputs.sha }}
+      helper: ${{ matrix.helper }}
+      architecture: ${{ matrix.architecture }}
+      runner: ${{ matrix.runner }}
+      tests: ${{ toJSON(matrix.tests) }}
+
+  roles:
+    needs: [command, plan]
+    if: needs.plan.outputs.roles != '[]'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.roles) }}
+    uses: ./.github/workflows/role-checks.yml
+    with:
+      ref: ${{ needs.command.outputs.sha }}
+      release: ${{ matrix.release }}
+      variant: ${{ matrix.variant }}
+      architecture: ${{ matrix.architecture }}
+      runner: ${{ matrix.runner }}
+      scenarios: ${{ toJSON(matrix.scenarios) }}
+
   status:
-    needs: [command, checks]
+    needs: [command, pending, plan, unit, helper, roles]
     if: always() && needs.command.outputs.accepted == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       statuses: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ needs.command.outputs.sha }}
-          STATUS_CONTEXT: ${{ needs.command.outputs.context }}
-          RESULT: ${{ needs.checks.result }}
+          STATUS_CONTEXT: ${{ needs.command.outputs.command }}
+          STATE: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'error' || 'success' }}
+          DESCRIPTION: ${{ needs.plan.result == 'failure' && 'Refused; the run summary has the valid choices' || 'Requested check finished' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          state=error
-          if [ "$RESULT" = success ]; then state=success; fi
-          if [ "$RESULT" = failure ]; then state=failure; fi
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$state" \
-            -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL" -f description='Requested image checks finished'
+        run: >-
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$STATE"
+          -f context="$STATUS_CONTEXT" -f target_url="$RUN_URL" -f description="$DESCRIPTION"

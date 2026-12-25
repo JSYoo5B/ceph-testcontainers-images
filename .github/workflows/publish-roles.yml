@@ -1,0 +1,71 @@
+name: publish roles
+
+# Publishes the role images of exactly one release (docs/RELEASES.md). Each
+# base is published on its own, so a missing or failed distribution holds back
+# neither the official roles nor another base.
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        type: string
+        required: true
+        description: 'Exactly one Ceph patch version from image/releases.json, for example 20.2.5'
+
+permissions:
+  contents: read
+
+concurrency:
+  # Runs of the same release queue; other releases publish in parallel.
+  group: publish-roles-${{ inputs.release }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      units: ${{ steps.plan.outputs.units }}
+      bases: ${{ steps.plan.outputs.bases }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require the repository owner and the default branch
+        run: python3 image/authorize.py require --scope publication
+      # One explicit catalogued patch version per run: all, a list, a
+      # pattern or an empty input is refused here, before any build job.
+      - name: Plan the bases of exactly one release
+        id: plan
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: python3 image/ci_plan.py publication --release "$RELEASE" --github-output "$GITHUB_OUTPUT"
+
+  unit:
+    needs: plan
+    uses: ./.github/workflows/unit-tests.yml
+    with:
+      ref: ${{ github.sha }}
+      units: ${{ needs.plan.outputs.units }}
+
+  base:
+    # Only the owner's run of the default branch reaches the jobs that hold a
+    # writable package token (docs/CI_ACCESS.md).
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    needs: [plan, unit]
+    name: ${{ matrix.variant }}
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.bases) }}
+    uses: ./.github/workflows/publish-base.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+    with:
+      release: ${{ inputs.release }}
+      variant: ${{ matrix.variant }}
+      cohorts: ${{ toJSON(matrix.cohorts) }}

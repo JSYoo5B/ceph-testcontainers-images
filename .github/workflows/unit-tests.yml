@@ -1,0 +1,45 @@
+name: host unit tests
+
+# One job for each selected area and Python version.
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to test
+        type: string
+        required: true
+      units:
+        description: 'JSON list of {area, python} from image/ci_plan.py'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.area }} (Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.units) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # A requested check runs only for the owner, on every attempt: the
+      # trusted revision decides before the requested commit is checked out.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'issue_comment'
+        with:
+          persist-credentials: false
+      - name: Require the repository owner
+        if: github.event_name == 'issue_comment'
+        run: python3 image/authorize.py require --scope build
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: make ${{ matrix.area }}-test
