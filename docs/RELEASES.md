@@ -1,7 +1,7 @@
 # Releases
 
-[The release catalogue](../catalog/releases.json) defines the inputs for
-building each release and records which releases and roles are published.
+[The catalogue](../catalog/README.md) lists the releases, the bases each one can
+be built on, and the roles that are published.
 Being catalogued, being marked published and having a pullable registry tag
 are separate facts: `bin/list-releases` shows the first two, and only the
 registry manifest the third. A successful promotion publishes its selected release
@@ -12,7 +12,10 @@ ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>
 ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>-linux-<architecture>
 ```
 
-Variants are `official`, `debian` and `ubuntu`; roles are `essential`,
+Variants are `official` and the distribution bases, written in a tag without
+the dash: `debian12`, `ubuntu22.04`, `ubuntu24.04`, `alpine3.23` and
+`alpine3.24`. The `debian` and `ubuntu` tags do not name the OS version; they
+stay available and checked, and receive no new builds. Roles are `essential`,
 `client`, `cephfs`, `rbd-aux`, `rgw` and `all`, and the `official` variant
 also publishes the optional `mgr-modules` role
 ([Roles](ROLES.md#the-mgr-modules-role)). A published release that turns
@@ -35,51 +38,49 @@ The catalogue holds 27 releases:
 - Tentacle: 20.2.0 through 20.2.6. 20.2.4 is the default.
 - Umbrella: 21.2.0 through 21.2.2.
 
-For every release it pins:
+[releases.json](../catalog/releases.json) pins the official `quay.io/ceph/ceph`
+index of every release by digest, with the digest of each native child
+(`amd64`, `arm64`). For a published release it also lists, under `published`,
+the roles each variant has published. It records no digest of a published
+image.
 
-- the official `quay.io/ceph/ceph` index digest and the digest of each native
-  child (`amd64`, `arm64`);
-- for each available distribution, the base image digest, the download.ceph.com suite,
-  the exact Ceph package version and the extra manager packages;
-- the signed APT metadata that establishes those packages: the `Release` file,
-  the per-architecture `Packages` indexes and, for extra Ceph packages, their
-  archive identities;
-- which architectures of each variant have usable inputs and, for every other
-  architecture, the reason (and, where relevant, the evidence) why not.
-
-For a published release it also lists, under `published`, the roles each
-variant has published. The pinned inputs make a build reproducible; they are
-not a way to select a published image, and the catalogue records no digest of
-a published image.
+[bases.json](../catalog/bases.json) lists the Ceph versions of each
+distribution base and the architectures that have packages for them. It is the
+only file to change when a base receives another Ceph version.
 
 `bin/list-releases` prints every catalogued release, default first, with the
 bases it can be built on, and marks the published ones.
 
-## Distribution inputs
+## Distribution bases
 
-Debian images use Bookworm. The Debian packages of Reef and 19.2.0 to 19.2.3 carry the
-`-1~bpo12+1` version suffix; later releases use `-1bookworm`.
+Each base OS version has [one Dockerfile](../distros/README.md) that takes the
+Ceph version as its only input. It installs the current packages of the base's
+repositories, and the build fails unless `ceph --version` reports the requested
+version.
 
-download.ceph.com has no Noble build of Reef or Squid, so both use
-Jammy. Tentacle 20.2.0 and 20.2.3 also use Jammy because their Noble
-repositories are absent; 20.2.1, 20.2.2, 20.2.4, 20.2.5 and 20.2.6 use
-Noble. Umbrella uses Noble.
+- Debian and Ubuntu: a download.ceph.com repository holds exactly one Ceph
+  version, `debian-<version>`, in one suite for each OS version. APT verifies
+  it with Ceph's release key, which the Dockerfile pins by checksum.
+- Alpine: a stable branch holds one version of each Ceph major release. When
+  the branch moves to another patch version, the build of the listed one
+  fails, and `bases.json` has to follow.
 
-The Reef and Squid MGR `volumes` module imports `distutils.util`, which Bookworm
-and Jammy ship separately as `python3-distutils`. Both releases install it
-and retain it in essential and `all`. Tentacle and Umbrella do
-not import it.
+Debian 12 covers every release that has packages for it. Ubuntu 22.04 covers
+Reef, Squid and Tentacle 20.2.0 and 20.2.3, which have no Ubuntu 24.04
+repository. Ubuntu 24.04 covers the other Tentacle releases and Umbrella.
 
-On Reef 18.2.0 through 18.2.2, the available distribution inputs also
-install `python3-bcrypt` explicitly for the unconditional import in
-`mgr_util.py`. The essential package closure carries it into `all`.
+Some MGR modules import Python packages that their own packages do not
+declare: `volumes` of Reef and Squid needs `python3-distutils`, and
+`mgr_util.py` of Reef 18.2.0 through 18.2.2 needs `python3-bcrypt`. The
+Debian 12 and Ubuntu 22.04 sources install both for every release, and
+extraction keeps them in essential and `all`.
 
 Umbrella moved manager modules out of `ceph-mgr-modules-core`. Of the four
 modules that essential requires, `volumes` and `rbd_support` stay in
 modules-core, `mirroring` is in `ceph-mgr-mirroring` and `snap_schedule` is in
 `ceph-mgr-snap-schedule`, in the official RPM image and in the Bookworm and
-Noble repositories alike. The distribution inputs install both split packages
-at the matching Ceph version, and every installed split module package is
+Noble repositories alike. The Debian and Ubuntu sources install the split
+packages that the repository has, and every installed split module package is
 selected into essential alongside the core manager modules, for the official
 input too. Umbrella also separates common OSD files from the classic
 implementation: extraction keeps the installed `ceph-osd` alternatives link
@@ -111,10 +112,10 @@ version, object class and plugin checks still run in full.
 
 ## Unavailable cohorts
 
-Of the 162 release/variant/architecture cohorts, 148 have usable inputs. The
-catalogue records the reason for each of the other 14. Promotion includes
-only available platforms. A variant with no inputs has no role indexes,
-distribution tags or published roles for that release.
+`bin/list-releases` shows what each release can be built on. Promotion includes
+only available platforms. A variant that a release does not have has no role
+indexes, distribution tags or published roles for that release. The following
+packages are missing or unusable upstream:
 
 - Debian 18.2.0 on both architectures: the repository offers only Ubuntu
   suites. Bookworm, Bullseye, Buster and Trixie return 404.
@@ -128,8 +129,7 @@ distribution tags or published roles for that release.
   `libradosstriper1` archive with SHA256 `f9503cf1…`, but canonical and
   cache-bypassed downloads both return 437970 bytes with SHA256 `78d35ff9…`.
   The `Release` signature and the metadata hashes verify; the package bytes do
-  not, and Noble has no repository for this release. The catalogue keeps the
-  full expected and observed identities. No integrity check is disabled to use
+  not, and Noble has no repository for this release. No integrity check is disabled to use
   the mismatching archive.
 
 ## Reef publication
@@ -205,8 +205,8 @@ require it ([Roles](ROLES.md#project-bundle)).
 preflight, `bin/build-source` for a distribution variant, `bin/extract-roles`
 and then `bin/check-role` for each role on the cohort's platform
 (`quick/<role>/check-report.json`). The official variant extracts the
-catalogue's pinned native child; a distribution source is built with the
-catalogue's build arguments. The image requirement (quick) check of every role
+catalogue's pinned native child; a distribution source is built from its
+base's Dockerfile with the Ceph version. The image requirement (quick) check of every role
 is the publication gate.
 
 The [publish roles workflow](../.github/workflows/publish-roles.yml) takes
@@ -218,13 +218,13 @@ starts, and `python3 -m ci.publish stage` and `promote` refuse the same for thei
 required `--release`. Several releases are published by separate runs, which
 an operator can spread over time; nothing starts them as a batch.
 
-Each base of the release (`official`, `debian`, `ubuntu`) that has inputs is
+Each base of the release (`official` and its distribution bases) is
 built, checked, staged, promoted and distributed by its own jobs, so a failed
 base holds back neither the official images nor another base:
 
 - a base is promoted only when each of its available architectures passed the
   requirement check and was staged in the same run and revision, and a cohort
-  the catalogue marks unavailable is neither required nor accepted;
+  that is unavailable is neither required nor accepted;
 - a retry may reuse successful candidates staged in earlier attempts of the
   same workflow run and revision; candidates from other runs, revisions or
   future attempts remain invalid. Promotion records each architecture's staging
@@ -294,8 +294,8 @@ gives each variant, `mgr-modules` included for `official`; the helpers are the
 published ones, with their contract version. `python3 -m ci.distribute map`
 prints every destination of the published releases and helpers. Only role and
 helper indexes are distributed: a distributed index lists the same platform
-images as its canonical tag, so a cohort the catalogue marks unavailable is
-absent there too. The `-linux-<architecture>` platform tags, candidates and
+images as its canonical tag, so an unavailable cohort is absent
+there too. The `-linux-<architecture>` platform tags, candidates and
 other uploads stay in the canonical repository only.
 
 A distribution has one subject: one base of one catalogued release, written

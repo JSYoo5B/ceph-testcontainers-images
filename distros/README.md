@@ -1,8 +1,12 @@
 # Source images
 
 One directory for each base OS version, with the Dockerfile that installs Ceph
-on it. `bin/build-source <base> <release>` builds a source image with the
-package versions of [the catalogue](../catalog/README.md), and
+on it. `bin/build-source <base> <ceph-version>` builds a source image, and
 `bin/extract-roles` makes the role images from it. The official Ceph image
-already is a source image. `alpine-3.24` is an experiment with one fixed
-release and is not published.
+already is a source image.
+
+The Ceph version is the only input of a Dockerfile.
+[bases.json](../catalog/bases.json) lists the versions that each base has. The
+scripts next to the directories run inside the builds: `write-deb-sources.sh`
+and `write-apk-sources.sh` record packages, licenses and source locations, and
+`grow-mirror-stack.py` sets the stack size of Alpine's `cephfs-mirror`.

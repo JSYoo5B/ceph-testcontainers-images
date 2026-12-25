@@ -36,7 +36,7 @@ The essential role carries the offline tools for MON and OSD stores:
   map data, allowing MON-store loss/rebuild tests.
 
 These executables reuse essential's MON, OSD and base package closure. Alpine
-splits the OSD tools into the selected `ceph19-osd-tools` package. The legacy
+splits the OSD tools into the selected `ceph<major>-osd-tools` package. The legacy
 FileStore `ceph-osdomap-tool` is not selected: current Tentacle and Umbrella
 sources omit it, and its old OSD omap database is not the BlueStore store
 that the fixtures create.
@@ -47,7 +47,7 @@ metadata from data-pool objects, and `cephfs-table-tool` for inspecting and
 resetting MDS tables in disposable damage/reconstruction tests. The latter
 two use live RADOS and the appropriate filesystem/MDS state, not an isolated
 MON or OSD store attachment. RPM/deb sources supply them in ceph-common;
-Alpine selects `ceph19-utils` with its dependency closure. The role filter
+Alpine selects `ceph<major>-utils` with its dependency closure. The role filter
 keeps all three out of unrelated roles. The all union includes these
 capabilities without starting any daemon automatically.
 
@@ -56,7 +56,7 @@ stop the store owner before offline access. A quick load/version check
 qualifies image contents, not a repair procedure or a recovered store.
 
 The client retains `ceph-dencoder` when its own package closure provides it
-(supported RPM/deb ceph-common packages). Alpine keeps it in ceph19-utils,
+(supported RPM/deb ceph-common packages). Alpine keeps it in `ceph<major>-utils`,
 selected only for the CephFS recovery tools, so client does not require or
 retain that diagnostic CLI. Optional executables never add another role's
 package closure to client.
@@ -173,8 +173,8 @@ A cluster with MON and OSD on essential and MGR on mgr-modules pulls
 diskprediction_local models (66 MiB) and SciPy/NumPy are the largest parts.
 
 The Debian, Ubuntu and Alpine variants build no mgr-modules image. Their
-module packages would need their own pinned inputs, and the role's bundle is
-defined by the official release.
+sources install only the modules that essential needs, and the role's bundle
+is defined by the official release.
 
 ### Requested capabilities and custom images
 
@@ -294,7 +294,7 @@ bin/check-role mgr-modules ceph-testcontainers:official-19.2.5-mgr-modules \
   --mgr-module dashboard --mgr-module telemetry
 ```
 
-Installed RPM/deb/APK closures are resolved offline from the complete pinned
+Installed RPM/deb/APK closures are resolved offline from the complete
 source runtime. RPM and deb role images carry a package database of their own
 packages only ([Package databases](RUNTIME_CONTROLS.md#package-databases)). Ceph executable placement is explicit even when a distribution
 package bundles several daemons. License files, corresponding-source notices,
