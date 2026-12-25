@@ -41,7 +41,7 @@ jobs:
     steps:
       # A requested check or a publication runs only for the owner, on every
       # attempt: the trusted revision decides before the requested commit is
-      # checked out (docs/CI_ACCESS.md).
+      # checked out (docs/MAINTAINING.md).
       - uses: actions/checkout@v4
         if: github.event_name == 'issue_comment' || github.event_name == 'workflow_dispatch'
         with:

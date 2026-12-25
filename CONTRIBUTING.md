@@ -3,7 +3,7 @@
 Issues and pull requests are welcome. This page says which form to use and
 what a pull request should report. Who may run CI and publication workflows,
 and how checks are requested on a pull request, is in
-[CI and publication access](docs/CI_ACCESS.md).
+[Maintaining](docs/MAINTAINING.md).
 
 ## Issues
 
@@ -43,6 +43,21 @@ gh issue create -R JSYoo5B/ceph-testcontainers-images --type Bug \
 With the REST API, send the type in the `type` field of the create issue
 request.
 
+## Layout
+
+| Directory | Contents |
+| --- | --- |
+| [bin/](bin/README.md) | The commands, one purpose each |
+| [catalog/](catalog/README.md) | The Ceph releases and their pinned inputs |
+| [distros/](distros/README.md) | Source images: a base OS version with Ceph installed |
+| [roles/](roles/README.md) | The role contract and the extraction of role images |
+| [extensions/](extensions/README.md) | Extension images |
+| [check/](check/README.md) | Checks and functional tests of local images |
+| [ci/](ci/README.md) | CI selection and publication |
+| docs/ | The documents that the [README](README.md#documents) lists |
+
+Reports and logs go to the ignored `artifacts/` directory.
+
 ## Tests
 
 The host unit tests need Python 3.9 or later and no Docker. One command runs
@@ -57,7 +72,7 @@ CI runs them by area, each of which has its own `tests/` directory: `catalog`,
 `python3 -m unittest discover -s <area> -t .`.
 
 The commands in [bin/](bin/README.md) build and check images; CI calls the same
-commands ([Steps](docs/CI_ACCESS.md#steps)).
+commands ([Steps](docs/MAINTAINING.md#steps)).
 
 ## Pull requests
 
@@ -68,26 +83,26 @@ The [pull request template](.github/pull_request_template.md) asks for:
 - the affected releases, variants, roles or helpers and platforms;
 - the registry impact: tags that a later publication rewrites or adds, and
   repositories that need provisioning
-  ([Repository provisioning](docs/RELEASES.md#repository-provisioning));
+  ([Preparing the repositories](docs/MAINTAINING.md#preparing-the-repositories-of-a-new-image));
 - the checks that ran and what remains unverified.
 
 For a change that affects role images, keep the quick requirement check
 apart from functional evidence. The quick check is the publication gate
 ([Image requirements](docs/IMAGE_REQUIREMENTS.md)); the functional scenarios
 are optional evidence and never block publication
-([Building, checking and publishing](docs/RELEASES.md#building-checking-and-publishing)).
+([Publishing the roles of a release](docs/MAINTAINING.md#publishing-the-roles-of-a-release)).
 A helper is published only after its quick check and, for netem, capture and
 clock, its functional test on every release that lists the helper in
 [the catalogue](catalog/releases.json)
-([Published helpers](docs/EXTENSIONS.md#published-helpers)). A missing
+([Publishing a helper](docs/MAINTAINING.md#publishing-a-helper)). A missing
 essential tag of such a release can block netem and clock.
 
 A pull request starts no functional test by itself. Ask the repository owner
 to request one that the change needs
-([Requesting checks](docs/CI_ACCESS.md#requesting-checks-on-a-pull-request)).
+([Requesting checks](docs/MAINTAINING.md#requesting-checks-on-a-pull-request)).
 
 A requirement may not be removed from an existing tag
-([Changing a role or helper contract](README.md#changing-a-role-or-helper-contract)).
+([Changing a role or helper contract](docs/MAINTAINING.md#changing-a-role-or-helper-contract)).
 
 A CLI or API author writes the template's headings into the body, for example
 with `gh pr create --body-file`.

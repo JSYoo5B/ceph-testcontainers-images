@@ -6,7 +6,7 @@ The images are the ones ci/cohort.py built or loaded locally. The scenario runs
 with exactly the roles it needs, with the aggregate image and, for the
 scenarios that use the baseline MGR modules, with the MGRs run from
 mgr-modules. It is extra evidence: the requirement check alone decides whether
-an image is acceptable (docs/RELEASES.md).
+an image is acceptable (docs/MAINTAINING.md).
 """
 import argparse
 from pathlib import Path

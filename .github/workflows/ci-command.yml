@@ -3,7 +3,7 @@ name: requested checks
 # Runs the checks that the repository owner names in a /ci comment on a pull
 # request, on its head commit, and reports them as one commit status named
 # after the request. They are extra evidence and never required
-# (docs/CI_ACCESS.md lists the commands).
+# (docs/MAINTAINING.md lists the commands).
 on:
   issue_comment:
     types: [created]
@@ -32,7 +32,7 @@ jobs:
           PULL_NUMBER: ${{ github.event.issue.number }}
         run: gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_NUMBER" > "$RUNNER_TEMP/pull.json"
       # Only the repository owner's command, started or retried by the owner,
-      # is accepted (docs/CI_ACCESS.md).
+      # is accepted (docs/MAINTAINING.md).
       - name: Authorize the command and freeze the head
         id: select
         run: >-
