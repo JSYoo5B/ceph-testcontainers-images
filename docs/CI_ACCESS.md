@@ -17,17 +17,17 @@ repository, which reproduce them on any Docker host:
 
 | Step | Command | Starts by itself on |
 | --- | --- | --- |
-| Host unit tests of one area | `make checker-test`, `roles-test`, `extension-test` or `publication-test` | A change of that area |
-| Helper build and requirement check, per architecture | `make <helper>-image`, then `python3 image/extension_test.py <helper> check --image <image>` | A change of that helper, or of an input shared by all helpers |
-| One helper functional test on one release | `python3 image/extension_test.py <helper> <test> --release <release> --image <image>` | Never |
-| Role build and requirement check of one release, base and architecture | `python3 image/ci.py --release <release> --variant <base> --architecture <architecture> --output <directory>` | A change of that base's build, or of an input shared by all role builds, on the default release |
-| One role scenario on the images of that build | `python3 image/scenario.py <scenario> --release <release> --variant <base>` | Never |
+| Host unit tests of one area | `python3 -m unittest discover -s <area> -t .`, with the area `catalog`, `check`, `ci`, `distros` or `roles` | A change of that area |
+| Helper build and requirement check, per architecture | `bin/build-extension <helper>`, then `bin/check-extension <helper> <image>` | A change of that helper, or of an input shared by all helpers |
+| One helper functional test on one release | `bin/test-extension <helper> <test> <image> --release <release>` | Never |
+| Role build and requirement check of one release, base and architecture | `python3 -m ci.cohort --release <release> --variant <base> --architecture <architecture> --output <directory>`, which runs `bin/build-source` for a distribution, `bin/extract-roles` and `bin/check-role` for each role | A change of that base's build, or of an input shared by all role builds, on the default release, or on the newest release of a base that the default release does not use |
+| One role scenario on the images of that build | `python3 -m ci.scenario <scenario> --release <release> --variant <base>`, which runs `bin/test-roles` with the images that the scenario needs | Never |
 
 [pull-request.yml](../.github/workflows/pull-request.yml) runs the steps that
 start by themselves, on every pull request and after a merge.
-[image/ci_plan.py](../image/ci_plan.py) selects them from the changed paths
+[ci/steps.py](../ci/steps.py) selects them from the changed paths
 with one table of path patterns: documentation starts nothing, and catalogue
-data starts unit tests only. `python3 image/ci_plan.py changed --base
+data starts unit tests only. `python3 -m ci.steps changed --base
 origin/main` prints the selection for a local change. Everything else runs on
 [request](#requesting-checks-on-a-pull-request) or as part of a publication.
 
@@ -50,7 +50,7 @@ write permission and no publication secret, so it may run unattended.
 
 GitHub records the user who started a run as `github.actor` and the user who
 started the current attempt, a re-run included, as `github.triggering_actor`.
-[image/authorize.py](../image/authorize.py) requires both to be the repository
+[ci/authorize.py](../ci/authorize.py) requires both to be the repository
 owner. A publication also requires the default branch and an event other than
 `pull_request`.
 
@@ -65,10 +65,10 @@ owner. A publication also requires the default branch and an event other than
   any build, login, stage, promotion or distribution step.
 - A helper's build and test jobs have a read-only token, also in a
   publication. They keep the tested image and every report as artifacts. The
-  stage job loads that image, and `image/publish.py stage-extension` refuses
+  stage job loads that image, and `python3 -m ci.publish stage-extension` refuses
   it unless the reports together pass the helper's gate and its identity and
   platform match them, before uploading it.
-- [image/ci_command.py](../image/ci_command.py) accepts a `/ci` command only
+- [ci/request.py](../ci/request.py) accepts a `/ci` command only
   when the owner wrote it and the owner started the attempt, and freezes the
   pull request's head commit. Each job checks the attempt again with the
   trusted revision before it checks out that commit.
@@ -81,8 +81,8 @@ owner. A publication also requires the default branch and an event other than
   GHCR writes use the job's `GITHUB_TOKEN`. Only registry writers and
   their workflow callers request `packages: write`.
 
-The unit tests in [image/publication/tests/test_authorize.py](../image/publication/tests/test_authorize.py)
-and [image/publication/tests/test_production_workflows.py](../image/publication/tests/test_production_workflows.py)
+The unit tests in [ci/tests/test_authorize.py](../ci/tests/test_authorize.py)
+and [ci/tests/test_production_workflows.py](../ci/tests/test_production_workflows.py)
 run the authorization as a dry run for the owner, a non-owner, retries by
 either and refs other than the default branch. The tests enumerate all jobs and
 workflow calls with `packages: write`. They check owner and default-branch
@@ -139,7 +139,7 @@ architectures. For example:
 
 A request runs what it names and the builds that this needs, nothing else. An
 unknown name, or a release that the named check does not have, is refused and
-the run's log lists the valid choices. `python3 image/ci_plan.py request "/ci
+the run's log lists the valid choices. `python3 -m ci.steps request "/ci
 run ..."` prints the same plan or refusal locally.
 
 The commit status, named after the request, links the run. It covers the pull

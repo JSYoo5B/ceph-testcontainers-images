@@ -1,10 +1,10 @@
 # Releases
 
-[The release catalogue](../image/releases.json) defines the inputs for
+[The release catalogue](../catalog/releases.json) defines the inputs for
 building each release and records which releases and roles are published.
 Being catalogued, being marked published and having a pullable registry tag
-are separate facts: `releases.py list` gives the first, `releases.py published`
-the second, and only the registry manifest the third. A successful promotion publishes its selected release
+are separate facts: `bin/list-releases` shows the first two, and only the
+registry manifest the third. A successful promotion publishes its selected release
 under these tags:
 
 ```text
@@ -52,15 +52,8 @@ variant has published. The pinned inputs make a build reproducible; they are
 not a way to select a published image, and the catalogue records no digest of
 a published image.
 
-`python3 image/releases.py` prints what other tools need: `list` (every
-catalogued release, default first), `published` (the releases that the
-catalogue marks published, default first),
-`official <release> [<architecture>]` (the index or its pinned native child),
-`build-args <release> <distribution>`, `role <release> <variant> <role>` (the
-tag of a published role), `plan --releases all|<list>` (the native matrix
-of available cohorts, for read-only checks) and `plan --release <release>`
-(the same for exactly one catalogued patch version, as a publishing run
-requires).
+`bin/list-releases` prints every catalogued release, default first, with the
+bases it can be built on, and marks the published ones.
 
 ## Distribution inputs
 
@@ -96,12 +89,11 @@ is unchanged.
 Some official images omit Ceph's `COPYING` although their RPM metadata names
 it. Ubuntu 18.2.0 also lacks both that file and the ceph-common copyright
 file. For these inputs listed in
-[image/roles/ceph-licenses.json](../image/roles/ceph-licenses.json), role
-role extraction restores only the vendored upstream text pinned to the exact
+[roles/ceph-licenses.json](../roles/ceph-licenses.json), role
+extraction restores only the vendored upstream text pinned to the exact
 observed Ceph build commit and SHA256. Existing license files are preserved,
 every affected role records the addition in `license-supplement.json`, no Ceph
-executable is changed and the assembly stays offline. The 17.2.8 record is for local extraction with
-`--restore-ceph-license 17.2.8` only. It adds no release to the catalogue.
+executable is changed and the assembly stays offline. The 17.2.8 record is for local extraction only. It adds no release to the catalogue.
 On both architectures, official Reef 18.2.0, 18.2.1, 18.2.2 and 18.2.4 use the
 same supplement. Reef 18.2.5 through 18.2.7 use a revised text.
 The official amd64 and arm64 images for 18.2.8, 19.2.8, 20.2.6 and 21.2.2 already
@@ -179,7 +171,7 @@ functional results are supplementary and do not affect publication.
 
 Umbrella's official `amd64` image is built on Rocky Linux 10, whose executables
 require an x86-64-v3 CPU. The catalogue records this as the cohort's
-`cpu_baseline`. Before building such a cohort, [image/ci.py](../image/ci.py)
+`cpu_baseline`. Before building such a cohort, [ci/cohort.py](../ci/cohort.py)
 reads the CPU levels from the glibc loader. A host without the level is
 reported as `environment_ineligible` (exit status 3, recorded in
 `preflight.json`), which is distinct from a build or check failure.
@@ -208,21 +200,21 @@ require it ([Roles](ROLES.md#project-bundle)).
 
 ## Building, checking and publishing
 
-`make role-images VARIANT=<variant> CEPH_RELEASE=<release> PLATFORM=linux/<architecture>`
-builds the roles of one cohort. The official variant extracts the catalogue's
-pinned native child (`OFFICIAL_SOURCE`); the distribution variants build their
-source runtime with the catalogue's build arguments. `python3 image/ci.py
---release <release> --variant <variant> --architecture <architecture> --output
-<directory>` runs the cohort preflight, the build and the image requirement
-(quick) check of every role on the cohort's platform
-(`quick/check-report.json`). That check is the publication gate.
+`python3 -m ci.cohort --release <release> --variant <variant> --architecture
+<architecture> --output <directory>` prepares one cohort. It runs the cohort
+preflight, `bin/build-source` for a distribution variant, `bin/extract-roles`
+and then `bin/check-role` for each role on the cohort's platform
+(`quick/<role>/check-report.json`). The official variant extracts the
+catalogue's pinned native child; a distribution source is built with the
+catalogue's build arguments. The image requirement (quick) check of every role
+is the publication gate.
 
 The [publish roles workflow](../.github/workflows/publish-roles.yml) takes
 `release`, exactly one catalogued patch version with no default. Only the
 repository owner may start or retry it, from the default branch
 ([CI and publication access](CI_ACCESS.md)). Its first job refuses `all`, a
 list, a pattern, an empty value and an uncatalogued version before any build
-starts, and `image/publish.py stage` and `promote` refuse the same for their
+starts, and `python3 -m ci.publish stage` and `promote` refuse the same for their
 required `--release`. Several releases are published by separate runs, which
 an operator can spread over time; nothing starts them as a batch.
 
@@ -249,8 +241,8 @@ gh workflow run publish-roles.yml -R JSYoo5B/ceph-testcontainers-images --ref ma
 
 Each base's `promotion-<base>` artifact holds its receipt, `promotion.json`.
 
-The functional scenarios are no part of a publication. `python3
-image/scenario.py <scenario>` runs one on a built cohort, and the repository
+The functional scenarios are no part of a publication. `python3 -m
+ci.scenario <scenario>` runs one on a built cohort, and the repository
 owner requests it on a pull request with `/ci run scenario <scenario>`
 ([Requesting checks](CI_ACCESS.md#requesting-checks-on-a-pull-request)). The
 result is extra evidence: a published version later found broken is rebuilt and
@@ -268,9 +260,7 @@ release that lists it. A newly published release starts without a helper: run
 pull request that adds the helper to `supported`, and merge it once they
 passed. The official and essential images of 18.2.0, 18.2.1 and 18.2.2 lack
 [`GLIBC_2.34`](EXTENSIONS.md#clock-helper-contract-1) and list clock as
-unsupported. `python3 image/releases.py helper-releases <helper>` prints the
-releases that a helper supports.
-
+unsupported.
 The weekly
 [published image health workflow](../.github/workflows/published-health.yml)
 checks that every published role tag still resolves and lists exactly its
@@ -301,7 +291,7 @@ For example `official-20.2.4-essential` becomes
 `ceph-testcontainers-essential:official-20.2.4` and `extension-netem-v1`
 becomes `ceph-testcontainers-netem:v1`. The roles are those the catalogue
 gives each variant, `mgr-modules` included for `official`; the helpers are the
-published ones, with their contract version. `python3 image/distribute.py map`
+published ones, with their contract version. `python3 -m ci.distribute map`
 prints every destination of the published releases and helpers. Only role and
 helper indexes are distributed: a distributed index lists the same platform
 images as its canonical tag, so a cohort the catalogue marks unavailable is
@@ -309,7 +299,7 @@ absent there too. The `-linux-<architecture>` platform tags, candidates and
 other uploads stay in the canonical repository only.
 
 A distribution has one subject: one base of one catalogued release, written
-`<base>-<release>`, or one published helper. `python3 image/distribute.py distribute --promotions <artifact>
+`<base>-<release>`, or one published helper. `python3 -m ci.distribute distribute --promotions <artifact>
 --subject <base>-<release>|<helper> --source-run <run ID> --output distribution.json`
 first refuses any other subject (`all`, a list, a pattern, an empty value) and
 a run that is not a run ID, then selects the subject's receipt from the
@@ -404,7 +394,7 @@ verified destinations are reused. The results of other bases and releases are
 separate artifacts and are not changed.
 
 The weekly [published image health workflow](../.github/workflows/published-health.yml)
-also runs `python3 image/distribute.py health`: every distributed tag of the
+also runs `python3 -m ci.distribute health`: every distributed tag of the
 published releases and helpers must be anonymously readable as exactly the
 index its canonical tag names, with every platform image present. A
 republication whose distribution failed is reported there until a

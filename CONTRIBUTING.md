@@ -43,6 +43,22 @@ gh issue create -R JSYoo5B/ceph-testcontainers-images --type Bug \
 With the REST API, send the type in the `type` field of the create issue
 request.
 
+## Tests
+
+The host unit tests need Python 3.9 or later and no Docker. One command runs
+them all:
+
+```sh
+python3 -m unittest discover
+```
+
+CI runs them by area, each of which has its own `tests/` directory: `catalog`,
+`check`, `ci`, `distros` and `roles`. One area runs with
+`python3 -m unittest discover -s <area> -t .`.
+
+The commands in [bin/](bin/README.md) build and check images; CI calls the same
+commands ([Steps](docs/CI_ACCESS.md#steps)).
+
 ## Pull requests
 
 The [pull request template](.github/pull_request_template.md) asks for:
@@ -62,7 +78,7 @@ are optional evidence and never block publication
 ([Building, checking and publishing](docs/RELEASES.md#building-checking-and-publishing)).
 A helper is published only after its quick check and, for netem, capture and
 clock, its functional test on every release that lists the helper in
-[the catalogue](image/releases.json)
+[the catalogue](catalog/releases.json)
 ([Published helpers](docs/EXTENSIONS.md#published-helpers)). A missing
 essential tag of such a release can block netem and clock.
 

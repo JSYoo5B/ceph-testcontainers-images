@@ -1,6 +1,6 @@
 # Test Scenarios
 
-[image/check.py](../image/check.py) validates local Ceph images against the
+`bin/check-role` and `bin/test-roles` validate local Ceph images against the
 [Image Requirements](IMAGE_REQUIREMENTS.md). Any builder or distribution
 can be used; the checker requires executable capabilities, not package
 names, build manifests or fixed library directories.
@@ -13,14 +13,21 @@ the checker: it never builds or pulls them. No host Ceph SDK/cgo, kernel RBD
 mapping, mounts or privileged containers are required.
 
 ```sh
-# Quick: inspect one image's runtime requirements.
-python3 image/check.py --image all=my-company/ceph:dev
+# The requirement (quick) check of one role image.
+bin/check-role all my-company/ceph:dev
 
-# Full: quick prerequisites followed by every functional scenario.
-python3 image/check.py --image all=my-company/ceph:dev --full
+# One functional scenario, after the quick check of its images. An image
+# without a role is the all image.
+bin/test-roles rbd my-company/ceph:dev
+bin/test-roles rbd essential=my-company/ceph:essential client=my-company/ceph:client
+```
 
-# Validate mixed roles and all independently in the same run.
-python3 image/check.py \
+Both run [check/role_check.py](../check/role_check.py), which offers more
+selections for work on the scenarios. From the repository root:
+
+```sh
+# Every functional scenario, with mixed roles and all validated independently.
+python3 -m check.role_check \
   --image essential=my-company/ceph:essential --image client=my-company/ceph:client \
   --image cephfs=my-company/ceph:cephfs --image rbd-aux=my-company/ceph:rbd-aux \
   --image rgw=my-company/ceph:rgw \
@@ -46,7 +53,7 @@ images when checking a different architecture.
 To select the encrypted RBD, object-class and striped I/O scenarios:
 
 ```sh
-python3 image/check.py \
+python3 -m check.role_check \
   --image essential=my-company/ceph:essential --image client=my-company/ceph:client \
   --image cephfs=my-company/ceph:cephfs --image rbd-aux=my-company/ceph:rbd-aux \
   --image rgw=my-company/ceph:rgw \
@@ -58,15 +65,12 @@ To check a replacement MGR image for the modules a test needs, and run the
 MGR-dependent scenarios with every MGR started from it:
 
 ```sh
-python3 image/check.py \
+python3 -m check.role_check \
   --image essential=my-company/ceph:essential --image client=my-company/ceph:client \
   --image cephfs=my-company/ceph:cephfs --image mgr-modules=my-company/ceph:mgr \
   --mgr-module dashboard --mgr-module my_module \
   --full --topology mgr-modules --scenario cluster-lifecycle --scenario cephfs
 ```
-
-`image/functional/run.py` offers the same scenario selection and uses the
-same prerequisites, immutable identities and report format.
 
 ## Quick checks
 

@@ -10,7 +10,7 @@ must work with that image unmodified.
 
 Opt-in extension features, which a caller selects explicitly, may use an additional extension image with tools that the official image does not ship. They never change these requirements; see [Extension Images](EXTENSIONS.md).
 
-Other images are used when the official image is too large for the tests at hand, or when tests must run against a custom Ceph build. This document defines what such an image must provide. Any image that meets these requirements can replace the official image, and [image/check.py](../image/check.py) verifies a given image against them.
+Other images are used when the official image is too large for the tests at hand, or when tests must run against a custom Ceph build. This document defines what such an image must provide. Any image that meets these requirements can replace the official image, and `bin/check-role` verifies a given image against them.
 
 The requirements include every component that tests depend on and exclude components that only operations need. The official image also ships, for example:
 
@@ -205,8 +205,8 @@ role baseline or extension publication gate.
 
 ## Validation
 
-[image/check.py](../image/check.py) verifies these requirements for any local
-image. Quick checks verify required executable, library and class presence
+`bin/check-role` verifies these requirements for any local
+image, and `bin/test-roles` runs a functional scenario. Quick checks verify required executable, library and class presence
 and loading. Functional checks exercise real cluster operations. Missing
 requirements fail validation; file presence or a successful `--version`
 does not establish functional compatibility.

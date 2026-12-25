@@ -29,35 +29,18 @@ Cluster setup always belongs to the testcontainers module, which supplies config
 
 ## Layout
 
-```text
-docs/ROLES.md                Role capabilities and validation
-docs/CI_ACCESS.md            CI steps, commands and permissions
-docs/IMAGE_REQUIREMENTS.md   Runtime requirements by role
-docs/TEST_SCENARIOS.md       Checker usage and test pass criteria
-docs/ROLE_IMAGES.md          Role images extracted from the official image
-docs/RELEASES.md             Catalogued releases, their inputs and publication
-docs/EXTENSIONS.md           Opt-in extension images and their contracts
-docs/RUNTIME_CONTROLS.md     Image contents, package scanning and runtime controls
-image/check.py               Checker for any local image
-image/check-runtime.sh       Quick check probe, run inside each image
-image/extension_check.py     Checker for opt-in extension images
-image/extension_test.py      One helper test on one release
-image/capture_experiment*.py Capture file-size-limit experiment supervisor
-image/mgr_modules.py         MGR import and load checks
-image/extensions/            Extension images and their probes
-image/publish.py             Publish CI-tested images and promote release tags
-image/distribute.py          Copy promoted indexes to the role and helper repositories
-image/releases.json          Catalogued releases and their pinned inputs
-image/releases.py            Catalogue loader and release commands
-image/ci.py                  Build and check one native release cohort
-image/scenario.py            Run one functional scenario on a built cohort
-image/ci_plan.py             Select the CI steps of a change, a request or a publication
-image/functional/            Functional scenarios used by the full check
-image/roles/                 Role image extraction from the official image
-image/debian/, image/ubuntu/  Role images from distribution packages
-```
+| Directory | Contents |
+| --- | --- |
+| [bin/](bin/README.md) | The commands, one purpose each |
+| [catalog/](catalog/README.md) | The Ceph releases and their pinned inputs |
+| [distros/](distros/README.md) | Source images: a base OS version with Ceph installed |
+| [roles/](roles/README.md) | The role contract and the extraction of role images from a source image |
+| [extensions/](extensions/README.md) | Extension helper images |
+| [check/](check/README.md) | Checks and functional tests of local images |
+| [ci/](ci/README.md) | CI selection and publication |
+| [docs/](docs/README.md) | Requirements, contracts and maintenance |
 
-Unit tests live in `tests/` next to each tool. Reports and logs go to the ignored `artifacts/` directory.
+Unit tests live in the `tests/` directory of each area. Reports and logs go to the ignored `artifacts/` directory.
 
 ## Role images
 
@@ -68,8 +51,8 @@ processes and RGW administration stay with their feature role. The optional
 mgr-modules role carries the MGR with essential's baseline modules and every
 MGR module of the official release; MON and OSD stay on essential.
 
-Build with `make role-images VARIANT=official` (or debian, ubuntu, alpine).
-`image/check.py` and `image/publish.py` use this contract directly.
+`bin/extract-roles` builds them, and `bin/check-role` checks an image against
+the same [contract](roles/contract.py).
 
 ## Checking an image
 
@@ -82,58 +65,51 @@ Functional scenarios provide additional evidence and do not block publication.
 
 | Level | Verifies |
 | --- | --- |
-| [Quick](docs/TEST_SCENARIOS.md#quick-checks) (default) | Required executables, libraries and classes exist and load |
-| [Full](docs/TEST_SCENARIOS.md#functional-scenarios) (`--full`) | The quick check, then every functional scenario on real clusters, including multi-cluster replication |
+| [Requirement check](docs/TEST_SCENARIOS.md#quick-checks) (`bin/check-role`) | Required executables, libraries and classes exist and load |
+| [Functional scenario](docs/TEST_SCENARIOS.md#functional-scenarios) (`bin/test-roles`) | The requirement check, then one scenario on real clusters, including multi-cluster replication |
 
 ```sh
-python3 image/check.py --image all=my-company/ceph:dev
-python3 image/check.py --image all=my-company/ceph:dev --full
+bin/check-role all my-company/ceph:dev
+bin/check-role essential my-company/ceph-essential:dev
 
-python3 image/check.py \
-  --image essential=my-company/ceph-essential:dev \
-  --image client=my-company/ceph-client:dev \
-  --image cephfs=my-company/ceph-cephfs:dev \
-  --image rbd-aux=my-company/ceph-rbd-aux:dev \
-  --image rgw=my-company/ceph-rgw:dev \
-  --full
+bin/test-roles rbd my-company/ceph:dev
+bin/test-roles rbd essential=my-company/ceph-essential:dev client=my-company/ceph-client:dev
 ```
-
-`make official-check` also uses `--full`, with the locally prepared upstream official image.
 
 ## Role images from the official image
 
 ```sh
-make role-images        # extract, smoke test and quick check
-make role-images-full   # extract, smoke test and full check
+bin/extract-roles quay.io/ceph/ceph:v20.2.4
 ```
 
-The output is `ceph-testcontainers:official-<release>-<role>` for the five roles, `all` and `mgr-modules`. See [Role Images](docs/ROLE_IMAGES.md).
+The output is `ceph-testcontainers:official-<release>-<role>` for the five roles, `all` and `mgr-modules`. The extraction ends with a smoke test of each image; `bin/check-role` checks its requirements. See [Role Images](docs/ROLE_IMAGES.md).
 
 ## Images from distribution packages
 
-[image/debian](image/debian/Dockerfile) (bookworm-slim) and [image/ubuntu](image/ubuntu/Dockerfile) provide source runtimes for the same five roles and aggregate by installing only the needed packages from Ceph's own Debian and Ubuntu repositories at download.ceph.com. They are built with `make debian-images` and `make ubuntu-images`, which take `CEPH_RELEASE` (default `20.2.4`), and tagged `<distribution>-<release>-<role>`. The arm64 Ubuntu images set `TCMALLOC_STACKTRACE_METHOD=generic_fp`, because Ceph's Noble daemons crash with SIGILL in the default tcmalloc stack unwinder on some ARM64 hosts; on amd64 the same setting makes them crash, so it is not set there. Like the extracted images, each one records its packages, licenses and source pointers under `/usr/share/ceph-testcontainers/`.
+A distribution [source image](distros/README.md) holds the packages that the same five roles and the aggregate need, from Ceph's own Debian and Ubuntu repositories at download.ceph.com. `bin/list-releases` shows the bases of each release.
+
+```sh
+bin/build-source ubuntu-24.04 20.2.6
+bin/extract-roles ceph-source:ubuntu24.04-20.2.6
+```
+
+The role images are named `ceph-testcontainers:<base>-<release>-<role>`, here `ubuntu24.04-20.2.6-essential`; `--output-name` changes that. The arm64 Ubuntu images set `TCMALLOC_STACKTRACE_METHOD=generic_fp`, because Ceph's Noble daemons crash with SIGILL in the default tcmalloc stack unwinder on some ARM64 hosts; on amd64 the same setting makes them crash, so it is not set there. Like the extracted images, each one records its packages, licenses and source pointers under `/usr/share/ceph-testcontainers/`.
 
 ### Experimental Alpine stable Squid
 
-`image/alpine/` builds the five roles from Alpine **3.24.2** and its stable
-`v3.24/main` and `v3.24/community` repositories. The base digest and Ceph APK
+[distros/alpine-3.24](distros/alpine-3.24/Dockerfile) installs Ceph from Alpine **3.24.2** and its stable
+`v3.24/main` and `v3.24/community` repositories, for the same five roles. The base digest and Ceph APK
 version **19.2.4-r1** are pinned in its Dockerfile. No edge or testing repository
 is used. This is a separate **19.2.4** experiment: it is not part of
-the release catalogue or the publication workflow. `CEPH_RELEASE` selects a
-catalogued release for the other variants.
+the release catalogue or the publication workflow.
 
 ```sh
-make alpine-images PLATFORM=linux/amd64
-python3 image/check.py --platform linux/amd64 --full \
-  --image essential=ceph-testcontainers:alpine-19.2.4-essential \
-  --image client=ceph-testcontainers:alpine-19.2.4-client \
-  --image cephfs=ceph-testcontainers:alpine-19.2.4-cephfs \
-  --image rbd-aux=ceph-testcontainers:alpine-19.2.4-rbd-aux \
-  --image rgw=ceph-testcontainers:alpine-19.2.4-rgw \
-  --image all=ceph-testcontainers:alpine-19.2.4-all
+bin/build-source alpine-3.24 19.2.4
+bin/extract-roles ceph-source:alpine3.24-19.2.4
+bin/check-role all ceph-testcontainers:alpine3.24-19.2.4-all
 ```
 
-Use `PLATFORM=linux/arm64` to build on a native ARM64 Docker host. Build success
+Build on a native Docker host of the architecture. Build success
 alone does not establish runtime compatibility; run the checker on that host.
 
 The installed source runtime sets
@@ -157,8 +133,9 @@ SPDX license expressions, source origins and aports commits are recorded under
 Some module features need tools that the official image does not ship, such as `tc` for kernel packet delay. They are opt-in: the caller selects an extension image for that feature, and baseline features never need one. [Extension Images](docs/EXTENSIONS.md) defines each extension's contract and how to check an image against it.
 
 ```sh
-make netem-image   # build the netem helper
-make netem-check    # check it, including a delay inside an official-image container
+bin/build-extension netem
+bin/check-extension netem ceph-testcontainers:extension-netem
+bin/test-extension netem delay ceph-testcontainers:extension-netem   # a delay inside a container of the official image
 ```
 
 Five helpers are published for `linux/amd64` and `linux/arm64`:
@@ -177,13 +154,9 @@ Each helper has its own publication chain. Netem and clock depend on published e
 
 ### Selecting images by tag
 
-List published releases, then print a tag with `role <release> <variant> <role>`.
-This example selects the reduced `essential` role extracted from the official image.
-
-```sh
-python3 image/releases.py published
-python3 image/releases.py role 20.2.4 official essential
-```
+`bin/list-releases` marks the published releases. A tag names the variant, the
+release and the role: `official-20.2.4-essential` is the reduced `essential`
+role extracted from the official image.
 
 | Variant | Source |
 | --- | --- |
@@ -194,8 +167,7 @@ python3 image/releases.py role 20.2.4 official essential
 The Alpine 19.2.4 experiment remains separate from the release catalogue and
 its publication matrix. See [Alpine](#experimental-alpine-stable-squid).
 
-Run `python3 image/releases.py list` for all buildable releases.
-See the [release catalogue](image/releases.json) for pinned inputs and
+See the [release catalogue](catalog/releases.json) for pinned inputs and
 [Releases](docs/RELEASES.md) for unavailable cohorts and known defects.
 A release outside the published set can still have a tag in the registry.
 To check one tag, inspect its manifest with
@@ -241,7 +213,7 @@ What a republication under an existing tag may change:
   old tag keeps what it had. For a helper, the new tag is the next contract
   version.
 
-The pinned build inputs in [the catalogue](image/releases.json) and the
+The pinned build inputs in [the catalogue](catalog/releases.json) and the
 Dockerfiles (the official source image, its native children and the
 distribution base images) make a build reproducible. They are not a way for
 consumers to select an image. Digests that one publishing run computes (the
@@ -293,10 +265,7 @@ needs no change in this repository for either to cover it.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists the issue forms and what a pull request reports; [CI and publication access](docs/CI_ACCESS.md) says who may run each workflow.
 
-`make check` runs every host unit test: `make checker-test` for the checkers,
-the catalogue and the functional harness, `make roles-test` for the role
-extraction, `make extension-test` for the helpers and `make publication-test`
-for the workflows and the publisher. None needs Docker.
+`python3 -m unittest discover` runs every host unit test ([Tests](CONTRIBUTING.md#tests)). None needs Docker.
 
 ### Changing a role or helper contract
 
@@ -311,4 +280,4 @@ a removal under the same tag (see [Selecting images by tag](#selecting-images-by
 
 The code and documents in this repository are licensed under the [MIT License](LICENSE).
 
-The checkers and the functional scenarios run Ceph only inside containers and include no Ceph code. The extension helpers contain no Ceph component; their packages keep their licenses as described in [Extension Images](docs/EXTENSIONS.md). Role images built with this repository are different: they contain Ceph and distribution packages, each under its own license (Ceph is mostly LGPL-2.1 or LGPL-3, see its [COPYING](https://github.com/ceph/ceph/blob/v20.2.4/COPYING)). Images built by `image/roles/`, `image/debian/` and `image/ubuntu/` keep their license files and carry `/usr/share/ceph-testcontainers/SOURCES.txt` with `source-packages.txt`, which name the source package of every installed package and where it is published. Whoever distributes such images must meet those licenses, including making the corresponding source available where required.
+The checkers and the functional scenarios run Ceph only inside containers and include no Ceph code. The extension helpers contain no Ceph component; their packages keep their licenses as described in [Extension Images](docs/EXTENSIONS.md). Role images built with this repository are different: they contain Ceph and distribution packages, each under its own license (Ceph is mostly LGPL-2.1 or LGPL-3, see its [COPYING](https://github.com/ceph/ceph/blob/v20.2.4/COPYING)). The role images and the source images of `distros/` keep their license files and carry `/usr/share/ceph-testcontainers/SOURCES.txt` with `source-packages.txt`, which name the source package of every installed package and where it is published. Whoever distributes such images must meet those licenses, including making the corresponding source available where required.

@@ -4,13 +4,15 @@ See [Roles](ROLES.md) for the runtime capability boundaries and existing test
 mapping, [Image Requirements](IMAGE_REQUIREMENTS.md) for common requirements,
 and the [README](../README.md#role-images) for build and review CI commands.
 
-`make role-images VARIANT=official` extracts the pinned installed runtime into
-shared layers. `CEPH_RELEASE` selects any catalogued release
-([Releases](RELEASES.md)); the official variant extracts that release's pinned
-native child for `PLATFORM`. Debian, Ubuntu and experimental Alpine use the same assembler
-with their package backend. The official variant also extracts the optional
+`bin/extract-roles <source-image>` extracts the installed runtime of a source
+image into shared layers. The source image is an official Ceph image, an image
+of `bin/build-source` or any other image with Ceph installed from rpm, deb or
+apk packages; the extraction reads the package format, the base and the Ceph
+version from the image itself. An official source also extracts the optional
 mgr-modules image: ceph-mgr with every MGR module that the release ships and
-their dependency closure ([Roles](ROLES.md#the-mgr-modules-role)). `make role-images-full` adds complete functional
-checks. Publication is gated by the image requirement (quick) check; the
+their dependency closure ([Roles](ROLES.md#the-mgr-modules-role)). `bin/check-role` checks the
+requirements of a role image and `bin/test-roles` runs a functional scenario. CI
+extracts each catalogued release from its pinned native child
+([Releases](RELEASES.md)). Publication is gated by the image requirement (quick) check; the
 functional scenarios run on request and never block it
 ([Releases](RELEASES.md#building-checking-and-publishing)). Images contain runtime tools; consumers supply bootstrap and lifecycle.
