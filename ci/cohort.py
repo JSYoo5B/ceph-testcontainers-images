@@ -84,6 +84,18 @@ def check_command(role, image, architecture, output, modules=()):
             *(word for module in modules for word in ('--mgr-module', module))]
 
 
+def other_releases(output, release):
+    """The checked roles whose Ceph version is not the cohort's. Each check
+    sees one image, so only the reports together show a mixed cohort."""
+    found = {}
+    for path in sorted((output/'quick').glob('*/check-report.json')):
+        for role, image in json.loads(path.read_text())['images'].items():
+            versions = {version['release'] for version in image.get('versions', {}).values()} - {release}
+            if versions:
+                found[role] = sorted(versions)
+    return found
+
+
 def main(argv=None, probe=loader_levels, execute=subprocess.run):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', choices=tuple(releases.RELEASES), required=True)
@@ -122,6 +134,10 @@ def main(argv=None, probe=loader_levels, execute=subprocess.run):
             failed.append(role)
     if failed:
         print('Image requirements failed for: ' + ', '.join(failed), file=sys.stderr)
+    mixed = other_releases(args.output, args.release)
+    for role, versions in mixed.items():
+        print(f'The {role} image has Ceph {", ".join(versions)}, not {args.release}', file=sys.stderr)
+    if failed or mixed:
         return 1
     if args.save:
         execute(['docker', 'save', '--output', str(args.save), *image_tags(args.release, args.variant).values()], check=True)

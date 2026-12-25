@@ -1,3 +1,5 @@
+import io
+import contextlib
 import json
 from pathlib import Path
 import tempfile
@@ -60,7 +62,7 @@ class CommandTests(unittest.TestCase):
 
 
 class CohortBuildTests(unittest.TestCase):
-    def run_cohort(self, *options, raising=(), no_plan=False, variant='official', code=0):
+    def run_cohort(self, *options, raising=(), no_plan=False, variant='official', code=0, versions={}):
         calls=[]
         def execute(command, check):
             self.assertTrue(check)
@@ -68,6 +70,11 @@ class CohortBuildTests(unittest.TestCase):
             name=calls[-1][0]
             if name in raising or name=='check-role' and command[1] in raising:
                 raise cohort.subprocess.CalledProcessError(1, command)
+            if name=='check-role':
+                report=Path(command[command.index('--output-dir')+1])
+                report.mkdir(parents=True)
+                (report/'check-report.json').write_text(json.dumps({'images':{command[1]:{
+                    'versions':{'ceph':{'release':versions.get(command[1],'20.2.4')}}}}}))
             if name=='extract-roles' and not no_plan:
                 build=Path(command[command.index('--output-dir')+1])
                 build.mkdir(parents=True)
@@ -108,6 +115,14 @@ class CohortBuildTests(unittest.TestCase):
         calls=self.run_cohort('--save','images.tar',raising=('client',),code=1)
         self.assertEqual([command[1] for command in calls if command[0]=='check-role'],list(cohort.releases.roles('official')))
         self.assertNotIn('docker',[command[0] for command in calls])
+
+    def test_a_role_with_another_release_fails_the_cohort_without_saving(self):
+        errors=io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            calls=self.run_cohort('--save','images.tar',versions={'rgw':'20.2.3'},code=1)
+        self.assertEqual([command[1] for command in calls if command[0]=='check-role'],list(cohort.releases.roles('official')))
+        self.assertNotIn('docker',[command[0] for command in calls])
+        self.assertIn('The rgw image has Ceph 20.2.3, not 20.2.4',errors.getvalue())
 
     def test_a_build_without_the_mgr_inventory_fails(self):
         with self.assertRaises(FileNotFoundError):
