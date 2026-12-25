@@ -1,0 +1,93 @@
+name: publish checked images
+
+# Publishes the images that the calling run built and checked, by digest, to
+# the role or helper repositories on GHCR and Docker Hub
+# (docs/RELEASES.md#publication). The subject is exactly one base of one
+# release or one helper. A failed or throttled registry fails this job without
+# stopping the other one, and a re-run of this job alone uploads what is
+# missing from the same staged images.
+on:
+  workflow_call:
+    secrets:
+      DOCKERHUB_USERNAME:
+        required: true
+      DOCKERHUB_TOKEN:
+        required: true
+    inputs:
+      subject:
+        description: Exactly one <base>-<release> or one helper
+        required: true
+        type: string
+    outputs:
+      images:
+        description: The published platform digests of each image
+        value: ${{ jobs.publish.outputs.images }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    # Publications of one subject write the same tags, so they run one at a
+    # time. Another release or base neither waits for them nor cancels them.
+    concurrency:
+      group: images-publication-${{ inputs.subject }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # The Docker Hub credentials are secrets of this environment, which only
+    # the default branch may use (docs/CI_ACCESS.md).
+    environment: publication
+    outputs:
+      images: ${{ steps.publish.outputs.images }}
+    env:
+      SUBJECT: ${{ inputs.subject }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Every attempt, a re-run of this job alone included, before any
+      # registry credential is used.
+      - name: Require the repository owner and the default branch
+        run: python3 -m ci.authorize require --scope publication
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: staged-${{ inputs.subject }}-*
+          path: ${{ runner.temp }}/candidates
+      # The other registry still receives the images when one login fails. The
+      # failure is reported afterwards.
+      - name: Log in to GHCR
+        id: ghcr-login
+        uses: docker/login-action@v3
+        continue-on-error: true
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to Docker Hub
+        id: dockerhub-login
+        uses: docker/login-action@v3
+        continue-on-error: true
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish the checked images
+        id: publish
+        run: >-
+          python3 -m ci.publish publish --subject "$SUBJECT" --candidates "$RUNNER_TEMP/candidates"
+          --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --output "$RUNNER_TEMP/publication/publication.json" --github-output "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: publication-${{ inputs.subject }}
+          # A re-run of this job replaces the result of the attempt it retries.
+          overwrite: true
+          path: ${{ runner.temp }}/publication/publication.json
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Report a failed registry login
+        if: ${{ !cancelled() && (steps.ghcr-login.outcome == 'failure' || steps.dockerhub-login.outcome == 'failure') }}
+        run: exit 1

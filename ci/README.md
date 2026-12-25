@@ -7,6 +7,7 @@ What only the workflows need; builds and checks are the commands in
 - `authorize`, `request`: who may start a run, and the `/ci` comment.
 - `cohort`, `scenario`: call the commands for one release, base and
   architecture.
-- `publish`, `distribute`: stage, promote and copy the checked images.
+- `publish`: stage the checked images, publish them by digest and check what is
+  published. `registry` holds its registry access.
 
 [CI and publication access](../docs/CI_ACCESS.md) describes the workflows.

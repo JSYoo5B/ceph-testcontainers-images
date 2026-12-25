@@ -21,7 +21,7 @@ body:
     attributes:
       label: Image reference
       description: The tag (and digest, if you have one) you used, or the helper.
-      placeholder: ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential
+      placeholder: ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-20.2.4
   - type: input
     id: release
     attributes:
