@@ -74,8 +74,9 @@ owner. A publication also requires the default branch and an event other than
   that publish job uses the
   environment, and only the default branch may deploy to it. Callers forward
   the two secret names explicitly to the reusable workflow so GitHub resolves
-  their values from `publication`. A failed Docker Hub login is reported after
-  the GHCR uploads and the result, even when Docker Hub already had every tag.
+  their values from `publication`. A failed login to either registry is reported
+  after the uploads to the other one and the result, even when the registry
+  already had every tag.
   GHCR writes use the job's `GITHUB_TOKEN`. Only registry writers and
   their workflow callers request `packages: write`.
 

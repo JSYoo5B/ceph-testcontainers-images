@@ -248,12 +248,14 @@ class OwnerAuthorizationTests(unittest.TestCase):
         publish = jobs('publish-images.yml')['publish']
         self.assertIn('    environment: publication\n', publish)
         self.assertLess(publish.index('python3 -m ci.authorize require --scope publication'),
-                        publish.index('id: dockerhub-login'))
-        self.assertIn('      - name: Log in to Docker Hub\n        id: dockerhub-login\n'
-                      '        uses: docker/login-action@v3\n        continue-on-error: true\n', publish)
-        self.assertIn("if: ${{ !cancelled() && steps.dockerhub-login.outcome == 'failure' }}\n"
-                      '        run: exit 1\n', publish)
-        self.assertLess(publish.index('uses: actions/upload-artifact'), publish.index('Report failed Docker Hub login'))
+                        publish.index('docker/login-action'))
+        # Neither registry's login failure keeps the images from the other one.
+        for registry, login in (('GHCR', 'ghcr-login'), ('Docker Hub', 'dockerhub-login')):
+            self.assertIn('      - name: Log in to ' + registry + '\n        id: ' + login + '\n'
+                          '        uses: docker/login-action@v3\n        continue-on-error: true\n', publish)
+        self.assertIn("if: ${{ !cancelled() && (steps.ghcr-login.outcome == 'failure' || "
+                      "steps.dockerhub-login.outcome == 'failure') }}\n        run: exit 1\n", publish)
+        self.assertLess(publish.index('uses: actions/upload-artifact'), publish.index('Report a failed registry login'))
 
 
 if __name__ == '__main__':

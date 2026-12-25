@@ -55,13 +55,16 @@ jobs:
         with:
           pattern: staged-${{ inputs.subject }}-*
           path: ${{ runner.temp }}/candidates
-      - uses: docker/login-action@v3
+      # The other registry still receives the images when one login fails. The
+      # failure is reported afterwards.
+      - name: Log in to GHCR
+        id: ghcr-login
+        uses: docker/login-action@v3
+        continue-on-error: true
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # GHCR still receives the images when the Docker Hub login fails. The
-      # failure is reported afterwards.
       - name: Log in to Docker Hub
         id: dockerhub-login
         uses: docker/login-action@v3
@@ -85,6 +88,6 @@ jobs:
           path: ${{ runner.temp }}/publication/publication.json
           retention-days: 30
           if-no-files-found: warn
-      - name: Report failed Docker Hub login
-        if: ${{ !cancelled() && steps.dockerhub-login.outcome == 'failure' }}
+      - name: Report a failed registry login
+        if: ${{ !cancelled() && (steps.ghcr-login.outcome == 'failure' || steps.dockerhub-login.outcome == 'failure') }}
         run: exit 1
