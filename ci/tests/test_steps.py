@@ -55,7 +55,9 @@ class ChangedTests(unittest.TestCase):
         self.assertEqual({cell[1] for cell in cohorts(steps.changed(["distros/ubuntu-24.04/Dockerfile"]))}, {"ubuntu-24.04"})
 
     def test_a_base_is_built_with_a_release_that_uses_it(self):
-        for base, release in (("ubuntu-22.04", "20.2.3"), ("debian-12", releases.DEFAULT), ("alpine-3.23", "19.2.3")):
+        newest = {base: list(available)[-1] for base, available in releases.BASES.items()}
+        for base, release in (("ubuntu-22.04", newest["ubuntu-22.04"]), ("debian-12", releases.DEFAULT),
+                              ("alpine-3.23", newest["alpine-3.23"])):
             cells = cohorts(steps.changed(["distros/" + base + "/Dockerfile"]))
             self.assertEqual({cell[0] for cell in cells}, {release})
             self.assertEqual({cell[1] for cell in cells}, {base})

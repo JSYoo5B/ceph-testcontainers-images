@@ -24,8 +24,13 @@ class ReleaseTests(unittest.TestCase):
 
     def test_catalogue_cohorts(self):
         both = releases.ARCHITECTURES
-        self.assertEqual(len(releases.RELEASES), 27)
-        self.assertEqual(sum(len(releases.cohorts(name)) for name in releases.RELEASES), 154)
+        # A new patch is a line of data: the totals follow the two files.
+        official = json.loads((ROOT / "catalog" / "releases.json").read_text())["releases"]
+        bases = json.loads((ROOT / "catalog" / "bases.json").read_text())
+        self.assertEqual({(name, v, a) for name in releases.RELEASES for v, a in releases.cohorts(name)},
+                         {(name, "official", a) for name, entry in official.items() for a in entry["official"]["children"]}
+                         | {(name, base, a) for base, available in bases.items()
+                            for name, arches in available.items() for a in arches})
         for name, expected in (
                 ("18.2.0", {"official": both, "ubuntu-22.04": both}),
                 ("18.2.7", {"official": both, "debian-12": ("amd64",), "ubuntu-22.04": both, "alpine-3.24": both}),
@@ -41,9 +46,11 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             releases.official("21.2.0", "s390x")
         # Only Umbrella's official amd64 child needs a newer x86-64 level.
-        self.assertEqual({(name, v, a): releases.cpu_baseline(name, v, a) for name in releases.RELEASES
+        for name in ("21.2.0", "21.2.1", "21.2.2"):
+            self.assertEqual(releases.cpu_baseline(name, "official", "amd64"), "x86-64-v3")
+        self.assertEqual({(releases.release(name)["codename"], v, a) for name in releases.RELEASES
                           for v, a in releases.cohorts(name) if releases.cpu_baseline(name, v, a)},
-                         {(name, "official", "amd64"): "x86-64-v3" for name in ("21.2.0", "21.2.1", "21.2.2")})
+                         {("umbrella", "official", "amd64")})
 
     def test_reef_published_roles_match_the_promotions(self):
         for patch in (0, 1, 2, 4, 5, 6, 7, 8):
