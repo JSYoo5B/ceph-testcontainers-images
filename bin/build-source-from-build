@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Build a source image from a compiled Ceph build directory.
+
+  bin/build-source-from-build ceph-source:ubuntu24.04-20.2.6 ~/ceph/build
+  bin/build-source-from-build ceph-source:ubuntu24.04-20.2.6 ~/ceph/build --target ceph-osd
+
+It runs the install step of the build, without changing the build directory,
+and places the result over the source image, which can also be an official Ceph
+image. Ceph must be built for the paths of the packages and on the base OS of
+the source image. The image stays local.
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from distros import own_build, own_files
+from roles import extract
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("source", metavar="source-image")
+    parser.add_argument("directory", type=Path, metavar="build-directory")
+    parser.add_argument("--target", action="append", default=[],
+                        help="install only this target, for a build that is not complete; can be repeated")
+    parser.add_argument("--build-image", metavar="IMAGE", help="the image that Ceph was built in (default: this machine)")
+    parser.add_argument("--assign", action="append", default=[], metavar="ROLE[,ROLE]=PATH",
+                        help="the roles that receive a new file; PATH is a file, a directory or a pattern")
+    parser.add_argument("--leave-out", action="append", default=[], metavar="PATH",
+                        help="new files that no role needs; they are not placed in the image")
+    parser.add_argument("--keep-debug", action="store_true", help="keep debug information in the programs and libraries")
+    parser.add_argument("--output-name", metavar="NAME", help="default: ceph-source:<base>-<release>-own")
+    args = parser.parse_args()
+    name, record, report = own_build.build(args.source, args.directory, args.target, args.build_image, args.output_name,
+                                           args.assign, args.leave_out, args.keep_debug)
+    print(own_files.summary(record))
+    print("Report: " + str(report))
+    print(name)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (extract.BuildError, ValueError, OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(2)
