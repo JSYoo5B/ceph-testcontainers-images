@@ -64,6 +64,8 @@ RULES = (
     # The source images, the role extraction and its requirement check.
     ("roles/*", ("check", "roles"), (), ALL),
     *(("distros/" + base + "/*", ("distros",), (), (base,)) for base in releases.BASES),
+    # The user's own Ceph, which no CI build uses.
+    ("distros/own*", ("distros",), (), ()),
     ("distros/*", ("distros",), (), tuple(releases.BASES)),
     ("catalog/releases.py", ALL, (), ALL),
     ("catalog/document.py", ("catalog",), (), ()),
