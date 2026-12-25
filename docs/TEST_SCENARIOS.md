@@ -5,11 +5,11 @@
 can be used; the checker requires executable capabilities, not package
 names, build manifests or fixed library directories.
 
-## Running the checker
+## Running the checks
 
 The host needs Python 3.9 or later, a Docker CLI and engine, and Docker API
 1.49 or later for platform inspection. Prepare images locally before running
-the checker: it never builds or pulls them. No host Ceph SDK/cgo, kernel RBD
+a check: it never builds or pulls them. No host Ceph SDK/cgo, kernel RBD
 mapping, mounts or privileged containers are required.
 
 ```sh
@@ -22,54 +22,40 @@ bin/test-roles rbd my-company/ceph:dev
 bin/test-roles rbd essential=my-company/ceph:essential client=my-company/ceph:client
 ```
 
-Both run [check/role_check.py](../check/role_check.py), which offers more
-selections for work on the scenarios. From the repository root:
+`bin/check-role` prints one line per requirement and then the verdict. A failed
+requirement names what is missing and the role that needs it:
 
-```sh
-# Every functional scenario, with mixed roles and all validated independently.
-python3 -m check.role_check \
-  --image essential=my-company/ceph:essential --image client=my-company/ceph:client \
-  --image cephfs=my-company/ceph:cephfs --image rbd-aux=my-company/ceph:rbd-aux \
-  --image rgw=my-company/ceph:rgw \
-  --image all=my-company/ceph:all --full
+```text
+PASS  path:rbd
+FAIL  path:cryptsetup: command cryptsetup is missing, needed by client
+...
+FAILED: all my-company/ceph:dev: Requirements not met: all
 ```
+
+`bin/test-roles` runs one scenario and is extra evidence: it does not decide
+whether an image is acceptable. The images need the roles of the scenario, or
+`all`. The scenario runs with each topology that the images form: `mixed` with
+the separate roles, `all`, and `mgr-modules` when that image is supplied beside
+the separate roles. To run several scenarios, repeat the command.
 
 | Option | Behavior |
 | --- | --- |
-| `--image ROLE=REF` | Repeat for `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `mgr-modules` or `all`; additional components are allowed |
-| `--mgr-module NAME` | Repeat to require a MGR module and its dependencies in the `mgr-modules` image, beyond its baseline; any valid module name, recorded as `requested_mgr_modules` |
-| `--full` | Run the functional scenarios after quick checks. Without `--scenario`, the complete suite requires `all` or all five role images; with `--scenario`, the `mixed` topology requires only the roles of the selected scenarios, and `mgr-modules` those roles plus its image |
-| `--scenario NAME` | Repeat with `--full` to select scenarios; report level is `functional-selected` |
-| `--topology NAME` | Repeat with `--full` to select `mixed`, `all` or `mgr-modules`; default is every topology whose images are supplied |
 | `--platform PLATFORM` | Select `linux/arm64` or `linux/amd64` from a local multi-platform image |
 | `--output-dir DIR` | Empty report directory; default `artifacts/image-check-<uuid>` |
-| `--probe-timeout SECONDS` | Quick timeout per image; default 120 seconds |
+| `--mgr-module NAME` | Only `bin/check-role mgr-modules`: also require this MGR module and its dependencies; repeat |
 
 References are resolved once to immutable local image IDs. Every supplied
-image must use the same platform and Ceph release. Functional runs require
+image must use the same platform and Ceph release. A scenario requires
 the selected platform to be the local default; prepare single-platform
 images when checking a different architecture.
 
-To select the encrypted RBD, object-class and striped I/O scenarios:
+To check a replacement MGR image for the modules a test needs, and run a
+MGR-dependent scenario with every MGR started from it:
 
 ```sh
-python3 -m check.role_check \
-  --image essential=my-company/ceph:essential --image client=my-company/ceph:client \
-  --image cephfs=my-company/ceph:cephfs --image rbd-aux=my-company/ceph:rbd-aux \
-  --image rgw=my-company/ceph:rgw \
-  --image all=my-company/ceph:all --full \
-  --scenario rbd-encryption --scenario rados-object-class --scenario rados-striper
-```
-
-To check a replacement MGR image for the modules a test needs, and run the
-MGR-dependent scenarios with every MGR started from it:
-
-```sh
-python3 -m check.role_check \
-  --image essential=my-company/ceph:essential --image client=my-company/ceph:client \
-  --image cephfs=my-company/ceph:cephfs --image mgr-modules=my-company/ceph:mgr \
-  --mgr-module dashboard --mgr-module my_module \
-  --full --topology mgr-modules --scenario cluster-lifecycle --scenario cephfs
+bin/check-role mgr-modules my-company/ceph:mgr --mgr-module dashboard --mgr-module my_module
+bin/test-roles cephfs essential=my-company/ceph:essential client=my-company/ceph:client \
+  cephfs=my-company/ceph:cephfs mgr-modules=my-company/ceph:mgr
 ```
 
 ## Quick checks
@@ -447,7 +433,7 @@ Each run writes `check-report.json`, quick logs per role and functional
 Docker logs, scenario proofs and failed-container logs. The report includes
 input references, runnable and platform image IDs, available registry
 digests, platform, image environment, Ceph release/commit, source hashes,
-requested scenarios, failure stages and cleanup results.
+the requested scenario, failure stages and cleanup results.
 
 | Result | Meaning |
 | --- | --- |
@@ -463,7 +449,7 @@ requested scenarios, failure stages and cleanup results.
 Missing dependencies on supported paths fail validation and are never
 hidden by a skip. Exit code 0 means success, 1 means a failed check, and 2
 means invalid input. A report applies only to its image IDs, platform and
-requested scenarios; `functional-selected` is not a full-suite claim.
+scenario.
 
 Every fixture container/network has a session label and is removed at the
 end, including after failures. Remaining resources fail validation. Data

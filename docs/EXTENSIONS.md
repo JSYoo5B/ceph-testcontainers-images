@@ -9,7 +9,7 @@ Every baseline module feature works with the unmodified official Ceph image, and
 - A missing tool, a denied permission and an unsupported kernel are distinct errors. Nothing is installed at run time, and there is no fallback to another mechanism.
 - How an extension image is built is up to its owner. The contract names executables and behavior, not packages, labels or file paths. [check/extension_check.py](../check/extension_check.py) checks any local image against it.
 
-This repository defines the contracts, checks images against them and publishes a reference helper for each extension that a module feature selects: the netem, packet-capture, blockio, clock and insmoder helpers (see [Published helpers](#published-helpers)). The clock-probe helper is a retained research helper and is not published, because no module feature selects it. The modules decide when an extension is used and own everything the feature does with it.
+This repository defines the contracts, checks images against them and publishes a reference helper for each extension that a module feature selects: the netem, packet-capture, blockio, clock and insmoder helpers (see [Published helpers](#published-helpers)). The modules decide when an extension is used and own everything the feature does with it.
 
 ## netem helper (contract 1)
 
@@ -227,7 +227,7 @@ The clock helper is the file source of per-daemon wall-clock offsets. It carries
 
 The clock helper does not support the official and essential images of Reef 18.2.0, 18.2.1 or 18.2.2. Their libc lacks `GLIBC_2.34`, which the reference interposer requires on both architectures. [The catalogue](../catalog/releases.json) lists clock as unsupported on those three patches and as supported on every other published release. The checks and the publication gate read that list, and every load must pass.
 
-The helper carries only the `default` build. The `intercept-syscall` build of the [clock-probe helper](#clock-probe-helper-contract-1-retained-research-helper) hangs every process that loads tcmalloc, and the Ceph daemons of the role images load tcmalloc, so that build cannot instrument a daemon. The `default` build is the one with which the clock-fault research raised and cleared `MON_CLOCK_SKEW` in a long-running `ceph-mon`.
+The helper carries only the `default` build. libfaketime's `intercept-syscall` build hangs every process that loads tcmalloc, and the Ceph daemons of the role images load tcmalloc, so that build cannot instrument a daemon. The `default` build is the one with which the clock-fault research raised and cleared `MON_CLOCK_SKEW` in a long-running `ceph-mon`.
 
 ### Image contract
 
@@ -255,15 +255,13 @@ bin/test-extension clock load my-registry/clock-helper:dev --release 20.2.4
 
 The quick check never starts a helper container. It creates one, never started and without a network, exports its filesystem through the engine and checks the files on the checker's side: the two files at their paths, the single interposer, no executable, the manifest, the declared `default` build, the manifest's hash against the file, the ELF header and machine, the dynamic symbol table (no `syscall`), and the version needs against the glibc bound. A helper that carries the `intercept-syscall` build fails, whether its manifest declares it, the interposer exports `syscall`, or the build lies next to the default build.
 
-Each target of the `load` test is a Ceph image that the interposer is loaded in, as a module places it: the checker creates a container of the target as root with `--network=none` and `--cap-drop=ALL`, copies the checked interposer into it at `/tmp/libfaketime.so.1` through the engine, and runs [check-clock-load.py](../extensions/clock/check-clock-load.py) on the target's `python3`. That script is the uninstrumented reference: it starts a child `python3` once without the interposer and then with it and a `+0` and a `+3600` timestamp file that it owns, and reads both clocks before and after each child. The checker requires the interposer to be mapped in exactly the preloaded children, their realtime clock to show the file's offset, and their `CLOCK_MONOTONIC` to lie between the reference reads around them. A target needs `python3` on `PATH`; the official images and the essential role images have it. Without `--target`, only the files are checked; publication requires every clock target.
+Each target of the `load` test is a Ceph image that the interposer is loaded in, as a module places it: the checker creates a container of the target as root with `--network=none` and `--cap-drop=ALL`, copies the checked interposer into it at `/tmp/libfaketime.so.1` through the engine, and runs [check-clock-load.py](../extensions/clock/check-clock-load.py) on the target's `python3`. That script is the uninstrumented reference: it starts a child `python3` once without the interposer and then with it and a `+0` and a `+3600` timestamp file that it owns, and reads both clocks before and after each child. The checker requires the interposer to be mapped in exactly the preloaded children, their realtime clock to show the file's offset, and their `CLOCK_MONOTONIC` to lie between the reference reads around them. A target needs `python3` on `PATH`; the official images and the essential role images have it. `bin/check-extension` checks only the files; publication requires the `load` test on every release that lists the helper.
 
-`extension-report.json` records every check, the libfaketime tag and commit, the interposer's `sha256` and the newest glibc version it needs, and for each target the samples, the target's Python version and the cleanup; `quick.log` records each check with the reason of a failure, and each target's `load.log` the script's output. `--functional` and the netem options are rejected. A failure carries a kind: `missing_file`, `quick_failure` or `image_unsupported` for the helper, `load_failure` for a target, `timeout` or `checker_failure`.
+`extension-report.json` records every check, the libfaketime tag and commit, the interposer's `sha256` and the newest glibc version it needs, and for each target the samples, the target's Python version and the cleanup; `quick.log` records each check with the reason of a failure, and each target's `load.log` the script's output. A failure carries a kind: `missing_file`, `quick_failure` or `image_unsupported` for the helper, `load_failure` for a target, `timeout` or `checker_failure`.
 
 ### Reference helper
 
 [extensions/clock](../extensions/clock) builds in a stage on the pinned `debian:bookworm-slim` base of the Debian role images with Debian's `build-essential`, `python3` and `git`. [build-interposer.sh](../extensions/clock/build-interposer.sh) fetches libfaketime `v0.9.12` once as the single pinned commit `3ccdd344aadf1e317156fa5fb7c881f2c4404778`, fails the build when the fetched commit differs, builds `libfaketime.so.1` with the upstream default flags, and writes the manifest. The published stage is `scratch` with the interposer, the manifest, libfaketime's license (GPL-2.0) at `/usr/share/doc/libfaketime/copyright` and `/usr/share/ceph-testcontainers/SOURCES.txt`, which points to the commit; none of the build stage's packages is in it. The `linux/amd64` image is 189 kB unpacked.
-
-The clock and clock-probe helpers pin the same libfaketime commit, which a unit test enforces. A change of the commit in either is qualified with both.
 
 ### What the quick check does not cover
 
@@ -273,67 +271,6 @@ The clock and clock-probe helpers pin the same libfaketime commit, which a unit 
 - A time namespace, a virtual machine, the host clock or a kernel clock fault, and faults of `CLOCK_MONOTONIC`.
 - Ceph images without glibc. The glibc bound is checked on the interposer; the load is checked only in the targets.
 
-## clock-probe helper (contract 1, retained research helper)
-
-The clock-probe helper is the reproducible environment of the clock-fault research in ceph-testcontainers-go: per-process wall-clock offsets of Ceph daemons through a libfaketime interposer. It carries a C compiler and two pinned libfaketime builds (`default` and `intercept-syscall`) with a build manifest, which the essential role images do not, so a research fixture needs no toolchain on the runner, no matching of the image's libc and no network at test time. The helper contains no Ceph component, and nothing in it decides what a clock fault means or qualifies a clock-fault backend: a fixture starts the helper as a scratch container of its own and runs its own probe in it.
-
-This section defines contract 1 and its quick check, which [check/extension_check.py](../check/extension_check.py) runs. Contract 1 has no functional check, and no engine support is claimed.
-
-### What the research has established with it
-
-These are observations of the research that used the helper, not checks of this repository and not a support claim for any engine:
-
-- Per-process wall-clock offsets through `LD_PRELOAD` and a live timestamp file that the caller owns, measured for each clock route and for each interposer variant.
-- Natively on `amd64`, the public `clock_gettime` follows the live file with both variants, the libc `syscall()` route follows it only with the `intercept-syscall` variant, and the vDSO symbol and a raw syscall bypass it with both. `CLOCK_MONOTONIC` stays unfaked only with `FAKETIME_DONT_FAKE_MONOTONIC=1`; without it, both variants fake it.
-- On Tentacle 20.2.4, natively on `arm64`, and on 20.2.4, 19.2.5 and 21.2.0, natively on `amd64` with the `default` variant and `FAKETIME_DONT_FAKE_MONOTONIC=1`, an offset of ±2 s in the process of a follower or of the leader MON raised `MON_CLOCK_SKEW`, which cleared after the offset was restored in the same process.
-- On those three releases on `amd64`, a backward leader jump larger than the ping-to-pong delay, written while a timecheck round was in flight, cancelled the round; a forward jump let the round complete without reporting the skew, and the following rounds reported it.
-- The interposer built on Debian's glibc 2.36 also loaded into the official-derived essential role images, which are based on CentOS Stream 9.
-
-What it does not cover: the `CLOCK_MONOTONIC` of the daemon itself, which was not sampled inside `ceph-mon`; a backward leader jump smaller than the ping-to-pong delay inside a timecheck round; and the releases other than 20.2.4 on `arm64`.
-
-### Why it is not published
-
-No module feature selects the helper, so no consumer needs a published tag; CI builds it and runs its quick check on native runners of both architectures so that the research can rebuild exactly this environment. Daemon instrumentation has a published helper of its own: the [clock helper](#clock-helper-contract-1) carries only the `default` build and its manifest, with no compiler, under its own contract, and is published as `extension-clock-v1`. Both helpers pin the same libfaketime commit unless a change is qualified.
-
-### Image contract
-
-| Requirement | Detail |
-| --- | --- |
-| Platform | Linux `arm64` or `amd64`. The container runs as root and needs no capability and no network. |
-| Entry | The module overrides entrypoint and command; `sleep infinity` keeps an idle helper running. |
-| Executables on `PATH` | `sh`, `sleep`, `python3`, `gcc`, `nm`, `clock-probe-build-info` |
-| Compiler | `gcc --version` reports a version, and `gcc` builds and links a C program that calls `clock_gettime`. |
-| Build manifest | `clock-probe-build-info` prints one JSON object: `schema` 1; `source` with `repository`, `tag`, `commit` and `tree` (a 40-digit commit and tree); `toolchain` with `compiler` and `libc`; `architecture` (the machine that runs the helper); and `variants` with exactly `default` and `intercept-syscall`. |
-| Variants | Each variant has an absolute `path` to an ELF shared object, its `sha256`, `intercept_syscall` (a boolean) and `compile_flags` (the string `-DINTERCEPT_SYSCALL` for `intercept-syscall` and the empty string for `default`). The files differ, each hash is the hash of its file, and the two builds differ only in the `INTERCEPT_SYSCALL` compile switch. Only the variant with the switch exports `syscall`. |
-| Interposer load | Each variant loads through `LD_PRELOAD` with `FAKETIME_TIMESTAMP_FILE` naming a file that the caller owns and with `FAKETIME` unset. A `+0` file leaves the public realtime clock of that process within 5 seconds of an uninstrumented reader, and a `+3600` file moves it by 3600 seconds, within 5 seconds. |
-| Command supervision | `python3` imports `base64`, `ctypes`, `hashlib`, `json`, `os`, `platform`, `select`, `signal`, `subprocess`, `sys`, `tempfile` and `time`. |
-| Filesystem | `/tmp` is writable. |
-
-`clock-probe-build-info` exists so that a probe records the interposer's identity (commit, `INTERCEPT_SYSCALL` setting and hash) from the image itself and not from a tag name or a label. The reference helper also carries the labels `io.ceph-testcontainers.extension=clock-probe` and `io.ceph-testcontainers.extension.contract=1`. Other helpers do not need them, and the checker does not rely on them.
-
-### Quick check
-
-```sh
-bin/build-extension clock-probe           # build ceph-testcontainers:extension-clock-probe
-bin/check-extension clock-probe my-registry/clock-probe:dev
-```
-
-The quick probe ([check-clock-probe.sh](../extensions/clock-probe/check-clock-probe.sh)) runs as root in a container with no network and no capability. Besides the executables, compiler and manifest checks, it compiles a small program, preloads each variant with a timestamp file that the probe owns, and requires the public `clock_gettime(CLOCK_REALTIME)` of that one process to follow the `+0` and `+3600` files. `extension-report.json` keeps every check and the gcc version, and `quick.log` keeps the manifest summary and the measured offset intervals.
-
-The load check uses a static file. It does not update a file while a process runs, so it says nothing about update latency or about restoring a running process.
-
-### Reference helper
-
-[extensions/clock-probe](../extensions/clock-probe) builds on the pinned `debian:bookworm-slim` base of the Debian role images with Debian's `build-essential`, `binutils` and `python3`. [build-libfaketime.sh](../extensions/clock-probe/build-libfaketime.sh) fetches libfaketime `v0.9.12` once during the image build as the single pinned commit `3ccdd344aadf1e317156fa5fb7c881f2c4404778`, fails the build when the fetched commit differs, builds `libfaketime.so.1` without and with `-DINTERCEPT_SYSCALL`, writes the manifest, and removes the source tree and its fetch tools. The image carries libfaketime's license (GPL-2.0) at `/usr/share/doc/libfaketime/copyright`, and `/usr/share/ceph-testcontainers/SOURCES.txt` points to the commit and, for the Debian packages, to their source packages. CI builds it and runs the quick check on native runners of both architectures; it is not published.
-
-### What the quick check does not cover
-
-- Whether the clock routes other than the public `clock_gettime(CLOCK_REALTIME)` (libc `syscall`, the vDSO and a raw syscall) follow or bypass the interposer. The quick check measures the public realtime path of one process only.
-- A live update of the offset file, update latency, restoration or disposal of an instrumented process.
-- Any Ceph daemon or client, a time namespace, a virtual machine or a kernel clock fault.
-- Which variant can instrument a Ceph daemon. The `intercept-syscall` build is for the scratch probe's libc `syscall()` route only. A process that loads tcmalloc hangs at start with it, and the Ceph daemons of the role images load tcmalloc, so daemon instrumentation uses the `default` build. In the research on `amd64`, `ceph-mon --version`, and `date` with `libtcmalloc.so.4` preloaded first, hung with one thread in a futex wait and ignored `SIGTERM`, while both ran normally with the `default` build and `date` and `python3` without tcmalloc ran normally with the `intercept-syscall` build. The cause inside the interposer is not determined.
-- A functional check and engine support.
-- The interposer is built for glibc on Debian. A different libc can need its own helper or a changed build, and a build on another base can change the ABI that the module sees.
 
 ## insmoder helper (contract 1)
 
@@ -560,29 +497,25 @@ bin/test-extension netem packet-faults my-registry/netem-helper:dev --release 18
 ```
 
 `bin/test-extension` pulls the release's official and essential images and uses
-them as targets. Both commands run
-[check/extension_check.py](../check/extension_check.py), whose options select
-other targets and profiles. From the repository root:
+them as targets.
 
-```sh
-python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev \
-  --functional --target quay.io/ceph/ceph:v20.2.4 --target my-registry/ceph-essential:dev
-```
-
-| Level | Verifies |
+| Command | Verifies |
 | --- | --- |
-| Quick (default) | The image contract, in a container with no network and no capabilities |
-| Functional (`--functional`) | The quick check, then the runtime on this engine: netem added, changed and removed on the loopback of a disposable namespace with `NET_ADMIN`, the delay scenario for each `--target` (with `--delay`, or when no other profile is selected), and the scenario of each `--selector` profile for each `--target` |
-| Bandwidth profile (`--rate`) | Whether the image's `tc` parses netem's rate and limit, in a container with no network and no capabilities. With `--functional`, also whether this engine's kernel keeps them, and the [rate scenario](#bandwidth-profile) for each `--target` |
-| Packet-fault profile (`--packet-faults`) | Whether the image's `tc` parses netem's reorder, duplicate and corrupt with correlations, in a container with no network and no capabilities. With `--functional`, also whether this engine's kernel keeps them, and the [packet-fault scenario](#packet-fault-profile) for each `--target` |
+| `bin/check-extension netem` | The image contract, in a container with no network and no capabilities, and that the image's `tc` parses the options of the bandwidth and packet-fault profiles |
+| `bin/test-extension netem delay` | The [image contract](#image-contract), then netem on this engine: added, changed and removed on the loopback of a disposable namespace with `NET_ADMIN`, and the delay scenario for each target |
+| `bin/test-extension netem selectors` | The same image and kernel checks, then the scenario of every [selector profile](#selector-profiles) for each target |
+| `bin/test-extension netem rate` | The same, then whether this engine's kernel keeps netem's rate and limit, and the [rate scenario](#bandwidth-profile) for each target |
+| `bin/test-extension netem packet-faults` | The same, then whether this engine's kernel keeps netem's reorder, duplicate and corrupt with correlations, and the [packet-fault scenario](#packet-fault-profile) for each target |
 
-The clock helper's quick check starts no container of the helper, and it takes `--target` without `--functional`: each target is a Ceph image that the interposer is loaded in (see [the clock helper](#clock-helper-contract-1)).
+Each check prints one line per requirement, `PASS` or `FAIL` with what is
+missing, and ends with a verdict. A functional test prints only the failed
+requirements and its own results.
 
 The delay scenario uses a private bridge network:
 
 1. It starts a container of the target image, a server and a helper with `NET_ADMIN` in the target's namespace, and a client container on the same network.
 2. It finds the target's interface by its address and MAC address, and records its root qdisc.
-3. It times requests before the delay, adds a 200 ms netem delay (`--delay-ms`) with its own handle, and times them again. The median must reach the delay, and netem must count packets.
+3. It times requests before the delay, adds a 200 ms netem delay with its own handle, and times them again. The median must reach the delay, and netem must count packets.
 4. It changes the delay to half with a tenth of jitter, removes the helper, and checks from a new helper that the qdisc is unchanged.
 5. It removes the qdisc, checks that the root qdisc is the original one again, and times requests once more.
 6. It adds the delay again and restarts the target. The target must get a new network sandbox, the helper left in the old namespace must no longer see the target's interface, and a new helper must find the original root qdisc.
@@ -614,16 +547,14 @@ IPv6 leaves: the next preference and table (11 and 801: after IPv4 leaves, else 
 ```
 
 ```sh
-python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev \
-  --functional --target quay.io/ceph/ceph:v20.2.4 \
-  --selector ipv4-tcp-u32 --selector ipv6-tcp-u32 --selector multi-peer-u32
+bin/test-extension netem selectors my-registry/netem-helper:dev --release 20.2.4
 ```
 
 The scenario uses a private dual-stack bridge network with the target, three peers B, C and D that answer on ports 7000 and 7001 over both families, a helper with `NET_ADMIN` and a request driver in the target's namespace:
 
 1. It finds the target's interface by its address and MAC, records its root qdisc, and times each selected path. A `sport` path is a connection from the peer to a server on the port in the target's namespace; every other path is a connection from the target to the peer. For `tcp-setup-u32` it also opens one connection on each selected path, which stays open, and times requests on it.
 2. It adds the root and the child only, and times each selected path again. Until a leaf exists, every packet takes the unshaped band: the paths must stay fast and the child must count no packet, so an apply that stops before its leaves delays nothing.
-3. It adds the leaves in the layout's order with a delay (`--delay-ms`) and reads the filters back. tc prints one `match` member per u32 key, repeated in one object, so the checker decodes them in order instead of as a dictionary. It compares every leaf's preference, protocol, handle, flow ID and every key's offset, value, mask and offmask with the requested one, and each preference's table with the layout. tc packs keys into words: the IPv6 next header and port appear at offsets 4 and 40. Any other filter entry is foreign state.
+3. It adds the leaves in the layout's order with a 200 ms delay and reads the filters back. tc prints one `match` member per u32 key, repeated in one object, so the checker decodes them in order instead of as a dictionary. It compares every leaf's preference, protocol, handle, flow ID and every key's offset, value, mask and offmask with the requested one, and each preference's table with the layout. tc packs keys into words: the IPv6 next header and port appear at offsets 4 and 40. Any other filter entry is foreign state.
 4. It times the controls before any selected traffic: every other combination of peer, family and port in both directions, from the target to each peer on ports 7000 and 7001, and from each peer to the target's servers on ports 6999, 7000 and 7001. They must stay fast, and the child must count no packet. Then every selected path must take at least the delay, and the child must count its packets. For `tcp-setup-u32` the connection opened before the leaves must stay fast: only a new connection waits for the delay.
 5. It waits, within 2 s, until the child holds no packet (backlog and queue length 0): a completed read does not show that the queue drained. The 2 s is one deadline: each `tc` read may use only what remains of it, and an empty queue read after the deadline does not count. A read that times out, or a queue that is still busy or unobserved at the deadline, fails the scenario with `drain_pending` and its reason, and the child never changes to loss. Otherwise the checker then changes the child to 100% loss. A fresh connection on every selected path must time out, the controls must still answer, and the child must count drops. For `tcp-setup-u32` the connection opened before the leaves must still answer fast: the loss drops connection setup, not an established connection.
 6. It adds a filter of another owner under the root (preference 20). The readback must refuse the hierarchy as foreign state, and accept it again once that filter is removed.
@@ -647,18 +578,16 @@ The bandwidth profile limits the packets that a selector hierarchy selects to a 
 - Like every selector profile, the rate shapes only what the target sends. A module limits the other direction of a path at the peer's egress.
 
 ```sh
-python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev --rate
-python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev \
-  --functional --target quay.io/ceph/ceph:v20.2.4 --rate --rate-kbit 16000
+bin/test-extension netem rate my-registry/netem-helper:dev --release 20.2.4
 ```
 
 The checker keeps the outcome of each stage under `rate` in `extension-report.json`, with the stage that failed:
 
-1. Parser: in a container with no network and no capabilities, `tc qdisc add dev lo root handle c7e3: netem rate 1000000bit limit 100` must fail with `Operation not permitted`. Any earlier parse error is `image_unsupported`. This stage depends on the image alone; a quick check with `--rate` runs only this stage.
+1. Parser: in a container with no network and no capabilities, `tc qdisc add dev lo root handle c7e3: netem rate 1000000bit limit 100` must fail with `Operation not permitted`. Any earlier parse error is `image_unsupported`. This stage depends on the image alone; `bin/check-extension` runs only this stage.
 2. Kernel: in a disposable namespace with `NET_ADMIN` and no network, the checker adds the same qdisc to the loopback and reads `tc -j` back: 125000 bytes/s and a limit of 100. It changes the qdisc to add a 10 ms delay, reads all three back, and removes its handle; the loopback must have its original root qdisc again. A kernel that does not keep the rate or the limit is `kernel_unsupported`.
-3. Targets: the rate scenario below, for each `--target`.
+3. Targets: the rate scenario below, for each target.
 
-A failed stage skips the later ones. The image contract, the netem kernel check and every other requested check are still reported. `--rate` alone runs neither the delay scenario nor a selector profile: add `--delay` and each `--selector` to show in one report that a helper is valid for delays but not for rates. Nothing is installed when the rate is missing, and no other shaper replaces netem's rate.
+A failed stage skips the later ones. The image contract and the netem kernel check are still reported. The `delay` and `selectors` tests show separately whether a helper is valid for delays. Nothing is installed when the rate is missing, and no other shaper replaces netem's rate.
 
 The rate scenario uses a private dual-stack bridge network with the target, peer B and peer C, which receive TCP transfers on port 7000 and answer each with its byte count, its SHA-256 and the address that it came from. A sender in the target's namespace sends a transfer of two seconds at the rate (4 MB at the default 16 Mbit/s), so the data leaves through the target's interface:
 
@@ -676,7 +605,7 @@ The bandwidth bounds are wide on purpose: they tell a rate apart from no rate an
 
 ### Packet-fault profile
 
-The packet-fault profile reorders, duplicates or corrupts a percentage of the packets that a selector hierarchy selects. It uses netem's own faults in the owned child, so no other qdisc and no other tool is involved. A module may offer these faults only after this profile passed for the helper and the engine. The checker selects it only with `--packet-faults`; it does not change contract 1, the selector profiles or the bandwidth profile.
+The packet-fault profile reorders, duplicates or corrupts a percentage of the packets that a selector hierarchy selects. It uses netem's own faults in the owned child, so no other qdisc and no other tool is involved. A module may offer these faults only after this profile passed for the helper and the engine. It does not change contract 1, the selector profiles or the bandwidth profile.
 
 - Each fault is a percentage of the selected packets with a correlation: `reorder 25% 50%`, `duplicate 3% 10%`, `corrupt 2% 5%`. The correlation, from 0 to 100%, makes each packet's random decision depend on the previous one. `tc -j qdisc show` prints each fault as an object with its probability under the fault's own name and its correlation, both as fractions (`"reorder":{"reorder":0.25,"correlation":0.5}`), and prints no member without the fault.
 - A reorder sends that percentage of the packets at once, ahead of the packets that wait for the delay, so it needs a delay. tc sets the reorder gap to 1 (every packet may be reordered) and prints it as `"gap":1`.
@@ -694,18 +623,16 @@ These compositions are not offered. The checker records them under `unsupported`
 | Reorder with a rate | netem sends the reordered packets past the rate limit. |
 
 ```sh
-python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev --packet-faults
-python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev \
-  --functional --target quay.io/ceph/ceph:v20.2.4 --packet-faults
+bin/test-extension netem packet-faults my-registry/netem-helper:dev --release 20.2.4
 ```
 
 The checker keeps the outcome of each stage under `packet_faults` in `extension-report.json`, with the stage that failed:
 
-1. Parser: in a container with no network and no capabilities, `tc qdisc add dev lo root handle c7e4: netem delay 10000us 0us 0% reorder 25% 50% duplicate 3% 10% corrupt 2% 5%` and `... netem delay 0us 0us 0% duplicate 3% 10%` must each fail with `Operation not permitted`. Any earlier parse error is `image_unsupported`. The stage also records what tc does with a reorder without a delay. This stage depends on the image alone; a quick check with `--packet-faults` runs only this stage.
+1. Parser: in a container with no network and no capabilities, `tc qdisc add dev lo root handle c7e4: netem delay 10000us 0us 0% reorder 25% 50% duplicate 3% 10% corrupt 2% 5%` and `... netem delay 0us 0us 0% duplicate 3% 10%` must each fail with `Operation not permitted`. Any earlier parse error is `image_unsupported`. The stage also records what tc does with a reorder without a delay. This stage depends on the image alone; `bin/check-extension` runs only this stage.
 2. Kernel: in a disposable namespace with `NET_ADMIN` and no network, the checker adds each of the two qdiscs to the loopback, reads every probability, correlation, the gap and the delay back from `tc -j`, and removes its handle; the loopback must have its original root qdisc again. The first must read back reorder 25% with 50%, duplicate 3% with 10%, corrupt 2% with 5%, gap 1 and a 10 ms delay; the second duplicate 3% with 10%, gap 0 and no delay. A missing fault, a missing or different correlation and a gap other than 1 with a reorder are `kernel_unsupported`. It then installs `netem duplicate 3% 10%` and records the correlation that it kept, without relying on it.
-3. Targets: the packet-fault scenario below, for each `--target`.
+3. Targets: the packet-fault scenario below, for each target.
 
-A failed stage skips the later ones. The image contract, the netem kernel check and every other requested check are still reported. `--packet-faults` alone runs no other profile: add `--delay`, each `--selector` and `--rate` to show in one report that a helper is valid for delays and rates but not for packet faults. Nothing is installed when a fault is missing, and nothing replaces netem's faults.
+A failed stage skips the later ones. The image contract and the netem kernel check are still reported. The other tests show separately whether a helper is valid for delays and rates. Nothing is installed when a fault is missing, and nothing replaces netem's faults.
 
 The packet-fault scenario uses a private dual-stack bridge network with the target, peer B and peer C, which receive TCP transfers on port 7000 and answer each with its byte count, its SHA-256 and the address that it came from. A sender in the target's namespace sends 8 MB per transfer, one transfer at a time, and the checker reads the receiving peer's kernel counters (`/proc/net/netstat` and `/proc/net/snmp` of its namespace) before and after each transfer:
 
@@ -872,7 +799,7 @@ ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1
 
 The tag exists once a run of the publish helper workflow has passed.
 
-- Built from [extensions/insmoder](../extensions/insmoder) as described under [Reference helper](#reference-helper-3), with Debian's `python3` and `kmod`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the kmod version that the quick check read.
+- Built from [extensions/insmoder](../extensions/insmoder) as described under [Reference helper](#reference-helper-2), with Debian's `python3` and `kmod`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the kmod version that the quick check read.
 - Publication requires, on each architecture, a passing quick report from the current checker and probe in which every check that contract 1 names is recorded exactly once and passed, and the reference labels.
 
 What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image carried the executables and commands of contract 1, refused a request without a plan before any kernel query, and held no kernel module and no compiler, as root without a capability or a network.
