@@ -69,11 +69,11 @@ jobs:
       # Every attempt, a re-run of this job alone included, before any
       # registry credential is used.
       - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
+        run: python3 -m ci.authorize require --scope publication
       # Before any artifact or registry is read.
       - name: Refuse anything but one subject and workflow run IDs
         id: admit
-        run: python3 image/distribute.py admit --subject "$SUBJECT" --source-run "$SOURCE_RUN" --progress-run "$PROGRESS_RUN"
+        run: python3 -m ci.distribute admit --subject "$SUBJECT" --source-run "$SOURCE_RUN" --progress-run "$PROGRESS_RUN"
       - uses: actions/download-artifact@v4
         if: inputs.run_id == ''
         with:
@@ -119,7 +119,7 @@ jobs:
       - name: Distribute the subject's promotion
         run: |
           mkdir -p "$RUNNER_TEMP/progress"
-          python3 image/distribute.py distribute --promotions "$RUNNER_TEMP/promotions" --subject "$SUBJECT" \
+          python3 -m ci.distribute distribute --promotions "$RUNNER_TEMP/promotions" --subject "$SUBJECT" \
             --source-run "$SOURCE_RUN" --progress "$RUNNER_TEMP/progress" \
             --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --output "$RUNNER_TEMP/distributions/$SUBJECT/distribution.json"
       - uses: actions/upload-artifact@v4

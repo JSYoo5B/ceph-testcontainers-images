@@ -9,7 +9,7 @@ on:
         type: string
         required: true
       units:
-        description: 'JSON list of {area, python} from image/ci_plan.py'
+        description: 'JSON list of {area, python} from ci/steps.py'
         type: string
         required: true
 
@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - name: Require the repository owner
         if: github.event_name == 'issue_comment'
-        run: python3 image/authorize.py require --scope build
+        run: python3 -m ci.authorize require --scope build
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
@@ -42,4 +42,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: make ${{ matrix.area }}-test
+      - run: python3 -m unittest discover -s ${{ matrix.area }} -t . -v

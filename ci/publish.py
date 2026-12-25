@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Publish exact checked identities.
 
 A role publication is one base (variant) of one release, gated by the image
@@ -16,8 +15,8 @@ import re
 import subprocess
 import sys
 
-import check
-import releases
+from check import role_check
+from catalog import releases
 
 REGISTRY = releases.REGISTRY
 VARIANTS = releases.VARIANTS
@@ -80,15 +79,14 @@ def previous_manifest(tag):
         raise
 
 
-def validate_report(report, architecture, release, variant):
-    """The publication gate: a passing image requirement (quick) check of every
-    contract role of the variant on the requested platform and release, by the
-    current checker."""
+def validate_report(report, architecture, release):
+    """One report: a passing image requirement (quick) check on the requested
+    platform and release, by the current checker."""
     require(report.get("contract") == CONTRACT, "Image contract differs from publication namespace")
     require(report.get("status") == "passed" and report.get("level") == "quick",
             "Publishing requires a passing image requirement (quick) check")
     require(report.get("preflight") == "passed", "The image requirement check must pass")
-    require(set(report.get("images", {})) == set(active_roles(variant)), "All contract images must be checked")
+    require(report.get("images"), "A report must check an image")
     if "mgr-modules" in report["images"]:
         requested = report["images"]["mgr-modules"].get("requested_mgr_modules")
         require(isinstance(requested, list) and requested and all(isinstance(m, str) for m in requested),
@@ -99,9 +97,21 @@ def validate_report(report, architecture, release, variant):
         require(image.get("cleanup", {}).get("status") == "passed", "Quick cleanup must pass")
         require(image.get("versions") and all(v["release"] == release for v in image["versions"].values()),
                 "Every image must use the published Ceph release " + release)
-    require(report.get("contract_sha256") == hashlib.sha256(check.runtime_script().encode()).hexdigest()
-            and report.get("checker_sha256") == hashlib.sha256(Path(check.__file__).read_bytes()).hexdigest(),
+    require(report.get("contract_sha256") == hashlib.sha256(role_check.runtime_script().encode()).hexdigest()
+            and report.get("checker_sha256") == hashlib.sha256(Path(role_check.__file__).read_bytes()).hexdigest(),
             "Check report must come from the current checker and image contract")
+
+
+def validate_reports(reports, architecture, release, variant):
+    """The publication gate: passing reports that together check every
+    contract role of the variant once. Returns the checked images by role."""
+    images = {}
+    for report in reports:
+        validate_report(report, architecture, release)
+        require(not set(images) & set(report["images"]), "Every role must be checked once")
+        images.update(report["images"])
+    require(set(images) == set(active_roles(variant)), "All contract images must be checked")
+    return images
 
 
 def verify_image(entry):
@@ -139,14 +149,14 @@ def candidate_run_matches(candidate, promotion):
 def stage(args):
     require((args.variant, args.architecture) in releases.cohorts(args.release),
             "The catalogue marks this cohort unavailable")
-    report_bytes = args.report.read_bytes()
-    report = json.loads(report_bytes)
-    validate_report(report, args.architecture, args.release, args.variant)
+    parts = {str(path.relative_to(args.reports)): path.read_bytes()
+             for path in sorted(args.reports.rglob("check-report.json"))}
+    images = validate_reports([json.loads(part) for part in parts.values()], args.architecture, args.release, args.variant)
     require(re.fullmatch(r"[0-9a-f]{40}", args.revision) is not None, "Revision must be a full commit SHA")
     run_identity(args.run_id)
     prepared = {}
     # Check every immutable local identity before uploading the first image.
-    for role, checked in report["images"].items():
+    for role, checked in sorted(images.items()):
         local = json.loads(run(["docker", "image", "inspect", checked["image_id"]]))[0]
         require(local["Id"] == checked["image_id"] and local["Os"] + "/" + local["Architecture"] == checked["platform"],
                 "Local image identity/platform differs from the tested result")
@@ -171,8 +181,8 @@ def stage(args):
                           "rootfs_diff_ids": local["RootFS"]["Layers"]}
     result = {"schema": 1, "release": args.release, "variant": args.variant, "architecture": args.architecture,
               "revision": args.revision, "run_id": args.run_id, "status": "uploading",
-              "report_sha256": hashlib.sha256(report_bytes).hexdigest(), "gate": "quick", "contract": CONTRACT,
-              "images": {}}
+              "gate": "quick", "contract": CONTRACT,
+              "reports": {name: hashlib.sha256(part).hexdigest() for name, part in parts.items()}, "images": {}}
     save(args.output, result)
     for role, entry in prepared.items():
         tag = REGISTRY + ":ci-" + args.run_id + "-" + args.variant + "-" + args.release + "-" + role + "-linux-" + args.architecture
@@ -276,7 +286,7 @@ def promote(args):
 def extensions():
     """The extension checker, imported only for extension commands, so that a
     defect in it cannot stop the publication of release images."""
-    import extension_check
+    from check import extension_check
     return extension_check
 
 
@@ -718,7 +728,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     upload = commands.add_parser("stage")
-    upload.add_argument("--report", type=Path, required=True)
+    upload.add_argument("--reports", type=Path, required=True,
+                        help="Directory of the check-report.json files of every role")
     upload.add_argument("--architecture", choices=ARCHITECTURES, required=True)
     promote_parser = commands.add_parser("promote")
     promote_parser.add_argument("--candidates", type=Path, required=True)

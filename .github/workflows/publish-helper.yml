@@ -33,10 +33,10 @@ jobs:
           persist-credentials: false
       # Refused before any build (docs/CI_ACCESS.md).
       - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
+        run: python3 -m ci.authorize require --scope publication
       - name: Plan the complete check of the helper
         id: plan
-        run: python3 image/ci_plan.py publication --helper ${{ inputs.helper }} --github-output "$GITHUB_OUTPUT"
+        run: python3 -m ci.steps publication --helper ${{ inputs.helper }} --github-output "$GITHUB_OUTPUT"
 
   unit:
     needs: plan
@@ -79,7 +79,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
+        run: python3 -m ci.authorize require --scope publication
       - uses: actions/download-artifact@v4
         with:
           name: helper-${{ inputs.helper }}-${{ matrix.architecture }}-image
@@ -98,7 +98,7 @@ jobs:
       # Refuses reports that together leave out any part of the complete check.
       - name: Upload the exact tested helper
         run: >-
-          python3 image/publish.py stage-extension --reports "$RUNNER_TEMP/reports"
+          python3 -m ci.publish stage-extension --reports "$RUNNER_TEMP/reports"
           --extension ${{ inputs.helper }} --architecture ${{ matrix.architecture }}
           --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --output "$RUNNER_TEMP/candidate/extension-candidate.json"
@@ -132,7 +132,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
+        run: python3 -m ci.authorize require --scope publication
       - uses: actions/download-artifact@v4
         with:
           pattern: extension-candidate-${{ inputs.helper }}-*
@@ -145,7 +145,7 @@ jobs:
       - name: Overwrite the helper tags with the tested digests
         id: promote
         run: >-
-          python3 image/publish.py promote-extension --extension ${{ inputs.helper }}
+          python3 -m ci.publish promote-extension --extension ${{ inputs.helper }}
           --candidates "$RUNNER_TEMP/candidates"
           --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           --output "$RUNNER_TEMP/promotion/promotion.json" --github-output "$GITHUB_OUTPUT"
@@ -185,11 +185,11 @@ jobs:
         env:
           IMAGES: ${{ needs.promote.outputs.images }}
         run: |
-          reference="$(python3 image/publish.py published-reference --extension ${{ inputs.helper }} \
+          reference="$(python3 -m ci.publish published-reference --extension ${{ inputs.helper }} \
             --architecture ${{ matrix.architecture }} --images "$IMAGES")"
           docker pull --platform linux/${{ matrix.architecture }} "$reference"
-          python3 image/extension_test.py ${{ inputs.helper }} check --image "$reference" \
-            --architecture ${{ matrix.architecture }} --output-dir "$RUNNER_TEMP/report"
+          bin/check-extension ${{ inputs.helper }} "$reference" \
+            --platform linux/${{ matrix.architecture }} --output-dir "$RUNNER_TEMP/report"
 
   distribute:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner

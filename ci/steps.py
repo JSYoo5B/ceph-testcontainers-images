@@ -1,10 +1,9 @@
-#!/usr/bin/env python3
 """Select the CI steps of a change, of a requested check or of a publication.
 
-  python3 image/ci_plan.py changed --base HEAD^1
-  python3 image/ci_plan.py request "/ci run netem packet-faults on 18.2.0"
-  python3 image/ci_plan.py publication --helper netem
-  python3 image/ci_plan.py publication --release 20.2.6
+  python3 -m ci.steps changed --base HEAD^1
+  python3 -m ci.steps request "/ci run netem packet-faults on 18.2.0"
+  python3 -m ci.steps publication --helper netem
+  python3 -m ci.steps publication --release 20.2.6
 
 Each prints the selected steps as JSON lists: units (host unit tests),
 helpers (one helper build and requirement check, with its functional tests)
@@ -20,58 +19,55 @@ from pathlib import Path
 import subprocess
 import sys
 
-import extension_check
-import extension_test
-import releases
-import scenario
+from catalog import releases
+from check import extension_check, extension_test
+from check.functional import suite
 
 HELPERS = tuple(extension_check.EXTENSIONS)
-SCENARIOS = tuple(scenario.suite.SCENARIOS)
-# The areas of the host unit tests, each `make <area>-test`, and the Python
-# versions that run it: the checkers support 3.9, and the MGR module checker
-# runs under the interpreter of the image it checks.
-UNITS = {"checker": ("3.9", "3.12"), "roles": ("3.9",), "extension": ("3.9",), "publication": ("3.9",)}
+SCENARIOS = tuple(suite.SCENARIOS)
+# The areas of the host unit tests, each a directory with its own tests, and
+# the Python versions that run it: the checkers support 3.9, and the MGR
+# module checker runs under the interpreter of the image it checks.
+UNITS = {"catalog": ("3.9",), "check": ("3.9", "3.12"), "ci": ("3.9",), "distros": ("3.9",), "roles": ("3.9",)}
 ALL = "*"
+BASES = ("official", *releases.BASES.values())
 # What a changed path starts, first match only: unit areas, helpers, and role
-# bases on the default release. An unlisted path starts every unit area.
+# bases. An unlisted path starts every unit area.
 RULES = (
-    # Shared inputs of every helper build or check, and of the role checks.
-    ("image/extension_check.py", ("extension", "publication"), ALL, ()),
-    ("image/extension_test.py", ("extension", "publication"), ALL, ()),
-    ("image/extension_runtime.py", ("extension",), ALL, ()),
-    ("image/check.py", ALL, ALL, ALL),
-    ("image/check-runtime.sh", ("checker",), (), ALL),
-    ("Makefile", ALL, ALL, ALL),
-    (".github/workflows/helper-checks.yml", ("publication",), ALL, ()),
-    (".github/workflows/role-checks.yml", ("publication",), (), ALL),
-    (".github/workflows/*", ("publication",), (), ()),
     # Tests need no image.
-    ("image/tests/*", ("checker",), (), ()),
-    ("image/roles/tests/*", ("roles",), (), ()),
-    ("image/functional/tests/*", ("checker",), (), ()),
-    ("image/extensions/tests/*", ("extension",), (), ()),
-    ("image/publication/tests/*", ("publication",), (), ()),
+    *((area + "/tests/*", (area,), (), ()) for area in UNITS),
+    # The commands, which the checks of the images run.
+    *(("bin/" + name, ("check",), (), ALL) for name in ("extract-roles", "check-role")),
+    ("bin/build-source", ("check",), (), tuple(releases.BASES.values())),
+    ("bin/*-extension", ("check",), ALL, ()),
+    ("bin/*", ("check",), (), ()),
+    # Shared inputs of every helper build or check, and of the role checks.
+    ("check/extension_check.py", ("check", "ci"), ALL, ()),
+    ("check/extension_test.py", ("check", "ci"), ALL, ()),
+    ("check/extension_runtime.py", ("check",), ALL, ()),
+    ("extensions/build.py", ("check",), ALL, ()),
+    ("check/role_check.py", ALL, ALL, ALL),
+    ("check/check-runtime.sh", ("check", "roles"), (), ALL),
+    ("check/mgr_modules.py", ("check",), (), ALL),
+    ("check/probe.py", ("check", "roles"), (), ALL),
+    ("check/functional/*", ("check",), (), ()),
+    (".github/workflows/helper-checks.yml", ("ci",), ALL, ()),
+    (".github/workflows/role-checks.yml", ("ci",), (), ALL),
+    (".github/workflows/*", ("ci",), (), ()),
     # One helper's build, probe and checks.
-    *(("image/extensions/" + name + "/*", ("extension",), (name,), ()) for name in HELPERS),
-    *(("image/extension_" + name + ".py", ("extension",), (name,), ()) for name in ("netem", "clock")),
-    ("image/*capture*.py", ("extension",), ("capture",), ()),
-    # The role build and its requirement check.
-    ("image/roles/*", ("checker", "roles"), (), ALL),
-    ("image/mgr_modules.py", ("checker",), (), ALL),
-    ("image/ci.py", ("publication",), (), ALL),
-    ("image/debian/*", ("checker",), (), ("debian",)),
-    ("image/ubuntu/*", ("checker",), (), ("ubuntu",)),
-    ("image/alpine/*", ("checker",), (), ()),
-    ("image/functional/*", ("checker",), (), ()),
-    ("image/releases.py", ALL, (), ALL),
+    *(("extensions/" + name + "/*", ("check",), (name,), ()) for name in HELPERS),
+    *(("check/extension_" + name + ".py", ("check",), (name,), ()) for name in ("netem", "clock", "capture")),
+    # The source images, the role extraction and its requirement check.
+    ("roles/*", ("check", "roles"), (), ALL),
+    ("distros/source.py", ("distros",), (), tuple(releases.BASES.values())),
+    *(("distros/" + base + "/*", ("distros",), (), (base,)) for base in releases.BASES.values()),
+    ("distros/*", ("distros",), (), ()),
+    ("catalog/releases.py", ALL, (), ALL),
     # The catalogue's data and the publication scripts build nothing.
-    ("image/releases.json", ALL, (), ()),
-    ("image/publish.py", ("extension", "publication"), (), ()),
-    ("image/distribute.py", ("publication",), (), ()),
-    ("image/authorize.py", ("publication",), (), ()),
-    ("image/ci_command.py", ("publication",), (), ()),
-    ("image/ci_plan.py", ("publication",), (), ()),
-    ("image/scenario.py", ("publication",), (), ()),
+    ("catalog/releases.json", ALL, (), ()),
+    ("ci/cohort.py", ("ci",), (), ALL),
+    ("ci/publish.py", ("ci",), (), ()),
+    ("ci/*", ("ci",), (), ()),
 )
 # A documentation file needs no step in any directory.
 DOCUMENTATION = ("*.md", "docs/*", "LICENSE", ".idea/*", ".github/ISSUE_TEMPLATE/*")
@@ -96,21 +92,32 @@ def steps(units=(), helpers=(), roles=()):
             "helpers": list(helpers), "roles": list(roles)}
 
 
+def default_bases():
+    return ["official", *(releases.base(releases.DEFAULT, name) for name in releases.DISTRIBUTIONS)]
+
+
+def base_cells(base):
+    """The cohorts of one release on a base."""
+    release = releases.DEFAULT if base == "official" else releases.representative(base)
+    variant = base if base == "official" else next(
+        name for name in releases.DISTRIBUTIONS if releases.base(release, name) == base)
+    return [role_cell(release, variant, architecture) for architecture in releases.release(release)[variant]["architectures"]]
+
+
 def changed(paths):
-    """The automatic steps of a change: no functional test, and one release."""
+    """The automatic steps of a change: no functional test, and one release
+    of each base. Every base means those of the default release."""
     units, helpers, bases = set(), set(), set()
     for path in paths:
         if any(fnmatchcase(path, pattern) for pattern in DOCUMENTATION):
             continue
         rule = next((rule[1:] for rule in RULES if fnmatchcase(path, rule[0])), (ALL, (), ()))
-        for chosen, names, every in zip((units, helpers, bases), rule, (UNITS, HELPERS, releases.VARIANTS)):
+        for chosen, names, every in zip((units, helpers, bases), rule, (UNITS, HELPERS, default_bases())):
             chosen.update(every if names == ALL else names)
     return steps(units,
                  [helper_cell(helper, architecture) for helper in HELPERS if helper in helpers
                   for architecture in releases.ARCHITECTURES],
-                 [role_cell(releases.DEFAULT, variant, architecture) for variant in releases.VARIANTS
-                  if variant in bases for architecture in releases.ARCHITECTURES
-                  if (variant, architecture) in releases.cohorts(releases.DEFAULT)])
+                 [cell for base in BASES if base in bases for cell in base_cells(base)])
 
 
 def one_of(kind, value, choices):
@@ -205,7 +212,7 @@ def helper_publication(helper):
     one_of("published helper", helper, extension_check.PUBLISHED)
     tests = [(test, release) for release in (releases.helper_releases(helper) if helper in extension_test.TESTS else ())
              for test in extension_test.TESTS[helper]]
-    return steps(("extension",), [helper_cell(helper, architecture, tests) for architecture in releases.ARCHITECTURES])
+    return steps(("check",), [helper_cell(helper, architecture, tests) for architecture in releases.ARCHITECTURES])
 
 
 def role_publication(release):
@@ -213,7 +220,7 @@ def role_publication(release):
     releases.single(release)
     cells = [role_cell(release, variant, architecture) for variant in releases.VARIANTS
              for architecture in releases.ARCHITECTURES if (variant, architecture) in releases.cohorts(release)]
-    return {"units": steps(("checker", "roles"))["units"],
+    return {"units": steps(("check", "distros", "roles"))["units"],
             "bases": [{"variant": variant, "cohorts": [cell for cell in cells if cell["variant"] == variant]}
                       for variant in releases.VARIANTS if any(cell["variant"] == variant for cell in cells)]}
 

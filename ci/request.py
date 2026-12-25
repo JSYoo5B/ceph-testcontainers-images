@@ -1,7 +1,7 @@
 """Authorize one /ci command without checking out pull request code.
 
 The trusted revision decides who may run a command, on which commit, and that
-the command is made of plain words. image/ci_plan.py of the requested commit
+the command is made of plain words. ci/steps.py of the requested commit
 then decides which steps the words name, or refuses them.
 """
 import argparse
@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import re
 
-import authorize
+from ci import authorize
 
 # Plain lower-case words only: the text reaches later steps, and names the
 # commit status, which GitHub limits.

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Decide whether a workflow attempt may build images or write to a registry.
 
 Only the repository owner may start, or retry, work that builds images on

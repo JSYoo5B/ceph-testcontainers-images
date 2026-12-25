@@ -6,7 +6,8 @@ offers is refused as environment_ineligible (exit 3) before any build,
 distinct from a build or check failure. preflight.json records the decision.
 
 The build and the image requirement (quick) check are the publication gate: a
-failure in either fails the command. image/scenario.py runs one functional
+failure in either fails the command. Each role has its own check report,
+quick/<role>/check-report.json. ci/scenario.py runs one functional
 scenario on the images that this command built or that --save kept.
 """
 import argparse
@@ -15,11 +16,11 @@ from pathlib import Path
 import subprocess
 import sys
 
-import releases
+from catalog import releases
+from distros import source
+from roles import extract
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "roles"))
-import build as role_build
-
+BIN = Path(__file__).resolve().parents[1] / 'bin'
 INELIGIBLE = 3
 LOADER = '/lib64/ld-linux-x86-64.so.2'
 
@@ -52,7 +53,7 @@ def checked_mgr_modules(output):
     must require, from its plan: every packaged module except those that
     cannot run in the source image either."""
     plan = json.loads((output/'build'/'plan.json').read_text())
-    checked = role_build.checked_mgr_modules(plan, "mgr-modules")
+    checked = extract.checked_mgr_modules(plan, "mgr-modules")
     if not checked:
         raise RuntimeError("The build recorded no usable mgr-modules inventory")
     return checked
@@ -63,16 +64,24 @@ def image_tags(release, variant):
     return {role: f'ceph-testcontainers:{variant}-{release}-{role}' for role in releases.roles(variant)}
 
 
-def build_command(release, variant, architecture, output):
-    # The check runs apart from the build, with the report path that stage reads.
-    return ['make', 'role-images', 'VARIANT='+variant, 'CEPH_RELEASE='+release, 'PLATFORM=linux/'+architecture,
-            'ROLE_OUTPUT='+str(output/'build'), 'ROLE_CHECK=none']
+def build_commands(release, variant, architecture, output):
+    """The commands that build the role images: the official source is the
+    catalogue's pinned native child, any other source is built first."""
+    platform = ['--platform', 'linux/'+architecture]
+    if variant == 'official':
+        commands, image = [], releases.official(release, architecture)
+    else:
+        base = releases.base(release, variant)
+        commands, image = [[str(BIN/'build-source'), base, release, *platform]], source.default_name(base, release)
+    return [*commands, [str(BIN/'extract-roles'), image, *platform, '--output-name',
+                        f'ceph-testcontainers:{variant}-{release}', '--output-dir', str(output/'build')]]
 
 
-def check_command(release, variant, architecture, output, modules=()):
+def check_command(role, image, architecture, output, modules=()):
     """modules is the checked MGR inventory that the requirement check of the
     mgr-modules image must require."""
-    return role_build.check_command(image_tags(release, variant), 'quick', output/'quick', modules, 'linux/'+architecture)
+    return [str(BIN/'check-role'), role, image, '--platform', 'linux/'+architecture, '--output-dir', str(output/'quick'/role),
+            *(word for module in modules for word in ('--mgr-module', module))]
 
 
 def main(argv=None, probe=loader_levels, execute=subprocess.run):
@@ -82,7 +91,7 @@ def main(argv=None, probe=loader_levels, execute=subprocess.run):
     parser.add_argument('--architecture', choices=releases.ARCHITECTURES, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--save', type=Path, metavar='TAR',
-                        help='Also save the checked images for image/scenario.py in another job')
+                        help='Also save the checked images for ci/scenario.py in another job')
     args = parser.parse_args(argv)
     args.output.mkdir(parents=True, exist_ok=True)
     record = {'release': args.release, 'variant': args.variant, 'architecture': args.architecture}
@@ -100,10 +109,20 @@ def main(argv=None, probe=loader_levels, execute=subprocess.run):
         return 2
     record['status'] = 'passed'
     (args.output/'preflight.json').write_text(json.dumps(record, indent=2) + '\n')
-    execute(build_command(args.release, args.variant, args.architecture, args.output), check=True)
+    for command in build_commands(args.release, args.variant, args.architecture, args.output):
+        execute(command, check=True)
     # The requirement check needs the inventory that the build packaged.
     modules = checked_mgr_modules(args.output) if 'mgr-modules' in releases.roles(args.variant) else ()
-    execute(check_command(args.release, args.variant, args.architecture, args.output, modules), check=True)
+    failed = []
+    for role, image in image_tags(args.release, args.variant).items():
+        try:
+            execute(check_command(role, image, args.architecture, args.output, modules if role == 'mgr-modules' else ()),
+                    check=True)
+        except subprocess.CalledProcessError:
+            failed.append(role)
+    if failed:
+        print('Image requirements failed for: ' + ', '.join(failed), file=sys.stderr)
+        return 1
     if args.save:
         execute(['docker', 'save', '--output', str(args.save), *image_tags(args.release, args.variant).values()], check=True)
     return 0

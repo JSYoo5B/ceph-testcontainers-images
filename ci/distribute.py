@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Distribute accepted publications to the role and helper repositories.
 
 ghcr.io/jsyoo5b/ceph-testcontainers-images remains the canonical publication:
@@ -34,8 +33,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import publish
-import releases
+from ci import publish
+from catalog import releases
 
 NAMESPACES = ("ghcr.io/jsyoo5b", "docker.io/jsyoo5b")
 PREFIX = "ceph-testcontainers-"

@@ -1,7 +1,7 @@
 name: checks
 
 # The automatic checks of a change, on every pull request and on main:
-# image/ci_plan.py selects the host unit tests, helper builds and role builds
+# ci/steps.py selects the host unit tests, helper builds and role builds
 # that the changed paths need. No functional test runs here; the repository
 # owner requests one with a /ci comment (docs/CI_ACCESS.md).
 on:
@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - name: Select the steps of the changed paths
         id: plan
-        run: python3 image/ci_plan.py changed --base HEAD^1 --github-output "$GITHUB_OUTPUT"
+        run: python3 -m ci.steps changed --base HEAD^1 --github-output "$GITHUB_OUTPUT"
 
   unit:
     needs: select

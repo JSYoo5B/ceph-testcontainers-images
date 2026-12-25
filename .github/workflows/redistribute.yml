@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: 'Exactly one Ceph patch version from image/releases.json, for example 19.2.7'
+        description: 'Exactly one Ceph patch version from catalog/releases.json, for example 19.2.7'
         required: true
         type: string
       base:
@@ -40,7 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Require the repository owner and the default branch
-        run: python3 image/authorize.py require --scope publication
+        run: python3 -m ci.authorize require --scope publication
       # All, a list, a pattern, an empty or unknown release and a run that
       # is not a run ID are refused here, before any artifact or registry read.
       - name: Refuse anything but one base of one catalogued release and workflow run IDs
@@ -49,7 +49,7 @@ jobs:
           RUN_ID: ${{ inputs.run_id }}
           PROGRESS_RUN_ID: ${{ inputs.progress_run_id || inputs.run_id }}
         run: >-
-          python3 image/distribute.py admit --subject "$SUBJECT"
+          python3 -m ci.distribute admit --subject "$SUBJECT"
           --source-run "$RUN_ID" --progress-run "$PROGRESS_RUN_ID"
 
   distribute:
