@@ -2,7 +2,7 @@ name: role checks
 
 # Builds the role images of one base, release and architecture and checks their
 # image requirements, then runs each selected functional scenario on those same
-# images, one job for each scenario (docs/RELEASES.md).
+# images, one job for each scenario (docs/MAINTAINING.md).
 on:
   workflow_call:
     inputs:
@@ -37,7 +37,7 @@ jobs:
     steps:
       # A requested check runs only for the owner, on every attempt: the
       # trusted revision decides before the requested commit is checked out
-      # (docs/CI_ACCESS.md).
+      # (docs/MAINTAINING.md).
       - uses: actions/checkout@v4
         if: github.event_name == 'issue_comment'
         with:

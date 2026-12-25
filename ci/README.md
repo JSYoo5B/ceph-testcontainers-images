@@ -10,4 +10,4 @@ What only the workflows need; builds and checks are the commands in
 - `publish`: stage the checked images, publish them by digest and check what is
   published. `registry` holds its registry access.
 
-[CI and publication access](../docs/CI_ACCESS.md) describes the workflows.
+[Maintaining](../docs/MAINTAINING.md) describes the workflows.

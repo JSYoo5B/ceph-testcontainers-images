@@ -1,43 +1,44 @@
-# Image Requirements
+# Requirements
 
-## Purpose
+An image can take a role when it has every program, library, module and plugin
+that this document lists for the role. The list is exactly what
+[ceph-testcontainers-go](https://github.com/JSYoo5B/ceph-testcontainers-go)
+uses. The official Ceph image meets it for every role, and
+[`bin/check-role`](CHECKING.md) checks any other image. How an image is built,
+and on which distribution, does not matter.
 
-The Go module requires callers to supply an image. Role images are optional,
-smaller replacements for the official Ceph image. The official image is the
-compatibility reference for every
-release in [the release catalogue](RELEASES.md). All baseline features
-must work with that image unmodified.
-
-Opt-in extension features, which a caller selects explicitly, may use an additional extension image with tools that the official image does not ship. They never change these requirements; see [Extension Images](EXTENSIONS.md).
-
-Other images are used when the official image is too large for the tests at hand, or when tests must run against a custom Ceph build. This document defines what such an image must provide. Any image that meets these requirements can replace the official image, and `bin/check-role` verifies a given image against them.
-
-The requirements include every component that tests depend on and exclude components that only operations need. The official image also ships, for example:
-
-- the MGR dashboard and its frontend
-- disk prediction and the machine learning libraries it pulls in
-- cephadm, ceph-volume and LVM tooling
-- NFS Ganesha and iSCSI gateways
-- compilers and development headers
-
-None of these is required. Images may still contain them, or any other additional executable. A test that needs an additional MGR module, such as the dashboard, selects the optional mgr-modules role for its MGRs.
-
-The testcontainers module supplies all cluster setup at run time: configuration, keyrings, bootstrap commands and entrypoints. Images carry no setup logic. Any build method, distribution, package manager, file layout or label scheme is acceptable; building the image is up to its owner. For a ready-made option, [role images](ROLE_IMAGES.md) can be extracted from the official image.
+An extension image has a separate contract; see [Building extensions](EXTENSIONS.md).
 
 ## Roles
 
-The [role capability table](ROLES.md#role-images) defines what the checker
-expects for each role. An explicit `all` image must satisfy the five baseline
-roles: essential, client, cephfs, rbd-aux and rgw. MON, MGR and OSD still run
-in separate containers. To check additional MGR modules, supply an optional
-[mgr-modules image](ROLES.md#the-mgr-modules-role) for the MGR process.
-MON and OSD continue to use essential.
+| Role | Required capability |
+| --- | --- |
+| essential | MON, MGR, OSD and offline store tools `ceph-bluestore-tool`, `ceph-objectstore-tool`, `ceph-kvstore-tool` and `ceph-monstore-tool`; ceph CLI, keyring/monmap bootstrap, CRUSH map compilation with `crushtool`, Python command supervision, release always-on MGR modules and volumes/rbd_support/mirroring/snap_schedule with dependencies; BlueStore, rbd/rgw/cephfs/hello/lock classes, compressor and erasure-code plugins |
+| client | ceph/rados/rbd and offline CRUSH/OSD map diagnostics (`crushtool`, `osdmaptool`); Python rados/rbd/cephfs, ceph_argparse/ceph_daemon; libradosstriper, librbd LUKS1/LUKS2, libcryptsetup and cryptsetup executable; Python command supervision and [kernel client userspace](#kernel-client-userspace) |
+| cephfs | MDS, cephfs-mirror and recovery tools `cephfs-journal-tool`, `cephfs-data-scan` and `cephfs-table-tool`, their libraries, local ceph CLI and Python process supervision for cephfs-mirror admin-socket reads |
+| rbd-aux | rbd-mirror and cache-capable client runtime: rados/rbd CLI/bindings, ceph-immutable-object-cache and the librbd parent_cache plugin, local ceph CLI and Python process supervision for cache operations |
+| rgw | RGW Beast/TLS, radosgw-admin, mv and readlink; ceph/Python runtime for independently invoked per-zone setup containers, and Python process supervision for gateway-local administration |
+| all | Union of the five responsibilities |
+| mgr-modules | Optional replacement MGR process image: the baseline MGR of essential plus additional MGR modules; see [below](#the-mgr-modules-role) |
+
+- MON, MGR and OSD run in separate containers of the `essential` image. MGR
+  modules, OSD classes and plugins belong to the image of their daemon.
+- Ordinary RBD needs `essential` and `client`, not `rbd-aux`. The immutable
+  object cache, its plugin and the librbd client that uses them run in one
+  container, so `rbd-aux` has all three.
+- An image may contain more than its role needs. An optional program never
+  brings in the packages of another role: `client` keeps `ceph-dencoder` where
+  its own packages include it.
+- No role falls back to another image. A missing role is an error.
+- The offline tools need an image of the same Ceph release as the store, and the
+  daemon that owns the store must be stopped. `cephfs-data-scan` and
+  `cephfs-table-tool` need a running RADOS instead.
 
 ## Common requirements
 
-These apply to every role. The official image meets all of them.
+These apply to every role.
 
-- Platform: Linux `arm64` or `amd64`. Containers run as root. [Runtime Contents and Controls](RUNTIME_CONTROLS.md) lists the restrictions that each operation supports.
+- Platform: Linux `arm64` or `amd64`. Containers run as root. See [Runtime permissions](#runtime-permissions).
 - Entry: the module overrides entrypoint and command. Images must not depend on cephadm, systemd or an image-specific entrypoint, and daemons run in the foreground.
 - Shell and utilities: `/bin/sh` and the core utilities `mkdir`, `cp`, `cat`, `rm`, `test`, `sleep`, `hostname` and `awk` are executables on `PATH`, as in the official image. `hostname -i` prints the container address, and `sleep infinity` keeps an idle container running.
 - Filesystem: the standard Ceph paths `/etc/ceph`, `/var/lib/ceph`, `/var/run/ceph` (a symlink to `/run/ceph` is fine) and `/var/log/ceph` are writable, `/tmp` is sticky (normally `1777`), and new directories can be created for files the module copies in.
@@ -45,47 +46,32 @@ These apply to every role. The official image meets all of them.
 - Identity: the image contains no cluster. FSID, CephX keys, daemon IDs, addresses and ports are injected at run time, and daemons start from empty data directories.
 - Networking: daemons accept addresses supplied at run time on both bridge and Linux host networks. No address, port or endpoint is fixed in the image.
 - Storage: OSDs initialize with `--mkfs` on a sparse BlueStore file. Ordinary daemon and userspace scenarios need no block devices, LVM, privileged mode or kernel mounts.
-- Versions: Ceph executables report `ceph version <release> (<commit>)` for `--version`.
-  `ceph-monstore-tool` needs a store-path and command before that global
-  option: the quick check uses a nonexistent path with `get monmap --version`,
-  which exits before opening a store. Quincy and Reef also validate the
-  arguments to `ceph-objectstore-tool` first. The checker supplies a nonexistent
-  data path and `--op list --version` and requires the version line. All Ceph executables in one image report the same release and commit, and images combined in one cluster report the same release.
+- Versions: Ceph executables report `ceph version <release> (<commit>)` for `--version`. All Ceph executables in one image report the same release and commit, and images combined in one cluster report the same release.
 
 ## Role requirements
 
-The [role capability table](ROLES.md) specifies executables, libraries and
-bindings. MGR modules and OSD classes/plugins remain inside essential; mgr-modules
-carries the MGR daemon and its modules when a test replaces the MGR image.
-Client includes ordinary CLI/bindings, encryption/striper clients and offline
-map tools. The cache daemon, parent-cache plugin and consuming librbd stay
-together in rbd-aux. RGW administration belongs to rgw; CephFS daemons and
-mirror runtime belong to cephfs. No optional role falls back to essential.
-
-The `essential`, `client`, `rgw`, `rbd-aux` and `cephfs` roles (and aggregate `all`) provide
-`python3` on `PATH` with the Linux process primitives used to supervise
-control commands, kernel owner commands, gateway administration, cache commands and cephfs-mirror admin-socket reads.
-Control HTTP and TLS probes also import `urllib.request` and `ssl` on essential.
-The quick checker starts a child in its own process group, observes its exit
-with `waitid(..., WNOWAIT)` and checks group access before reaping it.
-Retaining the child through this sequence lets the supervisor stop its own
-process group without signaling a recycled PID.
+`essential`, `client`, `rgw`, `rbd-aux`, `cephfs` and `all` provide `python3` on
+`PATH`. The library runs its commands under a Python supervisor, so Python must
+be able to start a child in its own process group, observe its exit with
+`waitid(..., WNOWAIT)` and signal the group. On `essential`, Python also imports
+`urllib.request` and `ssl` for the HTTP and TLS probes.
 
 ### Kernel client userspace
 
-The Go fixtures can run a privileged helper using `client` or `all`.
-Both images must supply the userspace entry points even when the test uses only ordinary clients.
+The library can start a privileged helper from `client` or `all` that maps an
+RBD image or mounts CephFS through the kernel. Both images therefore provide:
 
-- The helper maps an image with `rbd device map`. Cleanup and recovery remove the mapping through the kernel RBD bus (`remove_single_major` or `remove`).
-- Python `ctypes.CDLL(None, use_errno=True)` must resolve `setns` for namespace entry, `sethostname` for the CephFS client, and `mount` and `umount2` for mounting and release.
+- `rbd device map`. The helper removes the mapping through the kernel's RBD bus.
+- The libc symbols `setns`, `sethostname`, `mount` and `umount2`, reachable with
+  `ctypes.CDLL(None, use_errno=True)`.
 
-The [quick check](TEST_SCENARIOS.md#quick-checks) reads command help and looks up these symbols without calling them.
-The engine supplies the kernel drivers. For a fresh ext4 volume the caller supplies a separate formatter image with `mkfs.ext4`.
-See [runtime controls](RUNTIME_CONTROLS.md#runtime-controls-by-operation) for each container's access.
+The engine provides the kernel drivers. To format a new ext4 volume, the caller
+supplies another image with `mkfs.ext4`.
 
 ## Where each component is used
 
-The table lists what a testcontainers module does with each component. Rows marked `common` apply to every role. Each component is part of the official image. A role image keeps every component of its role even when a test does not exercise the feature, so that it can replace the official image in every topology.
+This table names the library feature that needs each component. `common` applies
+to every role.
 
 | Component | Role | Used for |
 | --- | --- | --- |
@@ -109,7 +95,7 @@ The table lists what a testcontainers module does with each component. Rows mark
 | Python `rados`/`rbd`, librbd encryption, `cryptsetup` | `client` | Userspace encrypted RBD creation/read and external LUKS passphrase changes on regular-file raw exports; RADOS compound class calls and locking |
 | Python `cephfs` | `client` | Userspace CephFS I/O helpers, such as directory pinning and clone identity checks |
 | `python3` | `essential/client` | RGW HTTP and TLS readiness probes, S3, RBD and CephFS client helpers |
-| `curl` | Optional metadata comparison in the zone's setup image (default `rgw`) | Supervised GET requests to the RGW multisite metadata master's admin log endpoint. This path requires curl; the role's baseline quick check does not qualify it, and the library retains its existing combined-status fallback when the tool is absent. A caller-selected setup image can supply it. |
+| `curl` | Optional metadata comparison in the zone's setup image (default `rgw`) | Supervised GET requests to the RGW multisite metadata master's admin log endpoint. `curl` is optional: `bin/check-role` does not require it, and the library has a fallback without it. |
 | `ceph-immutable-object-cache`, librbd `parent_cache` plugin | `rbd-aux` | The RBD immutable object cache: the daemon runs in a client container and caches parent-image objects of clones for librbd clients there that enable `rbd_parent_cache_enabled` |
 | util-linux `flock`, Python `ctypes` reaching libc `renameat2`, and `realpath`, `stat`, `sha256sum`, `readlink`, `ln`, `mv`, `dirname`, `cut`, `head`, `tail`, `touch`, `rmdir`, `ls`, `tr`, `find`, `grep` | `rbd-aux` | The Go library's immutable object cache lease, a shell state machine in that client container: `flock -E 75 -w 1 -x` on a read-only directory descriptor serializes its mutations, `RENAME_NOREPLACE` hands off names and directories, and it uses the GNU forms `realpath -m`, `stat -c %d:%i:%w:%f`, `find -printf`, `ln -T`/`ln -sT` (refusing an existing directory as well as a file), `mv -nT` and fractional `sleep`. The library itself probes `RENAME_NOREPLACE` on the cache filesystem at start |
 | MGR always-on modules | `essential` | Required for `HEALTH_OK`; a missing module or dependency raises a health error |
@@ -133,38 +119,110 @@ The table lists what a testcontainers module does with each component. Rows mark
 | `cephfs-journal-tool` | `cephfs` | Offline MDS journal inspection, export and header backup, run from a cephfs container against a stopped or failed filesystem |
 | `cephfs-data-scan`, `cephfs-table-tool` | `cephfs` | Metadata reconstruction from data-pool objects and MDS table inspection/reset, with live RADOS and caller-prepared filesystem/MDS state |
 
-Daemons that are not requested are not started. An image with `rbd-mirror` does not start a mirror daemon in a single cluster, and an `all` image used for OSDs does not start MGR or RGW processes.
+## The mgr-modules role
+
+`mgr-modules` replaces only the image of the MGR process, for tests that need a
+module which `essential` does not have, such as the dashboard. MON and OSD stay
+on `essential`. The role is not part of `all`.
+
+### Baseline role
+
+Any image used as `mgr-modules` must provide, like the MGR of `essential`:
+
+- `ceph-mgr` with its ELF and Python runtime, and the local CLI `ceph` and
+  `ceph-conf`. Its release and commit must match the cluster's other role
+  images; the checker refuses a role set with different releases.
+- The launch path the module injects: `/bin/sh`, `mkdir` and `cp` for the
+  MGR script, writable `/etc/ceph`, `/var/lib/ceph`, `/var/run/ceph`,
+  `/var/log/ceph` and `/tmp`, supplied networking and a caller-controlled
+  entrypoint. Readiness runs `test -S` on the admin socket. The other common
+  requirements of [this document](#common-requirements) apply too.
+  Admin socket commands to the MGR run from the control container through
+  the shared run directory, not inside the MGR image.
+- The baseline modules: the release's always-on modules (balancer, crash,
+  devicehealth, orchestrator, pg_autoscaler, progress, rbd_support, status,
+  telemetry and volumes, as `ceph mgr module ls` reports them) and volumes, rbd_support,
+  mirroring and snap_schedule, each with `mgr_module.py` and the transitive
+  Python and module dependencies. These keep cluster health and the RBD,
+  CephFS and RGW fixtures working when the MGR runs from this image.
+
+### Published image
+
+The published `mgr-modules` image has every MGR module that the official image
+of the release ships, with everything that the modules import. For 20.2.4 these
+are 34 modules, among them `dashboard`, `cephadm`, `diskprediction_local`,
+`k8sevents` and `rook`. `image-manifest.json` and the
+`io.ceph-testcontainers.mgr-modules` label list them. A module that cannot run in
+the official image cannot run here either; the
+`io.ceph-testcontainers.mgr-modules-source-cannot-run` label names it with the
+reason, and the check does not require it.
+
+### Your own image
+
+An image of your own needs the baseline and the modules that your tests use, not
+the whole published list. `bin/check-role mgr-modules <image> --mgr-module <name>`
+requires a module in addition to the baseline; any module name is accepted.
+
+An installed module is not enabled. The caller enables and configures it. Some
+modules also need an outside system that no image provides: `cephadm`, `rook` and
+`k8sevents` need managed hosts or a Kubernetes cluster, parts of the dashboard and
+`nfs` need an orchestrator, and `alerts`, `influx`, `telegraf` and `prometheus`
+need a receiver.
+
+## Runtime permissions
+
+Permissions follow the operation, not the image. The privileges of a kernel
+client are never the default of an ordinary client from the same image.
+
+| Operation | Image | User | Privileges | Filesystem |
+| --- | --- | --- | --- | --- |
+| Ceph daemons, bootstrap, userspace clients and command containers | Role images | root | Engine defaults; no device access | Writable root filesystem |
+| Go kernel helper for RBD mapping, filesystem mounting and recovery | client or all | root | Privileged, host PID namespace, engine `/dev` and owner state bound into the helper | Writable root filesystem |
+| Formatting a fresh ext4 volume (`mkfs.ext4`) | Caller-selected formatter | Formatter image’s default user | Read/write access to the owned device, no network or privileged mode | Writes the filesystem to the device |
+| Application under test that consumes a prepared device or mount | The caller's image | The caller's | Only the handed-off device or mount; no Ceph tools, credentials or mount privilege | The caller's |
+| netem | netem helper | root | `NET_ADMIN` alone in the target's network namespace | Writable |
+| capture | capture helper | `tcpdump` | `NET_RAW` alone, no `no-new-privileges` | `/tmp` writable |
+| blockio | blockio helper | root | Privileged, the engine's `/dev`, no network | Writable |
+| insmoder | insmoder helper | root | Privileged, host PID namespace, no network | Read-only with a `/tmp` tmpfs |
+| clock | clock helper | never runs | none: the caller copies its files out | not started |
+
+For ordinary daemon and userspace containers:
+
+- Running as another user than root is not supported.
+- With a read-only root filesystem, the caller supplies writable mounts for
+  `/etc/ceph`, `/var/lib/ceph`, `/var/run/ceph` (or `/run/ceph`),
+  `/var/log/ceph`, `/tmp` and every directory that receives a copied file.
+- `no-new-privileges` and the default seccomp profile of the engine work.
+- No daemon or userspace client gets a capability beyond the engine's defaults.
+
+## What a tag guarantees
+
+A published tag is built again when it lacks a component or has a packaging
+defect. The new image has the same tag, so whoever selects the tag gets the fix.
+Whoever pins a digest does not.
+
+- A new build of a tag may add components and update distribution packages. The
+  Ceph version stays the one in the tag.
+- It passes the same check as the first build.
+- It never removes a requirement that this document lists for the role, or that
+  [an extension contract](EXTENSIONS.md) lists for the helper. A change that
+  removes one gets a new tag: a new role name, or the next contract version of the
+  helper. The old tags keep what they had.
 
 ## Library preflight checks
 
-The Go library owns the operation requirement list in
-`ceph/preflight/images.go` and shares its probes with the operations. This table
-maps those stable check keys to the image requirements documented here. Its
-membership is compared by the library's
-`.github/scripts/check_image_requirements.py --images-root <images-checkout>`.
-Adding or removing a library check requires updating this table and the linked
-requirement. The table is a consumer contract index, not another image checker
-or a claim that preflight checks every requirement of a role.
-
-The Dashboard preflight reads actual native MGR metadata from a temporary
-MON/MGR fixture. The quick check's Python module dependency/load probe uses
-substitutes for MGR's embedded bindings; it does not establish native `CanRun`.
-Likewise, the clock operation's manifest/ELF admission is distinct from the
-publication check's complete filesystem and target-load qualification.
-
-Select each offline tool contract on the image that will run the tool.
-Before coordinated MON reopen, also select `monitor-validation` on the
-retained MON daemon image. These checks probe the Python supervisor and
-look up executables without running a store tool or opening a store.
+The library can check an image before it starts an operation. This table maps the
+keys of those checks to the requirements above. The library compares it with its
+own list, so a change of its checks changes this table too.
 
 <!-- BEGIN library-preflight -->
 | Contract | Check key | Requirement | Documentation |
 | --- | --- | --- | --- |
-| `blockio` | `blockio.image-tools` | Keeper image tools and executable startup | [blockio image contract](EXTENSIONS.md#image-contract-2) |
-| `netem` | `image.netem-tools` | Network fault helper tools, versions and JSON queries | [netem image contract](EXTENSIONS.md#image-contract) |
+| `blockio` | `blockio.image-tools` | Keeper image tools and executable startup | [blockio image contract](EXTENSIONS.md#blockio-image-contract) |
+| `netem` | `image.netem-tools` | Network fault helper tools, versions and JSON queries | [netem image contract](EXTENSIONS.md#netem-image-contract) |
 | `zone-boundary` | `image.zone-tools` | Zone router/route-agent sleep, sh, cat, wc and ip tools | [zone boundary helper](IMAGE_REQUIREMENTS.md#zone-boundary-helper) |
-| `capture` | `image.capture` | Capture helper tools, non-root user, version and filter compilation | [capture image contract](EXTENSIONS.md#image-contract-1) |
-| `clock` | `image.clock-interposer` | Default-build manifest, matching file hash and ELF admission | [clock image contract](EXTENSIONS.md#image-contract-3) |
+| `capture` | `image.capture` | Capture helper tools, non-root user, version and filter compilation | [capture image contract](EXTENSIONS.md#packet-capture-image-contract) |
+| `clock` | `image.clock-interposer` | Default-build manifest, matching file hash and ELF admission | [clock image contract](EXTENSIONS.md#clock-image-contract) |
 | `native-command` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
 | `bootstrap` | `image.bootstrap-tools` | First MON's executable lookups | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `rgw-metadata` | `image.curl` | Multisite metadata transport's curl lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
@@ -173,7 +231,7 @@ look up executables without running a store tool or opening a store.
 | `immutable-object-cache` | `image.cache.flock` | Cache lease flock executable | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `immutable-object-cache` | `image.cache.binary` | Immutable object cache executable | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `immutable-object-cache` | `image.cache.plugin` | librbd parent_cache plugin | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
-| `dashboard` | `image.dashboard` | Native MGR's Dashboard module availability and CanRun | [optional MGR role](ROLES.md#the-mgr-modules-role) |
+| `dashboard` | `image.dashboard` | Native MGR's Dashboard module availability and CanRun | [optional MGR role](IMAGE_REQUIREMENTS.md#the-mgr-modules-role) |
 | `ceph-objectstore-tool` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
 | `ceph-objectstore-tool` | `image.ceph-objectstore-tool` | `ceph-objectstore-tool` executable lookup | [component uses](IMAGE_REQUIREMENTS.md#where-each-component-is-used) |
 | `ceph-bluestore-tool` | `image.python3` | Python supervisor's Linux process primitives | [role requirements](IMAGE_REQUIREMENTS.md#role-requirements) |
@@ -191,39 +249,7 @@ look up executables without running a store tool or opening a store.
 
 ### Zone boundary helper
 
-The caller-selected helper of `ceph.ZoneConfig.WithHelperImage` provides
-`sleep`, `sh`, `cat`, `wc` and `ip` for its routers and route agents. The zone
-image preflight shares the operation's tool probe and refusal classification;
-in particular, it checks `cat` and `wc` before zone setup uses them. Root,
-router sysctls and route-agent `NET_ADMIN` remain engine configuration checks.
-
-This consumer contract is separate from the five-tool netem image contract
-(`sh`, `sleep`, `tc`, `ip`, `python3`). A minimal zone helper can satisfy it
-without `tc` or `python3`; selecting the published netem helper is one way to
-supply the zone tools. It is a library operation requirement, not an additional
-role baseline or extension publication gate.
-
-## Validation
-
-`bin/check-role` verifies these requirements for any local
-image, and `bin/test-roles` runs a functional scenario. Quick checks verify required executable, library and class presence
-and loading. Functional checks exercise real cluster operations. Missing
-requirements fail validation; file presence or a successful `--version`
-does not establish functional compatibility.
-
-Netem and capture require functional checks in addition to their quick checks.
-Clock, blockio and insmoder require quick checks. Netem and clock use each
-published release's official and essential images, so an unavailable essential
-tag can block those helpers. Capture uses official images. Blockio and
-insmoder need no target.
-
-The quick check alone gates role image publication. The requirements are the
-commands, daemons and libraries that ceph-testcontainers-go uses, so an image
-that lacks one cannot serve its role at all and is not published. Whether a
-provided command or daemon works without defects is a separate question: the
-official image can carry a release's own bugs. The functional scenarios answer
-part of it. They run on request as extra evidence and do not block publication
-(see [Releases](RELEASES.md#building-checking-and-publishing)).
-
-See [Test Scenarios](TEST_SCENARIOS.md) for checker commands, scenario steps,
-pass criteria, validation scope and result interpretation.
+The image that a caller gives to `ceph.ZoneConfig.WithHelperImage` provides
+`sleep`, `sh`, `cat`, `wc` and `ip` for the routers and route agents of a zone.
+The published `netem` helper has all of them. A smaller image without `tc` and
+`python3` also works.

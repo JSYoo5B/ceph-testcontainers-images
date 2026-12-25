@@ -1,7 +1,7 @@
 name: publish one role base
 
 # Builds, checks and publishes the role images of one base of one release, for
-# the publish-roles workflow (docs/RELEASES.md).
+# the publish-roles workflow (docs/MAINTAINING.md).
 on:
   workflow_call:
     secrets:

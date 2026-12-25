@@ -2,7 +2,7 @@ name: publish checked images
 
 # Publishes the images that the calling run built and checked, by digest, to
 # the role or helper repositories on GHCR and Docker Hub
-# (docs/RELEASES.md#publication). The subject is exactly one base of one
+# (docs/MAINTAINING.md#how-an-upload-works). The subject is exactly one base of one
 # release or one helper. A failed or throttled registry fails this job without
 # stopping the other one, and a re-run of this job alone uploads what is
 # missing from the same staged images.
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The Docker Hub credentials are secrets of this environment, which only
-    # the default branch may use (docs/CI_ACCESS.md).
+    # the default branch may use (docs/MAINTAINING.md).
     environment: publication
     outputs:
       images: ${{ steps.publish.outputs.images }}

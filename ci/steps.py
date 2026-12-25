@@ -9,7 +9,7 @@ Each prints the selected steps as JSON lists: units (host unit tests),
 helpers (one helper build and requirement check, with its functional tests)
 and roles (one role build and requirement check, with its functional
 scenarios). Every functional test and scenario is one job on one release. The
-workflows run exactly these lists (docs/CI_ACCESS.md lists the steps and the
+workflows run exactly these lists (docs/MAINTAINING.md lists the steps and the
 request commands).
 """
 import argparse
@@ -32,9 +32,12 @@ SCENARIOS = tuple(suite.SCENARIOS)
 # module checker runs under the interpreter of the image it checks.
 UNITS = {"catalog": ("3.9",), "check": ("3.9", "3.12"), "ci": ("3.9",), "distros": ("3.9",), "roles": ("3.9",)}
 ALL = "*"
+# The page that catalog/document.py writes. A test compares it with the data.
+GENERATED = "docs/CATALOGUE.md"
 # What a changed path starts, first match only: unit areas, helpers, and role
 # bases. An unlisted path starts every unit area.
 RULES = (
+    (GENERATED, ("catalog",), (), ()),
     # Tests need no image.
     *((area + "/tests/*", (area,), (), ()) for area in UNITS),
     # The commands, which the checks of the images run.
@@ -63,13 +66,14 @@ RULES = (
     *(("distros/" + base + "/*", ("distros",), (), (base,)) for base in releases.BASES),
     ("distros/*", ("distros",), (), tuple(releases.BASES)),
     ("catalog/releases.py", ALL, (), ALL),
+    ("catalog/document.py", ("catalog",), (), ()),
     # The catalogue's data and the publication scripts build nothing.
     ("catalog/*.json", ALL, (), ()),
     ("ci/cohort.py", ("ci",), (), ALL),
     ("ci/publish.py", ("ci",), (), ()),
     ("ci/*", ("ci",), (), ()),
 )
-# A documentation file needs no step in any directory.
+# A documentation file needs no step in any directory, except the generated page.
 DOCUMENTATION = ("*.md", "docs/*", "LICENSE", ".idea/*", ".github/ISSUE_TEMPLATE/*")
 
 
@@ -107,7 +111,7 @@ def changed(paths):
     of each base. Every base means those of the default release."""
     units, helpers, bases = set(), set(), set()
     for path in paths:
-        if any(fnmatchcase(path, pattern) for pattern in DOCUMENTATION):
+        if path != GENERATED and any(fnmatchcase(path, pattern) for pattern in DOCUMENTATION):
             continue
         rule = next((rule[1:] for rule in RULES if fnmatchcase(path, rule[0])), (ALL, (), ()))
         for chosen, names, every in zip((units, helpers, bases), rule, (UNITS, HELPERS, default_bases())):

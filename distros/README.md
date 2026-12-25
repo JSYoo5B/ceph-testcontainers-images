@@ -4,6 +4,7 @@ One directory for each base OS version, with the Dockerfile that installs Ceph
 on it. `bin/build-source <base> <ceph-version>` builds a source image, and
 `bin/extract-roles` makes the role images from it. The official Ceph image
 already is a source image.
+[Building by distribution](../docs/DISTRIBUTIONS.md) explains the bases.
 
 The Ceph version is the only input of a Dockerfile.
 [bases.json](../catalog/bases.json) lists the versions that each base has. The

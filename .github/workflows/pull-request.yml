@@ -3,7 +3,7 @@ name: checks
 # The automatic checks of a change, on every pull request and on main:
 # ci/steps.py selects the host unit tests, helper builds and role builds
 # that the changed paths need. No functional test runs here; the repository
-# owner requests one with a /ci comment (docs/CI_ACCESS.md).
+# owner requests one with a /ci comment (docs/MAINTAINING.md).
 on:
   push:
     branches: [main]

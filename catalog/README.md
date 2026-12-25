@@ -6,4 +6,6 @@
   architectures. The Dockerfiles are in [distros](../distros/README.md).
 
 `releases.py` reads both, and `bin/list-releases` shows them.
-[Releases](../docs/RELEASES.md) explains the entries.
+`python3 -m catalog.document` writes [the catalogue](../docs/CATALOGUE.md) from
+them. [Maintaining](../docs/MAINTAINING.md#adding-a-release-or-a-base) says how to
+add an entry.

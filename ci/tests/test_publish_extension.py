@@ -197,7 +197,7 @@ class ClockPublicationTests(unittest.TestCase):
         targets = publish.extension_targets("clock")
         releases = publish.releases
         incompatible = {"18.2.0", "18.2.1", "18.2.2"}
-        expected = [r for r in releases.published() if r not in incompatible]
+        expected = [r for r in releases.helper_releases("netem") if r not in incompatible]
         cli = "\n".join(releases.helper_releases("clock"))
         self.assertEqual(cli.splitlines(), expected)
         self.assertEqual(targets, {ref for r in expected for ref in (
@@ -205,7 +205,7 @@ class ClockPublicationTests(unittest.TestCase):
         self.assertEqual(publish.extension_targets("netem") - targets, {
             ref for r in incompatible for ref in (
                 releases.official(r), releases.published_role(r, "official", "essential"))})
-        self.assertEqual(len(publish.extension_targets("netem")), 2 * len(releases.published()))
+        self.assertEqual(len(publish.extension_targets("netem")), 2 * len(releases.helper_releases("netem")))
         first = sorted(targets)[0]
         bad = {}
         def case(name, change):

@@ -4,7 +4,8 @@ releases.json holds the official image of every release: the source index and
 its native children, by digest, and the newer x86-64 level that a child's
 executables need, if any. bases.json lists, for each base OS version in
 distros/, the releases that have packages for it and their architectures; a
-combination that is not listed has no usable packages (docs/RELEASES.md).
+combination that is not listed has no usable packages. document.py writes
+docs/CATALOGUE.md from both files.
 
 A variant is official or one of those bases. A published release also names
 the roles each variant has published. Consumers select those images by tag; no

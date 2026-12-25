@@ -151,7 +151,7 @@ class PublicationTests(unittest.TestCase):
 
 
 class OwnerAuthorizationTests(unittest.TestCase):
-    """Builds on request and registry writes need the owner (docs/CI_ACCESS.md)."""
+    """Builds on request and registry writes need the owner (docs/MAINTAINING.md)."""
 
     def test_only_authorized_default_branch_jobs_hold_a_writable_token(self):
         """A job, or a reusable workflow call, with packages: write must be

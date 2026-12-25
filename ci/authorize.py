@@ -1,7 +1,7 @@
 """Decide whether a workflow attempt may build images or write to a registry.
 
 Only the repository owner may start, or retry, work that builds images on
-request or writes to the project's registries (docs/CI_ACCESS.md). GitHub
+request or writes to the project's registries (docs/MAINTAINING.md). GitHub
 reports the user who started a run as github.actor and the user who started
 the current attempt, a re-run included, as github.triggering_actor; both must
 be the owner. Publication and build cache writes additionally need the

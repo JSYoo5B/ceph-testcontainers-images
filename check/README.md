@@ -8,4 +8,4 @@ The checks of local images, whoever built them.
 - `extension_*.py`: the checks and functional tests of the helpers, for
   `bin/check-extension` and `bin/test-extension`.
 
-[Test Scenarios](../docs/TEST_SCENARIOS.md) lists what each check verifies.
+[Checker](../docs/CHECKING.md) says what a pass means.

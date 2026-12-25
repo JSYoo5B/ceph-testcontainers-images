@@ -24,11 +24,15 @@ def cohorts(plan):
 
 class ChangedTests(unittest.TestCase):
     def test_documentation_starts_nothing(self):
-        self.assertEqual(steps.changed(["README.md", "docs/RELEASES.md", "LICENSE", "extensions/netem/README.md"]),
+        self.assertEqual(steps.changed(["README.md", "docs/MAINTAINING.md", "LICENSE", "extensions/netem/README.md"]),
                          {"units": [], "helpers": [], "roles": []})
 
+    def test_the_generated_page_starts_the_test_that_compares_it_with_the_data(self):
+        self.assertEqual(steps.changed([steps.GENERATED]), {"units": [{"area": "catalog", "python": "3.9"}],
+                                                            "helpers": [], "roles": []})
+
     def test_a_catalogue_change_builds_nothing(self):
-        plan = steps.changed(["catalog/releases.json", "catalog/bases.json", "docs/RELEASES.md"])
+        plan = steps.changed(["catalog/releases.json", "catalog/bases.json", "docs/MAINTAINING.md"])
         self.assertEqual((plan["helpers"], plan["roles"]), ([], []))
         self.assertEqual({unit["area"] for unit in plan["units"]}, set(steps.UNITS))
 
