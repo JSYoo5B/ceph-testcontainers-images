@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Build a source image by placing your own files over another source image.
+
+  bin/build-source-from-files ceph-source:ubuntu24.04-20.2.6 ./my-install-tree
+
+The directory holds the files at the paths where they are installed, such as
+usr/bin/ceph-osd: a few programs, or everything that "cmake --install" wrote
+with DESTDIR. They must be built on the base OS and for the architecture of the
+source image, which can also be an official Ceph image. The image stays local.
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from distros import own_files
+from roles import extract
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("source", metavar="source-image")
+    parser.add_argument("directory", type=Path, help="directory with the files as they are installed")
+    parser.add_argument("--assign", action="append", default=[], metavar="ROLE[,ROLE]=PATH",
+                        help="the roles that receive a new file; PATH is a file, a directory or a pattern")
+    parser.add_argument("--leave-out", action="append", default=[], metavar="PATH",
+                        help="new files that no role needs; they are not placed in the image")
+    parser.add_argument("--keep-debug", action="store_true", help="keep debug information in the programs and libraries")
+    parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"), help="default: that of the source image")
+    parser.add_argument("--output-name", metavar="NAME", help="default: ceph-source:<base>-<release>-own")
+    args = parser.parse_args()
+    name, record, report = own_files.build(args.source, args.directory, args.platform, args.output_name,
+                                           args.assign, args.leave_out, args.keep_debug)
+    print(own_files.summary(record))
+    print("Report: " + str(report))
+    print(name)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (extract.BuildError, ValueError, OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(2)

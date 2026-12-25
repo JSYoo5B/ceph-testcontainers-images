@@ -39,13 +39,18 @@ def new_report():
 
 
 def listed(paths, limit=40):
-    """The paths, or the number in each directory when there are many."""
+    """The paths, or the number below each directory when there are many: the
+    deepest directories that fit into the limit."""
     if len(paths) <= limit:
         return ["  " + path for path in paths]
-    counts = {}
-    for path in paths:
-        directory = path.rsplit("/", 1)[0]
-        counts[directory] = counts.get(directory, 0) + 1
+    parents = [path.split("/")[:-1] for path in paths]
+    for depth in range(max(map(len, parents)), 1, -1):
+        counts = {}
+        for parent in parents:
+            directory = "/".join(parent[:depth])
+            counts[directory] = counts.get(directory, 0) + 1
+        if len(counts) <= limit:
+            break
     return ["  %s/ (%d)" % (directory, count) for directory, count in sorted(counts.items())]
 
 
