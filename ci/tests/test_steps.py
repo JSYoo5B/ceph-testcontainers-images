@@ -189,6 +189,10 @@ class CheckCommandTests(unittest.TestCase):
         self.assertEqual(set(scenario.images("rgw-multisite", "20.2.4", "official")), {"essential", "rgw", "all"})
         self.assertEqual(set(scenario.images("rbd", "20.2.4", "official")), {"essential", "client", "all", "mgr-modules"})
         self.assertEqual(set(scenario.images("rbd", "20.2.4", "debian-12")), {"essential", "client", "all"})
+        # A base without the aggregate runs the scenarios of the roles it has.
+        self.assertEqual(set(scenario.images("rbd", "19.2.3", "alpine-3.23")), {"essential", "client"})
+        with self.assertRaisesRegex(ValueError, "rbd-aux"):
+            scenario.images("rbd-snapshot-mirror", "19.2.3", "alpine-3.23")
 
 
 if __name__ == "__main__":

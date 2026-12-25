@@ -87,6 +87,19 @@ class ReleaseTests(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     releases.load_bases(path)
 
+    def test_a_role_that_a_base_cannot_provide_is_not_published(self):
+        self.assertEqual(releases.roles("alpine-3.23"), ("essential", "client", "cephfs", "rgw"))
+        self.assertEqual(releases.roles("alpine-3.24"), releases.ROLES)
+        self.assertIn("alpine-3.23 has no rbd-aux role: ", releases.listing())
+        for roles, valid in ((releases.roles("alpine-3.23"), True), (releases.ROLES, False)):
+            value = {"official": list(releases.ROLES), "alpine-3.23": list(roles)}
+            with self.subTest(roles=roles):
+                if valid:
+                    releases.validate_published("19.2.3", value)
+                else:
+                    with self.assertRaises(ValueError):
+                        releases.validate_published("19.2.3", value)
+
     def test_the_list_shows_every_base_of_a_release(self):
         lines = {line.split()[0].rstrip("*"): line for line in releases.listing().splitlines()[:len(releases.RELEASES)]}
         self.assertEqual(set(lines), set(releases.RELEASES))

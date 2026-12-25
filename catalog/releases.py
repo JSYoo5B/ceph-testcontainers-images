@@ -23,6 +23,10 @@ ROLES = ("essential", "client", "cephfs", "rbd-aux", "rgw", "all")
 # Optional roles, published only for the listed variants: mgr-modules is
 # extracted from the official image's MGR module bundle.
 OPTIONAL_ROLES = {"mgr-modules": ("official",)}
+# The roles that a base cannot provide, with the reason. They are neither
+# checked nor published.
+NO_RENAMEAT2 = "the immutable object cache needs renameat2 in libc, and Alpine 3.23's musl 1.2.5 has none"
+UNAVAILABLE_ROLES = {"alpine-3.23": {"rbd-aux": NO_RENAMEAT2, "all": "it includes rbd-aux: " + NO_RENAMEAT2}}
 # The helpers whose functional test runs against a Ceph release.
 TARGETED_HELPERS = ("netem", "capture", "clock")
 RUNNERS = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
@@ -88,14 +92,15 @@ def packaged(name, variant):
 
 def validate_published(name, value):
     """The published roles of a release: official and any other variant that
-    has been published, each with every baseline role and only the optional
-    roles that variant publishes."""
+    has been published, each with every baseline role that its base can
+    provide and only the optional roles that variant publishes."""
     if (not isinstance(value, dict) or "official" not in value
             or any(variant != "official" and not packaged(name, variant) for variant in value)):
         raise ValueError("A published release names the roles of official and of other available variants: " + name)
     for variant, published_roles in value.items():
+        baseline = set(ROLES) - set(UNAVAILABLE_ROLES.get(variant, ()))
         if (not isinstance(published_roles, list) or len(published_roles) != len(set(published_roles))
-                or not set(ROLES) <= set(published_roles) <= set(ROLES) | {
+                or not baseline <= set(published_roles) <= baseline | {
                     role for role, variants in OPTIONAL_ROLES.items() if variant in variants}):
             raise ValueError("Published roles differ from the role contract: " + name + " " + variant)
 
@@ -165,10 +170,12 @@ def single(value):
 
 
 def roles(variant):
-    """The published roles of a variant: the baseline roles, all, then its optional roles."""
+    """The roles a variant publishes: the baseline roles and all, without those
+    that its base cannot provide, then its optional roles."""
     if variant not in VARIANTS:
         raise KeyError("Unknown variant " + repr(variant))
-    return ROLES + tuple(role for role, variants in OPTIONAL_ROLES.items() if variant in variants)
+    return (tuple(role for role in ROLES if role not in UNAVAILABLE_ROLES.get(variant, ()))
+            + tuple(role for role, variants in OPTIONAL_ROLES.items() if variant in variants))
 
 
 def published():
@@ -254,4 +261,6 @@ def listing():
         lines.append("%-8s %-9s %s" % (name + ("*" if "published" in RELEASES[name] else ""), release(name)["codename"], "  ".join(
             variant + ("" if len(arches) == len(ARCHITECTURES) else " (" + arches[0] + " only)")
             for variant, arches in available if arches)))
-    return "\n".join([*lines, "", "* role images are published; " + DEFAULT + " is the default release"])
+    missing = [base + " has no " + role + " role: " + reason
+               for base, unavailable in UNAVAILABLE_ROLES.items() for role, reason in unavailable.items()]
+    return "\n".join([*lines, "", *missing, "* role images are published; " + DEFAULT + " is the default release"])

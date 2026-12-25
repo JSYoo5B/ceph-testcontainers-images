@@ -115,7 +115,7 @@ version, object class and plugin checks still run in full.
 `bin/list-releases` shows what each release can be built on. Promotion includes
 only available platforms. A variant that a release does not have has no role
 indexes, distribution tags or published roles for that release. The following
-packages are missing or unusable upstream:
+are missing or unusable upstream:
 
 - Debian 18.2.0 on both architectures: the repository offers only Ubuntu
   suites. Bookworm, Bullseye, Buster and Trixie return 404.
@@ -125,6 +125,9 @@ packages are missing or unusable upstream:
   missing. Bullseye, Buster and Trixie return 404.
 - Debian 19.2.0 to 19.2.3 on `arm64`: the matching-release Ceph packages are
   absent, and the alternative Debian suites return 404.
+- Alpine 3.23 has 19.2.3 without the `rbd-aux` and `all` roles: its musl 1.2.5
+  has no `renameat2`, which the lease of the immutable object cache calls
+  through libc. The other four roles are available.
 - Ubuntu 19.2.6 on `arm64`: the signed Jammy metadata requires a 437982-byte
   `libradosstriper1` archive with SHA256 `f9503cf1…`, but canonical and
   cache-bypassed downloads both return 437970 bytes with SHA256 `78d35ff9…`.

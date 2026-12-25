@@ -97,10 +97,11 @@ The role images are named `ceph-testcontainers:<base>-<release>-<role>`, here `u
 
 ### Alpine
 
-`alpine-3.23` has Ceph 19.2.3, and `alpine-3.24` has 18.2.7 and 19.2.4. No edge or testing repository is used.
+`alpine-3.23` has Ceph 19.2.3, and `alpine-3.24` has 18.2.7 and 19.2.4. These are the versions that Alpine's stable branches ship, each on the newest branch that has it. Other Reef and Squid patches, Tentacle and Umbrella are in no stable branch. The edge and testing repositories are not used, because they replace versions in place.
 
 - Alpine 3.24's Squid loads every MGR module into one Python interpreter by default, and a CephFS mirroring command can then reach the wrong module. Its images set `CEPH_ARGS=--mgr-subinterpreter-modules=*`, which restores Squid's interpreter for each module.
 - The directory replay of `cephfs-mirror` needs more stack than musl gives a thread. The build sets an 8 MiB stack in the ELF `PT_GNU_STACK` header of that executable and changes nothing else in it. `modifications.json` records the original and modified hashes and sizes.
+- `alpine-3.23` has no `rbd-aux` and no `all` role. The lease of the immutable object cache needs `renameat2` in libc, which Alpine 3.23's musl 1.2.5 does not have.
 - Role images carry no package database. Their package versions, SPDX license expressions, source origins and aports commits are recorded under `/usr/share/ceph-testcontainers/`.
 
 ## Extension images
@@ -153,7 +154,8 @@ Published tags use
 for `linux/amd64` and `linux/arm64`, except the cohorts
 that are [unavailable](docs/RELEASES.md#unavailable-cohorts).
 Roles are `essential`, `client`, `cephfs`, `rbd-aux`, `rgw` and the aggregate
-`all`; the `official` variant also publishes `mgr-modules`. Select only the
+`all`; the `official` variant also publishes `mgr-modules`, and
+`alpine3.23` has no `rbd-aux` and no `all`. Select only the
 roles required by the feature, as documented in
 [Dependency roles](docs/ROLES.md).
 

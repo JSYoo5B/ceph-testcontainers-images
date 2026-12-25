@@ -26,10 +26,14 @@ MGR_MODULES_SCENARIOS = ("cluster-lifecycle", "rbd", "cephfs")
 
 def images(scenario, release, variant):
     """The role images that the scenario runs with."""
-    roles = [role for role in contract.ROLES if role in contract.required([scenario])] + ["all"]
+    tags = cohort.image_tags(release, variant)
+    roles = [role for role in contract.ROLES if role in contract.required([scenario])]
+    missing = [role for role in roles if role not in tags]
+    if missing:
+        raise ValueError(scenario + " needs roles that " + variant + " does not have: " + ", ".join(missing))
+    roles += [role for role in ("all",) if role in tags]
     if scenario in MGR_MODULES_SCENARIOS and "mgr-modules" in releases.roles(variant):
         roles.append("mgr-modules")
-    tags = cohort.image_tags(release, variant)
     return {role: tags[role] for role in roles}
 
 
