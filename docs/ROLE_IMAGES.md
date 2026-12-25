@@ -12,5 +12,5 @@ with their package backend. The official variant also extracts the optional
 mgr-modules image: ceph-mgr with every MGR module that the release ships and
 their dependency closure ([Roles](ROLES.md#the-mgr-modules-role)). `make role-images-full` adds complete functional
 checks. Publication is gated by the image requirement (quick) check; the
-functional scenarios are recorded as auxiliary evidence
+functional scenarios run on request and never block it
 ([Releases](RELEASES.md#building-checking-and-publishing)). Images contain runtime tools; consumers supply bootstrap and lifecycle.

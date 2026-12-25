@@ -31,8 +31,7 @@ Cluster setup always belongs to the testcontainers module, which supplies config
 
 ```text
 docs/ROLES.md                Role capabilities and validation
-docs/CI_ACCESS.md            CI and publication permissions
-docs/CAPTURE_QUALIFICATION.md Capture publication evidence
+docs/CI_ACCESS.md            CI steps, commands and permissions
 docs/IMAGE_REQUIREMENTS.md   Runtime requirements by role
 docs/TEST_SCENARIOS.md       Checker usage and test pass criteria
 docs/ROLE_IMAGES.md          Role images extracted from the official image
@@ -42,8 +41,8 @@ docs/RUNTIME_CONTROLS.md     Image contents, package scanning and runtime contro
 image/check.py               Checker for any local image
 image/check-runtime.sh       Quick check probe, run inside each image
 image/extension_check.py     Checker for opt-in extension images
+image/extension_test.py      One helper test on one release
 image/capture_experiment*.py Capture file-size-limit experiment supervisor
-image/capture_qualification.py Verify capture publication evidence
 image/mgr_modules.py         MGR import and load checks
 image/extensions/            Extension images and their probes
 image/publish.py             Publish CI-tested images and promote release tags
@@ -51,6 +50,8 @@ image/distribute.py          Copy promoted indexes to the role and helper reposi
 image/releases.json          Catalogued releases and their pinned inputs
 image/releases.py            Catalogue loader and release commands
 image/ci.py                  Build and check one native release cohort
+image/scenario.py            Run one functional scenario on a built cohort
+image/ci_plan.py             Select the CI steps of a change, a request or a publication
 image/functional/            Functional scenarios used by the full check
 image/roles/                 Role image extraction from the official image
 image/debian/, image/ubuntu/  Role images from distribution packages
@@ -134,8 +135,6 @@ python3 image/check.py --platform linux/amd64 --full \
 
 Use `PLATFORM=linux/arm64` to build on a native ARM64 Docker host. Build success
 alone does not establish runtime compatibility; run the checker on that host.
-The target supports the same opt-in `BUILD_CACHE_REF` and `BUILD_CACHE_WRITE`
-settings as the distribution builds above.
 
 The installed source runtime sets
 `CEPH_ARGS=--mgr-subinterpreter-modules=*` to restore Squid's per-module Python
@@ -247,48 +246,40 @@ Dockerfiles (the official source image, its native children and the
 distribution base images) make a build reproducible. They are not a way for
 consumers to select an image. Digests that one publishing run computes (the
 candidate it checks at promotion, the index it checks against the tested
-platforms and the platform images its recheck pulls) are evidence of that run
+platforms and the platform images it pulls to check them again) are evidence of that run
 and stay in its artifacts; no later run reads them.
 
 ## Publication workflows
 
-The [checker workflow](.github/workflows/test.yml) runs the host unit and
-extension checks. It does not build a Ceph release matrix on every PR or push.
-The repository owner can request additional image checks with a PR comment:
+Checks run in small steps, each its own job: host unit tests, helper builds,
+helper functional tests, role builds and role scenarios. A pull request runs
+the unit tests and builds that its changed paths need and no functional test.
+The repository owner requests any other step with a comment, for example:
 
 ```text
-/ci run image-quick
-/ci run image-full on 19.2.5
-/ci run image-full on all
+/ci run netem packet-faults on 18.2.0
+/ci run scenario rbd-snapshot-mirror debian on 18.2.8 amd64
+/ci list
 ```
 
-Quick selects official/amd64 of the default release. Full selects every
-available variant/architecture cohort of the requested releases and also runs
-the functional scenarios, whose outcome is recorded in the uploaded
-`functional-summary.json` (and a warning annotation) rather than failing the
-job. Only the
-repository owner may run a command, or retry its run, on an open
-same-repository PR. The head SHA is frozen before checkout; native jobs have a
-read-only token and cannot publish. Results appear as a commit status with the
-run link. Who may run each workflow, and how a contributor's pull request is
-checked, is in [CI and publication access](docs/CI_ACCESS.md).
+[CI and publication access](docs/CI_ACCESS.md) lists the steps, what starts
+them, every command and who may run each workflow.
 
-The manual [images workflow](.github/workflows/images.yml), which only the
-repository owner runs and which publishes only from the default branch, takes `release`,
-exactly one catalogued patch version (`all`, lists and an empty value are
-refused before any build), and builds every available cohort of it. The image requirement (quick) check of every role on
-the cohort's platform gates publication. The functional scenarios
-(split/aggregate topologies and RGW multisite without a client image) also run
-for every cohort, but only as auxiliary evidence: their outcome is recorded in
-`functional-summary.json`, in the staged candidate and in the promotion
-receipt, and a failing or incomplete functional result does not block staging
-or promotion. A published version later found broken is rebuilt and replaced.
-A release is promoted only when all of its available native cohorts pass the
-requirement check. Publication and registry health remain separate from downstream
-consumer validation.
+Two manual workflows publish, and only the repository owner runs them, from
+the default branch:
 
-The [redistribute workflow](.github/workflows/redistribute.yml) distributes one
-release's passed promotion from an earlier run again, without rebuilding
+- [Publish roles](.github/workflows/publish-roles.yml) takes exactly one
+  release. The image requirement check of every role on each platform gates
+  each base (official, Debian, Ubuntu), which is published on its own
+  ([Building, checking and publishing](docs/RELEASES.md#building-checking-and-publishing)).
+- [Publish helper](.github/workflows/publish-helper.yml) takes exactly one
+  helper. Its requirement check and its complete functional test gate it
+  ([Published helpers](docs/EXTENSIONS.md#published-helpers)).
+
+A published version later found broken is rebuilt and replaced. Publication and
+registry health remain separate from downstream consumer validation. The
+[redistribute workflow](.github/workflows/redistribute.yml) distributes one
+base of a release again from an earlier passed promotion, without rebuilding
 ([Redistribution](docs/RELEASES.md#redistribution)).
 
 The extension checks select the published role images by tag, and the weekly
@@ -302,7 +293,10 @@ needs no change in this repository for either to cover it.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) lists the issue forms and what a pull request reports; [CI and publication access](docs/CI_ACCESS.md) says who may run each workflow.
 
-`make check` runs the host unit tests of the checkers, the publisher, the functional harness and the role extraction. The release jobs depend only on `make base-check`; the extension jobs run `make extension-test`, so that neither blocks the other. [The manual images workflow](.github/workflows/images.yml) checks official-derived, Debian and Ubuntu dependency roles on native AMD64 and ARM64. The requirement check gates publication; the functional scenarios, which cover split roles and `all` independently, are recorded as auxiliary evidence.
+`make check` runs every host unit test: `make checker-test` for the checkers,
+the catalogue and the functional harness, `make roles-test` for the role
+extraction, `make extension-test` for the helpers and `make publication-test`
+for the workflows and the publisher. None needs Docker.
 
 ### Changing a role or helper contract
 

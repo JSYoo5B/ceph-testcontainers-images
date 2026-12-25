@@ -524,7 +524,7 @@ class FaultTests(unittest.TestCase):
         self.assertNotIn("packet_faults", report)
 
     def test_a_missing_parser_is_its_own_outcome_and_the_rate_and_baseline_still_run(self):
-        code, report = self.run_main(self.engine(tc_faults=False), "--functional", "--target", "t", "--rate",
+        code, report = self.run_main(self.engine(tc_faults=False), "--functional", "--target", "t", "--delay", "--rate",
                                      "--packet-faults")
         self.assertEqual((code, report["failure_kind"]), (1, "image_unsupported"))
         faults = report["packet_faults"]

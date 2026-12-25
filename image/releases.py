@@ -10,6 +10,9 @@ source executables need a newer x86-64 level names it (docs/RELEASES.md).
 
 A published release also names the roles each variant has published. Consumers
 select those images by tag; no digest of a published image is recorded here.
+It also lists the helpers that passed their functional test on it, which is
+what a publication of the helper tests again, and any helper that cannot work
+on it with the reason.
 """
 import argparse
 import json
@@ -26,6 +29,8 @@ ROLES = ("essential", "client", "cephfs", "rbd-aux", "rgw", "all")
 # Optional roles, published only for the listed variants: mgr-modules is
 # extracted from the official image's MGR module bundle.
 OPTIONAL_ROLES = {"mgr-modules": ("official",)}
+# The helpers whose functional test runs against a Ceph release.
+TARGETED_HELPERS = ("netem", "capture", "clock")
 RUNNERS = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
 CATALOGUE = Path(__file__).with_name("releases.json")
 REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-images"
@@ -39,7 +44,7 @@ def load(path=None):
         raise ValueError("Invalid release catalogue")
     for name, entry in data["releases"].items():
         if not VERSION.fullmatch(name) or not set(VARIANTS) | {"codename"} <= set(entry) <= set(VARIANTS) | {
-                "codename", "published"}:
+                "codename", "published", "helpers"}:
             raise ValueError("Invalid catalogued release: " + name)
         for variant in VARIANTS:
             value = entry[variant]
@@ -81,19 +86,36 @@ def load(path=None):
         if "published" in entry:
             available = {v for v in VARIANTS if entry[v]["architectures"]}
             validate_published(name, entry["published"], available)
+        if "helpers" in entry:
+            if "published" not in entry:
+                raise ValueError("Helpers are tested on published releases only: " + name)
+            validate_helpers(name, entry["helpers"])
     return data["releases"]
 
 
 def validate_published(name, value, available):
-    """The published roles of a release: every available variant, each with every
-    baseline role and only the optional roles that variant publishes."""
-    if not isinstance(value, dict) or set(value) != available:
-        raise ValueError("A published release names the published roles of every available variant: " + name)
+    """The published roles of a release: official and any other available
+    variant that has been published, each with every baseline role and only the
+    optional roles that variant publishes."""
+    if not isinstance(value, dict) or not {"official"} <= set(value) <= available:
+        raise ValueError("A published release names the roles of official and of other available variants: " + name)
     for variant, published_roles in value.items():
         if (not isinstance(published_roles, list) or len(published_roles) != len(set(published_roles))
                 or not set(ROLES) <= set(published_roles) <= set(ROLES) | {
                     role for role, variants in OPTIONAL_ROLES.items() if variant in variants}):
             raise ValueError("Published roles differ from the role contract: " + name + " " + variant)
+
+
+def validate_helpers(name, value):
+    """The helpers that passed their functional test on a release, and those
+    that cannot work on it, each with its reason."""
+    if not isinstance(value, dict) or not {"supported"} <= set(value) <= {"supported", "unsupported"}:
+        raise ValueError("Helpers are listed as supported or unsupported: " + name)
+    supported, unsupported = value["supported"], value.get("unsupported", {})
+    if (not isinstance(supported, list) or len(supported) != len(set(supported)) or not isinstance(unsupported, dict)
+            or not set(supported) | set(unsupported) <= set(TARGETED_HELPERS) or set(supported) & set(unsupported)
+            or any(not isinstance(reason, str) or not reason.strip() for reason in unsupported.values())):
+        raise ValueError("Invalid helper support: " + name)
 
 
 RELEASES = load()
@@ -131,31 +153,12 @@ def cohorts(name):
     return {(variant, architecture) for variant in VARIANTS for architecture in entry[variant]["architectures"]}
 
 
-def selected(value):
-    """'all' or distinct comma-separated catalogued releases, in that order."""
-    chosen = list(RELEASES) if value == "all" else value.split(",")
-    if not chosen or len(chosen) != len(set(chosen)) or any(name not in RELEASES for name in chosen):
-        raise ValueError("Select distinct catalogued releases or all")
-    return chosen
-
-
 def single(value):
     """Exactly one catalogued patch version, as a release-writing entry point
     requires: never all, a list, a pattern or an empty selection."""
     if not isinstance(value, str) or not VERSION.fullmatch(value) or value not in RELEASES:
         raise ValueError("Select exactly one catalogued Ceph patch version, not " + repr(value))
     return value
-
-
-def plan(value, one=False):
-    """The selected releases and the native matrix of their available cohorts.
-    With one, the selection must be exactly one catalogued patch version."""
-    chosen = [single(value)] if one else selected(value)
-    available = {name: cohorts(name) for name in chosen}
-    return {"releases": chosen, "matrix": {"include": [
-        {"release": name, "variant": variant, "architecture": architecture, "runner": RUNNERS[architecture]}
-        for name in chosen for variant in VARIANTS for architecture in ARCHITECTURES
-        if (variant, architecture) in available[name]]}}
 
 
 def roles(variant):
@@ -182,10 +185,26 @@ def published():
     return [name for name in names() if "published" in RELEASES[name]]
 
 
-def clock_releases():
-    """Published releases whose official and essential images can load clock v1."""
-    # These official bases predate GLIBC_2.34, required by the interposer.
-    return [name for name in published() if name not in ("18.2.0", "18.2.1", "18.2.2")]
+def helper_releases(helper):
+    """The published releases that list the helper as supported: it passed its
+    functional test there, and every publication of it tests them again."""
+    if helper not in TARGETED_HELPERS:
+        raise KeyError("Helper " + repr(helper) + " has no release targets; known: " + ", ".join(TARGETED_HELPERS))
+    return [name for name in published() if helper in RELEASES[name].get("helpers", {}).get("supported", ())]
+
+
+def helper_targets(helper, name):
+    """The images of a release that a helper's functional test runs against:
+    the official image, and for a helper that a consumer joins or copies into
+    role containers also the essential role."""
+    if helper not in TARGETED_HELPERS:
+        raise KeyError("Helper " + repr(helper) + " has no release targets; known: " + ", ".join(TARGETED_HELPERS))
+    return [official(name)] + ([published_role(name, "official", "essential")] if helper != "capture" else [])
+
+
+def helper_unsupported(name, helper):
+    """Why a helper cannot work on a release, or None."""
+    return release(name).get("helpers", {}).get("unsupported", {}).get(helper)
 
 
 def published_roles(name, variant):
@@ -217,7 +236,8 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="Print every catalogued release, default first")
     commands.add_parser("published", help="Print every release with published role images, default first")
-    commands.add_parser("clock-releases", help="Print published releases compatible with the clock helper")
+    helper = commands.add_parser("helper-releases", help="Print the releases that list a helper as supported")
+    helper.add_argument("helper", choices=TARGETED_HELPERS)
     official_parser = commands.add_parser("official", help="Print the official source image of a release")
     official_parser.add_argument("release")
     official_parser.add_argument("architecture", nargs="?", choices=ARCHITECTURES,
@@ -229,29 +249,17 @@ def main(argv=None):
     role.add_argument("release")
     role.add_argument("variant", choices=VARIANTS)
     role.add_argument("role", choices=ROLES + tuple(OPTIONAL_ROLES))
-    plan_parser = commands.add_parser("plan", help="Print the releases and native matrix of available cohorts")
-    selection = plan_parser.add_mutually_exclusive_group(required=True)
-    selection.add_argument("--releases", help="all or comma-separated catalogued releases, for read-only checks")
-    selection.add_argument("--release", help="exactly one catalogued patch version, for a publishing run")
-    plan_parser.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
     if args.command == "list":
         print("\n".join(names()))
     elif args.command == "published":
         print("\n".join(published()))
-    elif args.command == "clock-releases":
-        print("\n".join(clock_releases()))
+    elif args.command == "helper-releases":
+        print("\n".join(helper_releases(args.helper)))
     elif args.command == "official":
         print(official(args.release, args.architecture))
     elif args.command == "role":
         print(published_role(args.release, args.variant, args.role))
-    elif args.command == "plan":
-        value = plan(args.release, one=True) if args.release is not None else plan(args.releases)
-        if args.github_output:
-            with args.github_output.open("a") as output:
-                for field in ("releases", "matrix"):
-                    output.write(field + "=" + json.dumps(value[field], separators=(",", ":")) + "\n")
-        print(json.dumps(value))
     else:
         # Shell words: a manager package list holds spaces.
         print(" ".join("--build-arg " + shlex.quote(key + "=" + value)

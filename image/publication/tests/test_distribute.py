@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 import urllib.error
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import distribute
 import publish
 
@@ -112,22 +112,20 @@ class Registries:
                 for _, reference in self.requests if not reference.startswith(REGISTRY)}
 
 
-def release_receipt(registries, release=RELEASE, start=1000):
-    """A passed release promotion, published in the canonical repository."""
-    platforms = publish.published_architectures(release)
-    images, indexes, number = {}, {}, start
-    for variant, architectures in platforms.items():
-        images[variant] = {a: {} for a in architectures}
-        for role in publish.active_roles(variant):
-            children = {}
-            for architecture in architectures:
-                number += 1
-                images[variant][architecture][role] = children[architecture] = digest(number)
+def release_receipt(registries, release=RELEASE, start=1000, variant="official"):
+    """A passed promotion of one base, published in the canonical repository."""
+    architectures = publish.published_architectures(release)[variant]
+    images, indexes, number = {a: {} for a in architectures}, {}, start
+    for role in publish.active_roles(variant):
+        children = {}
+        for architecture in architectures:
             number += 1
-            tag = publish.release_tag(release, variant, role)
-            registries.add_index(REGISTRY, tag.split(":", 1)[1], digest(number), children)
-            indexes[tag] = dict(index(children), digest=digest(number))
-    return {"status": "passed", "release": release, "revision": "a" * 40, "run_id": "123-1",
+            images[architecture][role] = children[architecture] = digest(number)
+        number += 1
+        tag = publish.release_tag(release, variant, role)
+        registries.add_index(REGISTRY, tag.split(":", 1)[1], digest(number), children)
+        indexes[tag] = dict(index(children), digest=digest(number))
+    return {"status": "passed", "release": release, "variant": variant, "revision": "a" * 40, "run_id": "123-1",
             "images": images, "indexes": indexes}
 
 
@@ -137,10 +135,6 @@ def extension_receipt(registries, extension="netem", start=5000):
     registries.add_index(REGISTRY, tag.split(":", 1)[1], digest(start + 9), children)
     return {"status": "passed", "extension": extension, "revision": "a" * 40, "run_id": "123-1",
             "images": {extension: children}, "indexes": {tag: dict(index(children), digest=digest(start + 9))}}
-
-
-def subject_of(receipt):
-    return receipt.get("release", receipt.get("extension"))
 
 
 def run_distribution(registries, root, subject, name="distribution.json", progress=None, source_run="123",
@@ -165,8 +159,8 @@ def run_distribution(registries, root, subject, name="distribution.json", progre
 
 class DistributionTests(unittest.TestCase):
     def distribute(self, registries, receipt, root, name="distribution.json"):
-        publish.save(root / "promotions" / subject_of(receipt) / "promotion.json", receipt)
-        error, saved, _ = run_distribution(registries, root, subject_of(receipt), name)
+        publish.save(root / "promotions" / distribute.subject_of(receipt) / "promotion.json", receipt)
+        error, saved, _ = run_distribution(registries, root, distribute.subject_of(receipt), name)
         return error, saved
 
     def test_mapping_follows_the_documented_tag_scheme(self):
@@ -181,16 +175,17 @@ class DistributionTests(unittest.TestCase):
                              "destinations": ["ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1",
                                               "docker.io/jsyoo5b/ceph-testcontainers-netem:v1"],
                              "architectures": ["amd64", "arm64"]}})
-        mapping = distribute.release_mapping(RELEASE)
+        mapping = {tag: value for v in publish.VARIANTS for tag, value in distribute.release_mapping(RELEASE, v).items()}
         # The optional mgr-modules role only where the catalogue publishes it.
         self.assertIn(REGISTRY + ":official-" + RELEASE + "-mgr-modules", mapping)
         self.assertNotIn(REGISTRY + ":debian-" + RELEASE + "-mgr-modules", mapping)
         self.assertEqual(len(mapping), sum(len(publish.active_roles(v)) for v in publish.VARIANTS))
         # An unavailable architecture is not expected in the destination either.
-        unavailable = distribute.release_mapping(UNAVAILABLE_RELEASE)
-        self.assertEqual(unavailable[REGISTRY + ":debian-" + UNAVAILABLE_RELEASE + "-all"]["architectures"], ["amd64"])
-        self.assertEqual(unavailable[REGISTRY + ":ubuntu-" + UNAVAILABLE_RELEASE + "-all"]["architectures"],
-                         ["amd64", "arm64"])
+        for variant, architectures in (("debian", ["amd64"]), ("ubuntu", ["amd64", "arm64"])):
+            unavailable = distribute.release_mapping(UNAVAILABLE_RELEASE, variant)
+            self.assertEqual(set(unavailable), {publish.release_tag(UNAVAILABLE_RELEASE, variant, role)
+                                                for role in publish.active_roles(variant)})
+            self.assertEqual([value["architectures"] for value in unavailable.values()], [architectures] * len(unavailable))
         published = distribute.published_mapping()
         helpers = {source for source in published if ":extension-" in source}
         self.assertEqual(helpers, {publish.extension_tag(e) for e in publish.extensions().PUBLISHED})
@@ -301,23 +296,28 @@ class DistributionTests(unittest.TestCase):
 
     def test_destinations_keep_exactly_the_promoted_platforms(self):
         registries = Registries()
-        receipt = release_receipt(registries, UNAVAILABLE_RELEASE)
+        receipt = release_receipt(registries, UNAVAILABLE_RELEASE, variant="debian")
         debian = "ghcr.io/jsyoo5b/ceph-testcontainers-all:debian-" + UNAVAILABLE_RELEASE
         source = publish.release_tag(UNAVAILABLE_RELEASE, "debian", "all")
         self.assertEqual(len(receipt["indexes"][source]["manifests"]), 1)
+        with tempfile.TemporaryDirectory() as temporary:
+            error, saved = self.distribute(registries, receipt, Path(temporary))
+        self.assertIsNone(error)
+        self.assertEqual(saved["destinations"][debian]["platforms"], {"amd64": receipt["images"]["amd64"]["all"]})
         # A destination whose platform image did not arrive is not public.
-        registries.drop.add(("docker.io/jsyoo5b/ceph-testcontainers-all:ubuntu-" + UNAVAILABLE_RELEASE, "arm64"))
+        registries = Registries()
+        receipt = release_receipt(registries, UNAVAILABLE_RELEASE, variant="ubuntu")
+        dropped = "docker.io/jsyoo5b/ceph-testcontainers-all:ubuntu-" + UNAVAILABLE_RELEASE
+        registries.drop.add((dropped, "arm64"))
         with tempfile.TemporaryDirectory() as temporary:
             error, saved = self.distribute(registries, receipt, Path(temporary))
         self.assertIsInstance(error, publish.PublishError)
-        self.assertEqual(saved["destinations"][debian]["platforms"], {"amd64": receipt["images"]["debian"]["amd64"]["all"]})
-        self.assertEqual(saved["destinations"][debian]["status"], "passed")
-        dropped = saved["destinations"]["docker.io/jsyoo5b/ceph-testcontainers-all:ubuntu-" + UNAVAILABLE_RELEASE]
-        self.assertEqual((dropped["readback"], dropped["public"]), ("passed", "failed"))
-        self.assertIn("linux/arm64", dropped["error"])
+        self.assertEqual((saved["destinations"][dropped]["readback"], saved["destinations"][dropped]["public"]),
+                         ("passed", "failed"))
+        self.assertIn("linux/arm64", saved["destinations"][dropped]["error"])
         # A destination that reads back as another index fails its readback.
         registries = Registries()
-        receipt = release_receipt(registries)
+        receipt = release_receipt(registries, variant="ubuntu")
         rewritten = "ghcr.io/jsyoo5b/ceph-testcontainers-cephfs:ubuntu-" + RELEASE
         original = registries.run
         def rewrite(command):
@@ -342,7 +342,7 @@ class DistributionTests(unittest.TestCase):
                      lambda r: r["indexes"][tag]["manifests"][0].update(digest=digest(1)),
                      lambda r: r["indexes"][tag].update(digest="latest"),
                      lambda r: r["indexes"].pop(tag),
-                     lambda r: r["images"]["debian"].pop("arm64"))
+                     lambda r: r["images"].pop("arm64"))
         for mutation in mutations:
             receipt = json.loads(json.dumps(good)); mutation(receipt)
             with self.subTest(receipt=mutation), self.assertRaises(publish.PublishError):
@@ -368,8 +368,10 @@ class DistributionTests(unittest.TestCase):
 
     def test_health_compares_every_distributed_tag_with_its_canonical_tag(self):
         registries = Registries()
-        for release in publish.releases.published():
-            release_receipt(registries, release, start=10000 * (1 + publish.releases.published().index(release)))
+        published = [(release, variant) for release in publish.releases.published() for variant in publish.VARIANTS
+                     if publish.releases.published_roles(release, variant)]
+        for n, (release, variant) in enumerate(published):
+            release_receipt(registries, release, start=100000 + 100 * n, variant=variant)
         for n, extension in enumerate(publish.extensions().PUBLISHED):
             extension_receipt(registries, extension, start=50000 + 100 * n)
         for source, value in distribute.published_mapping().items():
@@ -494,51 +496,48 @@ class PublishedHealthTests(unittest.TestCase):
 
 
 OTHER_RELEASE = UNAVAILABLE_RELEASE
+SUBJECT, OTHER_SUBJECT = "official-" + RELEASE, "official-" + OTHER_RELEASE
 
 
-def artifact(root, *receipts, incomplete=()):
-    """A promotions artifact as the images workflow uploads it: one directory
-    per release with its promotion.json, and incomplete.txt."""
+def artifact(root, *receipts):
+    """A promotion artifact, here with one directory for each receipt."""
     for receipt in receipts:
-        publish.save(root / "promotions" / subject_of(receipt) / "promotion.json", receipt)
-    (root / "promotions").mkdir(parents=True, exist_ok=True)
-    (root / "promotions" / "incomplete.txt").write_text("".join(name + "\n" for name in incomplete))
+        publish.save(root / "promotions" / distribute.subject_of(receipt) / "promotion.json", receipt)
     return root / "promotions"
 
 
 def destinations(release):
-    return {d for value in distribute.release_mapping(release).values() for d in value["destinations"]}
+    return {d for value in distribute.release_mapping(release, "official").values() for d in value["destinations"]}
 
 
 class SingleVersionTests(unittest.TestCase):
-    """One release per distribution, chosen from an artifact that may hold
+    """One base of one release per distribution, chosen from an artifact that may hold
     several, with bounded handling of registry throttling."""
 
     def test_bulk_empty_or_unknown_subjects_are_refused_before_any_artifact_or_registry_read(self):
         registries = Registries()
         for bad in ("", "all", "ALL", "19.2.7,20.2.5", "19.2.7 20.2.5", "19.2.*", "*", "19.2", "19.2.99",
-                    " 19.2.7", "19.2.7\n", "latest", "netem,capture", "clock-probe"):
+                    " 19.2.7", "19.2.7\n", "latest", "netem,capture", "clock-probe",
+                    RELEASE, "official", "official-", "official-all", "official-19.2.99", "alpine-" + RELEASE,
+                    "debian-18.2.0", "official-20.2.5,20.2.6"):
             with self.subTest(subject=bad), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 # The artifact does not even exist: admission fails first.
                 error, saved, _ = run_distribution(registries, root, bad, promotions=root / "absent")
                 self.assertIsInstance(error, publish.PublishError)
                 self.assertIsNone(saved)
-        for bad in ("all", "19.2.7,20.2.5", "netem"):
-            with self.subTest(release_only=bad), self.assertRaises(publish.PublishError):
-                distribute.admit(bad, "1", release_only=True)
         for run in ("", "latest", "123-1", "1 2", "$(true)"):
             with self.subTest(run=run), self.assertRaises(publish.PublishError):
-                distribute.admit(RELEASE, run)
+                distribute.admit(SUBJECT, run)
             with self.subTest(progress=run), self.assertRaises(publish.PublishError):
-                distribute.admit(RELEASE, "1", run)
-        self.assertEqual(distribute.admit(RELEASE, "48452196725", "48452196725", True), RELEASE)
+                distribute.admit(SUBJECT, "1", run)
+        self.assertEqual(distribute.admit(SUBJECT, "48452196725", "48452196725"), SUBJECT)
         self.assertEqual(distribute.admit("netem", "1"), "netem")
         self.assertEqual(registries.requests, [])
         # The command line refuses the same before reading anything.
-        for argv in (["admit", "--subject", "all", "--release-only", "--source-run", "1"],
+        for argv in (["admit", "--subject", "all", "--source-run", "1"],
                      ["admit", "--subject", "19.2.7,20.2.5", "--source-run", "1"],
-                     ["admit", "--subject", RELEASE, "--source-run", "1", "--progress-run", "x"]):
+                     ["admit", "--subject", SUBJECT, "--source-run", "1", "--progress-run", "x"]):
             with self.subTest(argv=argv), self.assertRaises(publish.PublishError), mock.patch("sys.stdout"):
                 distribute.main(argv)
 
@@ -549,10 +548,10 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, selected, other)
-            error, saved, _ = run_distribution(registries, root, RELEASE)
+            error, saved, _ = run_distribution(registries, root, SUBJECT)
         self.assertIsNone(error)
         self.assertEqual(saved["status"], "complete")
-        self.assertEqual(saved["promotion"]["release"], RELEASE)
+        self.assertEqual((saved["promotion"]["release"], saved["promotion"]["variant"]), (RELEASE, "official"))
         self.assertEqual(saved["distribution_run"], "900-1")
         # Only the selected release's destinations are read, copied and verified.
         self.assertEqual(set(saved["destinations"]), destinations(RELEASE))
@@ -562,7 +561,7 @@ class SingleVersionTests(unittest.TestCase):
         self.assertFalse([r for _, r in registries.requests if "-" + OTHER_RELEASE in r or ":" + OTHER_RELEASE in r])
         self.assertFalse(destinations(OTHER_RELEASE) & set(registries.tags))
 
-    def test_missing_ambiguous_foreign_incomplete_or_unpassed_promotions_are_refused(self):
+    def test_missing_ambiguous_foreign_or_unpassed_promotions_are_refused(self):
         registries = Registries()
         receipt = release_receipt(registries)
         other = release_receipt(registries, OTHER_RELEASE, start=3000)
@@ -570,14 +569,13 @@ class SingleVersionTests(unittest.TestCase):
                  "ambiguous": (lambda root: (artifact(root, receipt), publish.save(
                      root / "promotions" / "copy" / "promotion.json", receipt)), "123", "2 promotions"),
                  "another run": (lambda root: artifact(root, receipt), "124", "was made by run 123-1"),
-                 "incomplete": (lambda root: artifact(root, receipt, incomplete=[RELEASE]), "123", "incomplete"),
                  "not passed": (lambda root: artifact(root, dict(receipt, status="promoting")), "123",
                                 "has not passed")}
         for name, (prepare, source_run, message) in cases.items():
             with self.subTest(case=name), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 prepare(root)
-                error, saved, _ = run_distribution(registries, root, RELEASE, source_run=source_run)
+                error, saved, _ = run_distribution(registries, root, SUBJECT, source_run=source_run)
                 self.assertIsInstance(error, publish.PublishError)
                 self.assertIn(message, str(error))
                 self.assertIsNone(saved)
@@ -591,14 +589,14 @@ class SingleVersionTests(unittest.TestCase):
             root = Path(temporary)
             artifact(root, receipt, other)
             # The other release was distributed by the same run before.
-            error, other_saved, _ = run_distribution(registries, root, OTHER_RELEASE, "other.json")
+            error, other_saved, _ = run_distribution(registries, root, OTHER_SUBJECT, "other.json")
             self.assertIsNone(error)
             other_bytes = (root / "other.json").read_bytes()
             # Docker Hub answers every request with HTTP 429 and no Retry-After.
             registries.always_429.add("docker.io")
             registries.requests.clear()
             registries.creates.clear()
-            error, first, sleeps = run_distribution(registries, root, RELEASE, "first.json")
+            error, first, sleeps = run_distribution(registries, root, SUBJECT, "first.json")
             self.assertIn("throttled", str(error))
             self.assertEqual(first["status"], "incomplete")
             hub = {d for d in destinations(RELEASE) if d.startswith("docker.io/")}
@@ -627,7 +625,7 @@ class SingleVersionTests(unittest.TestCase):
             registries.always_429.clear()
             registries.requests.clear()
             registries.creates.clear()
-            error, retried, sleeps = run_distribution(registries, root, RELEASE, "retry.json", progress)
+            error, retried, sleeps = run_distribution(registries, root, SUBJECT, "retry.json", progress)
             self.assertIsNone(error)
             self.assertEqual(sleeps, [])
             self.assertEqual(retried["status"], "complete")
@@ -655,14 +653,14 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, older)
-            error, first, _ = run_distribution(registries, root, RELEASE, "first.json")
+            error, first, _ = run_distribution(registries, root, SUBJECT, "first.json")
             self.assertIsNone(error)
             progress = root / "progress"
             publish.save(progress / RELEASE / "distribution.json", first)
             # A newer promotion moves every canonical tag of the release.
             release_receipt(registries, start=3000)
             registries.creates.clear()
-            error, stale, _ = run_distribution(registries, root, RELEASE, "stale.json", progress)
+            error, stale, _ = run_distribution(registries, root, SUBJECT, "stale.json", progress)
         self.assertIsNone(error)
         self.assertEqual(registries.creates, [])
         self.assertEqual(set(stale["superseded"]), set(older["indexes"]))
@@ -673,11 +671,11 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, receipt)
-            error, first, _ = run_distribution(registries, root, RELEASE, "first.json")
+            error, first, _ = run_distribution(registries, root, SUBJECT, "first.json")
             altered = next(iter(first["destinations"]))
             first["destinations"][altered]["digest"] = digest(1)
             publish.save(root / "progress" / "distribution.json", first)
-            error, retried, _ = run_distribution(registries, root, RELEASE, "retry.json", root / "progress")
+            error, retried, _ = run_distribution(registries, root, SUBJECT, "retry.json", root / "progress")
         self.assertIsNone(error)
         self.assertNotIn(altered, retried["progress"]["reused"])
         self.assertEqual(len(retried["progress"]["reused"]), len(destinations(RELEASE)) - 1)
@@ -694,7 +692,7 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, receipt)
-            error, saved, sleeps = run_distribution(registries, root, RELEASE)
+            error, saved, sleeps = run_distribution(registries, root, SUBJECT)
         self.assertIsNone(error)
         self.assertEqual(sleeps, [7, 7, 30])
         self.assertEqual(saved["throttling"]["docker.io"], {"throttled": 3, "waited": 44})
@@ -712,7 +710,7 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, receipt)
-            error, saved, sleeps = run_distribution(registries, root, RELEASE)
+            error, saved, sleeps = run_distribution(registries, root, SUBJECT)
         self.assertIsInstance(error, publish.PublishError)
         self.assertEqual(sleeps, [])
         self.assertIn("exceeds the 300s wait bound", saved["destinations"][first]["error"])
@@ -728,7 +726,7 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, mock.patch.object(distribute, "THROTTLE_BUDGET", 100):
             root = Path(temporary)
             artifact(root, receipt)
-            error, saved, sleeps = run_distribution(registries, root, RELEASE)
+            error, saved, sleeps = run_distribution(registries, root, SUBJECT)
         self.assertEqual(sleeps, [60])
         self.assertIn("throttling budget is spent", saved["destinations"][first]["error"])
         # A throttled canonical read is unverified, never copied.
@@ -738,7 +736,7 @@ class SingleVersionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             artifact(root, receipt)
-            error, saved, _ = run_distribution(registries, root, RELEASE)
+            error, saved, _ = run_distribution(registries, root, SUBJECT)
         self.assertEqual(saved["status"], "incomplete")
         self.assertEqual(set(saved["unverified"]), set(receipt["indexes"]))
         self.assertEqual((registries.creates, saved["destinations"]), ([], {}))

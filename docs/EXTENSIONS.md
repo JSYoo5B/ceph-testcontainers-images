@@ -57,9 +57,6 @@ The functional check below verifies these on every engine it runs on.
 
 ## packet-capture helper (contract 1)
 
-For an offline join of publication reports, candidates, promoted digests and
-published-image checks, see [Capture publication qualification](CAPTURE_QUALIFICATION.md).
-
 The packet-capture helper records packets in the network namespace of a target container, below Ceph. A module starts the helper in that namespace (Docker network mode `container:<target>`), runs `tcpdump` there and retrieves the capture file. The target keeps its own image and capabilities. The helper contains no Ceph component, and nothing in it decodes, decrypts or judges Ceph Messenger traffic: that belongs to the consumers ([ceph-testcontainers-go#52](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/52) collects and structurally validates the files).
 
 This section defines contract 1, its quick check and its functional check, which [image/extension_check.py](../image/extension_check.py) runs. The reference helper is published as `extension-capture-v1` (see [Published helpers](#packet-capture-helper)). The functional check's results are evidence for the engines it ran on, not a support claim for others.
@@ -165,7 +162,7 @@ This repository has no such policy, so CI never uploads a raw capture. The check
 
 ### Capture end-state experiments
 
-`--capture-experiments` (with `--functional` for capture, as CI runs it) adds observations of two end states that the checker accepts but that the ordinary captures do not produce: a cut final record and a tcpdump that keeps running after its target's loss. They are recorded under `experiments` in each target's result with `gating: false`, never fail the scenario and are not part of what publication requires. Each branch is its own outcome: no result of one stands in for another, nor for the abrupt, target-loss or restart captures. The "does not cover" list changes only for a branch observed natively on both architectures: CI run 41175609859 (GitHub-hosted Ubuntu 24.04 runners, the published-candidate helper build) observed `header`, `body` and `kept_running_loopback` against the official 20.2.4 and 19.2.5 images on both `amd64` and `arm64`.
+`--capture-experiments` (with `--functional` for capture) adds observations of two end states that the checker accepts but that the ordinary captures do not produce: a cut final record and a tcpdump that keeps running after its target's loss. They are recorded under `experiments` in each target's result with `gating: false`, never fail the scenario and are not part of what publication requires. Each branch is its own outcome: no result of one stands in for another, nor for the abrupt, target-loss or restart captures. The "does not cover" list changes only for a branch observed natively on both architectures: CI run 41175609859 (GitHub-hosted Ubuntu 24.04 runners, the published-candidate helper build) observed `header`, `body` and `kept_running_loopback` against the official 20.2.4 and 19.2.5 images on both `amd64` and `arm64`.
 
 #### File-size limit
 
@@ -265,9 +262,9 @@ tests and is not part of this helper's publication.
 
 ## clock helper (contract 1)
 
-The clock helper is the file source of per-daemon wall-clock offsets. It carries one libfaketime interposer, the upstream `default` build, and its build manifest. A module copies the interposer into a Ceph daemon container and preloads it into the long-running daemon only; the helper itself never runs, so nothing of it runs next to a daemon. It contains no Ceph component, no package, no compiler and no executable. Contract 1 has a quick check only, and that check is its publication gate: the reference helper is published as `extension-clock-v1` (see [Published helpers](#clock-helper)).
+The clock helper is the file source of per-daemon wall-clock offsets. It carries one libfaketime interposer, the upstream `default` build, and its build manifest. A module copies the interposer into a Ceph daemon container and preloads it into the long-running daemon only; the helper itself never runs, so nothing of it runs next to a daemon. It contains no Ceph component, no package, no compiler and no executable. Its check, with the interposer loaded in the images of each supported release, is its publication gate: the reference helper is published as `extension-clock-v1` (see [Published helpers](#clock-helper)).
 
-The clock helper does not support the official and essential images of Reef 18.2.0, 18.2.1 or 18.2.2. Their libc lacks `GLIBC_2.34`, which the reference interposer requires on both architectures. The checker, publication gate and published digest check use the same set of compatible published releases (`python3 image/releases.py clock-releases`). This excludes only those three patches. Every selected load must pass.
+The clock helper does not support the official and essential images of Reef 18.2.0, 18.2.1 or 18.2.2. Their libc lacks `GLIBC_2.34`, which the reference interposer requires on both architectures. [The catalogue](../image/releases.json) lists clock as unsupported on those three patches and as supported on every other published release (`python3 image/releases.py helper-releases clock`). The checks and the publication gate read that list, and every load must pass.
 
 The helper carries only the `default` build. The `intercept-syscall` build of the [clock-probe helper](#clock-probe-helper-contract-1-retained-research-helper) hangs every process that loads tcmalloc, and the Ceph daemons of the role images load tcmalloc, so that build cannot instrument a daemon. The `default` build is the one with which the clock-fault research raised and cleared `MON_CLOCK_SKEW` in a long-running `ceph-mon`.
 
@@ -596,8 +593,13 @@ Requires Python 3.9 or later and a Docker engine with API 1.49 or later. The che
 
 ```sh
 make netem-image                     # build ceph-testcontainers:extension-netem
-make netem-check                      # check it against the default release's official image
+make netem-check                      # every functional test on the default release's official and essential images
 
+# The requirement check, or one functional test on one published release.
+python3 image/extension_test.py netem check --image my-registry/netem-helper:dev
+python3 image/extension_test.py netem packet-faults --release 18.2.0 --image my-registry/netem-helper:dev
+
+# The checker itself, for other targets.
 python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev
 python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev \
   --functional --target quay.io/ceph/ceph:v20.2.4 --target my-registry/ceph-essential:dev
@@ -606,7 +608,7 @@ python3 image/extension_check.py --extension netem --image my-registry/netem-hel
 | Level | Verifies |
 | --- | --- |
 | Quick (default) | The image contract, in a container with no network and no capabilities |
-| Functional (`--functional`) | The quick check, then the runtime on this engine: netem added, changed and removed on the loopback of a disposable namespace with `NET_ADMIN`, the delay scenario for each `--target`, and the scenario of each `--selector` profile for each `--target` |
+| Functional (`--functional`) | The quick check, then the runtime on this engine: netem added, changed and removed on the loopback of a disposable namespace with `NET_ADMIN`, the delay scenario for each `--target` (with `--delay`, or when no other profile is selected), and the scenario of each `--selector` profile for each `--target` |
 | Bandwidth profile (`--rate`) | Whether the image's `tc` parses netem's rate and limit, in a container with no network and no capabilities. With `--functional`, also whether this engine's kernel keeps them, and the [rate scenario](#bandwidth-profile) for each `--target` |
 | Packet-fault profile (`--packet-faults`) | Whether the image's `tc` parses netem's reorder, duplicate and corrupt with correlations, in a container with no network and no capabilities. With `--functional`, also whether this engine's kernel keeps them, and the [packet-fault scenario](#packet-fault-profile) for each `--target` |
 
@@ -653,7 +655,7 @@ python3 image/extension_check.py --extension netem --image my-registry/netem-hel
   --selector ipv4-tcp-u32 --selector ipv6-tcp-u32 --selector multi-peer-u32
 ```
 
-`make netem-selectors` lists the profiles. The scenario uses a private dual-stack bridge network with the target, three peers B, C and D that answer on ports 7000 and 7001 over both families, a helper with `NET_ADMIN` and a request driver in the target's namespace:
+The scenario uses a private dual-stack bridge network with the target, three peers B, C and D that answer on ports 7000 and 7001 over both families, a helper with `NET_ADMIN` and a request driver in the target's namespace:
 
 1. It finds the target's interface by its address and MAC, records its root qdisc, and times each selected path. A `sport` path is a connection from the peer to a server on the port in the target's namespace; every other path is a connection from the target to the peer. For `tcp-setup-u32` it also opens one connection on each selected path, which stays open, and times requests on it.
 2. It adds the root and the child only, and times each selected path again. Until a leaf exists, every packet takes the unshaped band: the paths must stay fast and the child must count no packet, so an apply that stops before its leaves delays nothing.
@@ -692,7 +694,7 @@ The checker keeps the outcome of each stage under `rate` in `extension-report.js
 2. Kernel: in a disposable namespace with `NET_ADMIN` and no network, the checker adds the same qdisc to the loopback and reads `tc -j` back: 125000 bytes/s and a limit of 100. It changes the qdisc to add a 10 ms delay, reads all three back, and removes its handle; the loopback must have its original root qdisc again. A kernel that does not keep the rate or the limit is `kernel_unsupported`.
 3. Targets: the rate scenario below, for each `--target`.
 
-A failed stage skips the later ones. The baseline contract, the delay scenario and the selector profiles still run and are reported, so a report shows when a helper is valid for delays but not for rates. Nothing is installed when the rate is missing, and no other shaper replaces netem's rate.
+A failed stage skips the later ones. The image contract, the netem kernel check and every other requested check are still reported. `--rate` alone runs neither the delay scenario nor a selector profile: add `--delay` and each `--selector` to show in one report that a helper is valid for delays but not for rates. Nothing is installed when the rate is missing, and no other shaper replaces netem's rate.
 
 The rate scenario uses a private dual-stack bridge network with the target, peer B and peer C, which receive TCP transfers on port 7000 and answer each with its byte count, its SHA-256 and the address that it came from. A sender in the target's namespace sends a transfer of two seconds at the rate (4 MB at the default 16 Mbit/s), so the data leaves through the target's interface:
 
@@ -739,7 +741,7 @@ The checker keeps the outcome of each stage under `packet_faults` in `extension-
 2. Kernel: in a disposable namespace with `NET_ADMIN` and no network, the checker adds each of the two qdiscs to the loopback, reads every probability, correlation, the gap and the delay back from `tc -j`, and removes its handle; the loopback must have its original root qdisc again. The first must read back reorder 25% with 50%, duplicate 3% with 10%, corrupt 2% with 5%, gap 1 and a 10 ms delay; the second duplicate 3% with 10%, gap 0 and no delay. A missing fault, a missing or different correlation and a gap other than 1 with a reorder are `kernel_unsupported`. It then installs `netem duplicate 3% 10%` and records the correlation that it kept, without relying on it.
 3. Targets: the packet-fault scenario below, for each `--target`.
 
-A failed stage skips the later ones. The baseline contract, the delay scenario, the selector profiles and the bandwidth profile still run and are reported, so a report shows when a helper is valid for delays and rates but not for packet faults. Nothing is installed when a fault is missing, and nothing replaces netem's faults.
+A failed stage skips the later ones. The image contract, the netem kernel check and every other requested check are still reported. `--packet-faults` alone runs no other profile: add `--delay`, each `--selector` and `--rate` to show in one report that a helper is valid for delays and rates but not for packet faults. Nothing is installed when a fault is missing, and nothing replaces netem's faults.
 
 The packet-fault scenario uses a private dual-stack bridge network with the target, peer B and peer C, which receive TCP transfers on port 7000 and answer each with its byte count, its SHA-256 and the address that it came from. A sender in the target's namespace sends 8 MB per transfer, one transfer at a time, and the checker reads the receiving peer's kernel counters (`/proc/net/netstat` and `/proc/net/snmp` of its namespace) before and after each transfer:
 
@@ -763,17 +765,27 @@ The receiver's counters show that the selected packets were reordered, duplicate
 
 ## Published helpers
 
-Each helper tag lists `linux/amd64` and `linux/arm64`; `<tag>-linux-<architecture>` selects one platform. Each helper is staged, promoted and checked again on its own: a failure of one helper never blocks the others, and none blocks the release images.
+Each helper tag lists `linux/amd64` and `linux/arm64`; `<tag>-linux-<architecture>` selects one platform. Each helper is published on its own: a failure of one helper never blocks the others, and none blocks the release images.
 
 | Helper | Tag | Publication gate |
 | --- | --- | --- |
-| netem | `extension-netem-v1` | Functional check with every selector profile, the bandwidth profile and the packet-fault profile |
-| packet-capture | `extension-capture-v1` | Functional check with every capture and negative control |
-| blockio | `extension-blockio-v1` | Quick check of contract 1 |
-| clock | `extension-clock-v1` | Quick check of contract 1, with the interposer loaded in every [clock target](#clock-helper-contract-1) |
-| insmoder | `extension-insmoder-v1` | Quick check of contract 1 |
+| netem | `extension-netem-v1` | Requirement check, and the `delay`, `selectors`, `rate` and `packet-faults` tests on every supported release |
+| packet-capture | `extension-capture-v1` | Requirement check, and the `traffic` test, with every capture and negative control, on every supported release |
+| blockio | `extension-blockio-v1` | Requirement check of contract 1 |
+| clock | `extension-clock-v1` | Requirement check of contract 1, and the `load` test on every [supported release](#clock-helper-contract-1) |
+| insmoder | `extension-insmoder-v1` | Requirement check of contract 1 |
 
-Publication runs only from a manual run of the [checker workflow](../.github/workflows/test.yml) with `publish` that the repository owner starts on the default branch; each helper calls the [shared publication workflow](../.github/workflows/publish-helper.yml) there ([CI and publication access](CI_ACCESS.md)). For each architecture, the job that built the helper and passed its publication gate has a read-only token; it keeps that exact image and its report as an artifact, and the helper's stage job loads the image and uploads it under a `ci-<run>-<attempt>-` candidate tag. The stage job refuses an image whose identity or platform differs from the report. Every gate includes the helper's quick check: each check that its contract names (`QUICK_CHECKS` in [image/extension_check.py](../image/extension_check.py)) must be recorded exactly once and pass. A probe that reports completion without one of them is incomplete, and a report without one is refused before any upload. The clock helper runs no probe; the checker records its file checks under the same rule. Promotion requires the candidates of both architectures from the same run and revision, verifies their configuration, platform, layers and extension label, points the platform tags and then the index at those digests, and checks that the index lists exactly the two tested digests. A platform whose check failed uploads no candidate, so nothing is promoted. [published-extension.yml](../.github/workflows/published-extension.yml) then pulls each platform by the digest that the promotion recorded in the same run and runs the same gate check again. The weekly published image health workflow runs `python3 image/publish.py extension-health`, which fails when a helper tag no longer lists both platform images. After a passed promotion, the helper index is distributed, by its promoted digest, to `ceph-testcontainers-<helper>:v<contract>` on GHCR and Docker Hub ([Distribution](RELEASES.md#distribution)).
+The releases a helper supports are those that list it in [the catalogue](../image/releases.json) (`python3 image/releases.py helper-releases <helper>`). A new release is added to that list once the helper's functional test passed on it ([Building, checking and publishing](RELEASES.md#building-checking-and-publishing)).
+
+The [publish helper workflow](../.github/workflows/publish-helper.yml) publishes exactly one helper, in a manual run that the repository owner starts on the default branch ([CI and publication access](CI_ACCESS.md)):
+
+1. For each architecture, one job builds the helper and runs its requirement check, and one job for each functional test and release runs it on that image. All have a read-only token and keep their reports as artifacts. A failed test can be run again alone.
+2. The stage job loads the built image and reads all the reports. Together they must hold the requirement check and every test on every supported release, from the current checker and on that image and platform; a partial set is refused before any upload. Each check that the helper's contract names (`QUICK_CHECKS` in [image/extension_check.py](../image/extension_check.py)) must be recorded exactly once and pass. The image is uploaded under a `ci-<run>-<attempt>-` candidate tag.
+3. Promotion requires the candidates of both architectures from the same run and revision, verifies their configuration, platform, layers and extension label, points the platform tags and then the index at those digests, and checks that the index lists exactly the two tested digests. A platform whose check failed uploads no candidate, so nothing is promoted.
+4. Each platform is pulled by the promoted digest and passes the requirement check again. The digest names the image that passed the functional tests, so these are not repeated.
+5. The helper index is distributed, by its promoted digest, to `ceph-testcontainers-<helper>:v<contract>` on GHCR and Docker Hub ([Distribution](RELEASES.md#distribution)).
+
+The weekly published image health workflow runs `python3 image/publish.py extension-health`, which fails when a helper tag no longer lists both platform images.
 
 A failed-job retry can retain a passed architecture candidate from an earlier
 attempt of the same workflow run and revision. Candidates from another run,
@@ -798,13 +810,13 @@ ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1
 
 - Built from [image/extensions/netem](../image/extensions/netem) on the pinned `debian:bookworm-slim` base of the Debian role images, with Debian's `iproute2` and `python3` (iproute2 6.1.0 and Python 3.11.2 when this was written). The `linux/arm64` image is 45 MB compressed and 155 MB unpacked.
 - `/usr/share/ceph-testcontainers/SOURCES.txt` and `source-packages.txt` list every package with its source package and version.
-- CI checks the helper functionally on native runners of both architectures, with every selector profile, the bandwidth profile, the packet-fault profile, and the official image and the published `essential` role image, selected by its tag, of every release that [the catalogue](../image/releases.json) marks published as targets. Publication requires every target, every selector profile, the bandwidth profile and the packet-fault profile to pass and clean up on both architectures.
+- Publication requires the delay, every selector profile, the bandwidth profile and the packet-fault profile to pass and clean up on native runners of both architectures, with the official image and the published `essential` role image, selected by its tag, of every supported release as targets.
 
 #### Engine coverage
 
 | Engine | Platforms | Evidence |
 | --- | --- | --- |
-| Docker Engine on GitHub-hosted Ubuntu 24.04 runners | `amd64`, `arm64` | Functional check with every selector profile, the bandwidth profile and the packet-fault profile before every publication and on the published digests |
+| Docker Engine on GitHub-hosted Ubuntu 24.04 runners | `amd64`, `arm64` | Functional check with every selector profile, the bandwidth profile and the packet-fault profile before every publication |
 | Docker Desktop | `arm64` | Functional check with every selector profile, `tcp-sport-u32` and `tcp-setup-u32` included, with the official 20.2.4 and 19.2.5 images; the bandwidth and packet-fault profiles are not verified |
 
 Other engines, rootless Docker, Podman and Docker Desktop's Enhanced Container Isolation are not covered. Run the functional check on them before relying on the helper.
@@ -825,11 +837,11 @@ The helper avoids all three, at the cost of one more small image and one more co
 ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-capture-v1
 ```
 
-The tag exists once a manual run with `publish` on the default branch has passed; its capture jobs stage candidates only on that branch.
+The tag exists once a run of the publish helper workflow has passed.
 
 - Built from [image/extensions/capture](../image/extensions/capture) as described under [Reference helper](#reference-helper), with Debian's `tcpdump` and `python3`. `/usr/share/ceph-testcontainers/SOURCES.txt` and `source-packages.txt` list every package with its source package and version, and the candidate records the tcpdump and libpcap version that the quick check read.
-- Publication requires, on each architecture, a passing functional report from the current checker and probe: the quick check including the refusal without `NET_RAW`, the reference labels, and for the official image of every release that [the catalogue](../image/releases.json) marks published, a scenario with the checked helper image on that platform in which the traffic, empty, bound, abrupt, target-loss, IPv6 and restart captures pass, the invalid-filter, missing-interface and missing-`NET_RAW` controls fail with their own kinds, and cleanup leaves nothing behind.
-- The published digests are checked again the same way, with the official image of every such release as targets. No raw capture is uploaded at any stage (see [Raw captures](#raw-captures)).
+- Publication requires, on each architecture, a passing functional report from the current checker and probe: the quick check including the refusal without `NET_RAW`, the reference labels, and for the official image of every supported release, a scenario with the checked helper image on that platform in which the traffic, empty, bound, abrupt, target-loss, IPv6 and restart captures pass, the invalid-filter, missing-interface and missing-`NET_RAW` controls fail with their own kinds, and cleanup leaves nothing behind.
+- No raw capture is uploaded at any stage (see [Raw captures](#raw-captures)).
 
 What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image met contract 1 and the functional scenario above in a container of the official image of each supported release, as the image's own non-root user with `NET_RAW` alone, on an internal IPv4 bridge, and for the IPv6 and restart captures on an internal dual-stack bridge.
 
@@ -848,7 +860,7 @@ What it does not claim:
 
 | Engine | Platforms | Evidence |
 | --- | --- | --- |
-| Docker Engine on GitHub-hosted Ubuntu 24.04 runners | `amd64`, `arm64` | Quick checks, and functional checks against the official image of each release listed by `python3 image/releases.py published`, on pull requests and pushes to the default branch that change files outside the workflow's ignored documentation paths, before capture-helper publication and on its published digests |
+| Docker Engine on GitHub-hosted Ubuntu 24.04 runners | `amd64`, `arm64` | Requirement check and the functional test against the official image of every supported release before every publication |
 
 ### blockio helper
 
@@ -856,10 +868,10 @@ What it does not claim:
 ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1
 ```
 
-The tag exists once a manual run with `publish` on the default branch has passed; its blockio jobs stage candidates only on that branch.
+The tag exists once a run of the publish helper workflow has passed.
 
 - Built from [image/extensions/blockio](../image/extensions/blockio) as described under [Reference helper and runtime admission](#reference-helper-and-runtime-admission), with Debian's `python3`, `dmsetup`, `mount` and `util-linux`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the util-linux versions that the quick check read.
-- Publication requires, on each architecture, a passing quick report from the current checker and probe in which every check that contract 1 names is recorded exactly once and passed, and the reference labels. The published digests are checked again the same way.
+- Publication requires, on each architecture, a passing quick report from the current checker and probe in which every check that contract 1 names is recorded exactly once and passed, and the reference labels.
 
 What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image carried every executable and option of contract 1 (`sh`, `sleep`, `python3` with its supervision modules, `dmsetup`, `losetup` and `blockdev` with the options listed in the [image contract](#image-contract-2)), each loading with its libraries, as root without a capability or a network.
 
@@ -875,10 +887,10 @@ What it does not claim:
 ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-clock-v1
 ```
 
-The tag exists once a manual run with `publish` on the default branch has passed; its clock jobs stage candidates only on that branch.
+The tag exists once a run of the publish helper workflow has passed.
 
 - Built from [image/extensions/clock](../image/extensions/clock) as described under [Reference helper](#reference-helper-1): the libfaketime `default` build of the pinned commit, its manifest, its license and the source notice, on `scratch`. The candidate records the libfaketime tag and commit, the interposer's `sha256` and the newest glibc version it needs.
-- Publication requires, on each architecture, a passing quick report from the current checker and load script in which every check that contract 1 names is recorded exactly once and passed, with the reference labels, and for the official image and the published `essential` role image, selected by its tag, of every [clock-compatible published release](#clock-helper-contract-1), a load of exactly the checked interposer by the checked helper on that platform, with every sample recorded, no problem and cleanup that leaves nothing behind. The published digests are checked again the same way, with the same targets.
+- Publication requires, on each architecture, a passing quick report from the current checker and load script in which every check that contract 1 names is recorded exactly once and passed, with the reference labels, and for the official image and the published `essential` role image, selected by its tag, of every [supported release](#clock-helper-contract-1), a load of exactly the checked interposer by the checked helper on that platform, with every sample recorded, no problem and cleanup that leaves nothing behind.
 
 What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image met contract 1. It carried exactly one interposer, the `default` build, at its fixed path, with a manifest whose hash matched the file, no executable, no exported `syscall` and no glibc symbol version newer than `GLIBC_2.34`. In a container of each target, as root without a capability or a network, that interposer loaded into `python3` and moved its public realtime clock by a `+0` and a `+3600` timestamp file while `CLOCK_MONOTONIC` stayed unchanged.
 
@@ -894,10 +906,10 @@ What it does not claim:
 ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1
 ```
 
-The tag exists once a manual run with `publish` on the default branch has passed; its insmoder jobs stage candidates only on that branch.
+The tag exists once a run of the publish helper workflow has passed.
 
 - Built from [image/extensions/insmoder](../image/extensions/insmoder) as described under [Reference helper](#reference-helper-3), with Debian's `python3` and `kmod`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the kmod version that the quick check read.
-- Publication requires, on each architecture, a passing quick report from the current checker and probe in which every check that contract 1 names is recorded exactly once and passed, and the reference labels. The published digests are checked again the same way.
+- Publication requires, on each architecture, a passing quick report from the current checker and probe in which every check that contract 1 names is recorded exactly once and passed, and the reference labels.
 
 What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image carried the executables and commands of contract 1, refused a request without a plan before any kernel query, and held no kernel module and no compiler, as root without a capability or a network.
 

@@ -2009,8 +2009,9 @@ def parsers(args, image, report, output):
 
 
 def functional(args, image, report, output):
-    """The kernel check, the delay scenario in a container of each target,
-    then each selector profile in each target. Failures raise."""
+    """The kernel check, then in a container of each target the delay scenario,
+    when it is requested or nothing else is, and each selector profile.
+    Failures raise."""
     print("Checking netem on this engine's kernel", flush=True)
     report["kernel"] = kernel(image, output)
     runtime.save(output, report)
@@ -2018,9 +2019,11 @@ def functional(args, image, report, output):
         raise CheckError("netem does not work on this engine: " + report["kernel"]["error"],
                          report["kernel"]["failure_kind"])
     for reference in args.target:
-        target = check.inspect_image(reference, args.platform)
-        if target["platform"] != image["platform"]:
+        if check.inspect_image(reference, args.platform)["platform"] != image["platform"]:
             raise CheckError("The target and the helper must use one platform: " + reference)
+    delay = args.delay or not (args.selector or args.rate or args.packet_faults)
+    for reference in args.target if delay else ():
+        target = check.inspect_image(reference, args.platform)
         print("Delaying a container of " + reference, flush=True)
         run = uuid.uuid4().hex[:12]
         report["targets"][reference] = delay_scenario(image, target, run, args.delay_ms, output / ("target-" + run))

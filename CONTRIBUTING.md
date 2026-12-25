@@ -60,12 +60,15 @@ apart from functional evidence. The quick check is the publication gate
 ([Image requirements](docs/IMAGE_REQUIREMENTS.md)); the functional scenarios
 are optional evidence and never block publication
 ([Building, checking and publishing](docs/RELEASES.md#building-checking-and-publishing)).
-Netem and capture require functional checks in addition to their quick checks.
-Clock, blockio and insmoder require quick checks. Netem uses the official and essential images of every
-published release. Clock uses both images of each
-[clock-compatible release](docs/EXTENSIONS.md#clock-helper-contract-1).
-A missing essential tag can block either helper. Capture uses official images. Blockio and
-insmoder need no target.
+A helper is published only after its quick check and, for netem, capture and
+clock, its functional test on every release that lists the helper in
+[the catalogue](image/releases.json)
+([Published helpers](docs/EXTENSIONS.md#published-helpers)). A missing
+essential tag of such a release can block netem and clock.
+
+A pull request starts no functional test by itself. Ask the repository owner
+to request one that the change needs
+([Requesting checks](docs/CI_ACCESS.md#requesting-checks-on-a-pull-request)).
 
 A requirement may not be removed from an existing tag
 ([Changing a role or helper contract](README.md#changing-a-role-or-helper-contract)).

@@ -1061,38 +1061,6 @@ class CaptureScenarioTests(unittest.TestCase):
                 self.assertEqual((code, report["status"], report["failure_kind"]), (1, "failed", kind))
 
 
-WORKFLOWS = Path(__file__).resolve().parents[3] / ".github" / "workflows"
-PUBLISH_GATE = ("inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
-                " && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner")
-
-
-def section(text, start, end=None):
-    begin = text.index(start)
-    return text[begin:text.index(end, begin)] if end else text[begin:]
-
-
-def step_eligible(condition, guard_id, outcome, job_failed):
-    """Whether a step with this `if:` runs, for the conditions these
-    workflows use: always(), success(), steps.<id>.outcome == '<value>' and
-    &&. An unsupported condition fails the test instead of guessing."""
-    terms = [term.strip() for term in condition.split("&&")]
-    result = True
-    has_status = False
-    for term in terms:
-        if term == "always()":
-            has_status = True
-        elif term == "success()":
-            has_status = True
-            result = result and not job_failed
-        else:
-            match = re.fullmatch(r"steps\.([\w-]+)\.outcome == '(\w+)'", term)
-            if not match:
-                raise AssertionError("unsupported workflow condition: " + condition)
-            result = result and (match.group(1) == guard_id and outcome == match.group(2))
-    # Without a status function, GitHub adds success().
-    return result and (has_status or not job_failed)
-
-
 class CapturePublicationTests(unittest.TestCase):
     """What a capture report must show before its helper can be published,
     with the scenario results of the actual checker on a fake engine."""
@@ -1136,11 +1104,11 @@ class CapturePublicationTests(unittest.TestCase):
         report = self.report()
         # The capture helper has no netem kernel check, selector or optional profile.
         self.assertFalse({"kernel", "selectors", "rate", "packet_faults"} & set(report))
-        publish.validate_extension_report(report, "capture", "amd64")
+        publish.validate_extension_reports([report], "capture", "amd64")
         for architecture, extension in (("arm64", "capture"), ("amd64", "netem")):
             with self.subTest(architecture=architecture, extension=extension), \
                     self.assertRaises(publish.PublishError):
-                publish.validate_extension_report(report, extension, architecture)
+                publish.validate_extension_reports([report], extension, architecture)
 
     def test_publication_requires_every_capture_control_and_target(self):
         import publish
@@ -1186,93 +1154,7 @@ class CapturePublicationTests(unittest.TestCase):
         }
         for name, value in bad.items():
             with self.subTest(name=name), self.assertRaises(publish.PublishError):
-                publish.validate_extension_report(value, "capture", "amd64")
-
-    def test_the_capture_job_publishes_only_from_a_manual_run_on_the_default_branch(self):
-        workflow = (WORKFLOWS / "test.yml").read_text()
-        job = section(workflow, "  capture-extension:", "  publish-capture:")
-        self.assertIn("make extension-test", job)
-        self.assertIn("make capture-image", job)
-        self.assertIn("--extension capture", job)
-        # The check job has a read-only token and never uploads to a registry.
-        for writer in ("packages: write", "docker/login-action", "publish.py stage-extension"):
-            self.assertNotIn(writer, job)
-        steps = job.split("      - ")
-        refuse = next(step for step in steps if "authorize.py require --scope publication" in step)
-        kept = next(step for step in steps if "docker save ceph-check:extension-capture" in step)
-        tested = next(step for step in steps if "extension-tested-capture-" in step)
-        for step in (refuse, kept, tested):
-            self.assertIn("if: inputs.publish\n", step)
-        self.assertLess(job.index(refuse), job.index("make capture-image"))
-        # The image and report are kept only after this job's own check.
-        self.assertLess(job.index("--functional"), job.index("docker save"))
-        self.assertIn('cp "$RUNNER_TEMP/capture/extension-report.json" "$RUNNER_TEMP/capture-tested/report/"', kept)
-        caller = section(workflow, "  publish-capture:", "  clock-probe-extension:")
-        self.assertIn("if: " + PUBLISH_GATE + "\n", caller)
-        self.assertIn("packages: write", caller)
-        self.assertIn("needs: capture-extension\n", caller)
-        self.assertIn("helper: capture\n", caller)
-        shared = (WORKFLOWS / "publish-helper.yml").read_text().replace("${{ inputs.helper }}", "capture")
-        stage = section(shared, "  stage-extension:", "  promote-extension:")
-        self.assertNotIn("make ", stage)
-        upload = next(step for step in stage.split("      - ") if "publish.py stage-extension" in step)
-        self.assertLess(stage.index("authorize.py require --scope publication"), stage.index("docker/login-action"))
-        self.assertLess(stage.index('docker load -i "$RUNNER_TEMP/tested/image.tar"'), stage.index(upload))
-        self.assertIn("--extension capture --architecture ${{ matrix.architecture }}", upload)
-        self.assertIn('--report "$RUNNER_TEMP/tested/report/extension-report.json"', upload)
-        self.assertIn("name: extension-candidate-capture-${{ matrix.architecture }}", stage)
-
-    def test_raw_captures_are_refused_before_any_artifact_upload(self):
-        job = section((WORKFLOWS / "test.yml").read_text(), "  capture-extension:", "  publish-capture:")
-        published = section((WORKFLOWS / "published-extension.yml").read_text(), "  published-capture-extension:",
-                            "  published-blockio-extension:")
-        for name, steps, directory in ((("test.yml", job.split("      - "), "$RUNNER_TEMP/capture/")),
-                                       ("published-extension.yml", published.split("      - "),
-                                        "$RUNNER_TEMP/published-extension/")):
-            with self.subTest(workflow=name):
-                guard = next(index for index, step in enumerate(steps) if "publish.py check-artifacts" in step)
-                self.assertIn("if: always()\n", steps[guard])
-                guard_id = re.search(r"^\s*id: (\S+)$", steps[guard], re.M).group(1)
-                uploads = [step for step in steps if "actions/upload-artifact" in step
-                           and directory.replace("$RUNNER_TEMP", "${{ runner.temp }}") in step]
-                self.assertTrue(uploads)
-                for upload in uploads:
-                    self.assertGreater(steps.index(upload), guard)
-                    condition = re.search(r"^\s*if: (.+)$", upload, re.M).group(1)
-                    # Safe reports still upload after an earlier checker
-                    # failure; a failed or skipped guard makes the upload
-                    # ineligible.
-                    self.assertTrue(step_eligible(condition, guard_id, "success", job_failed=True))
-                    for outcome in ("failure", "skipped", "cancelled"):
-                        self.assertFalse(step_eligible(condition, guard_id, outcome, job_failed=True), outcome)
-        # The previous condition alone uploads after a failed guard.
-        self.assertTrue(step_eligible("always()", "raw-captures", "failure", job_failed=True))
-
-    def test_promotion_takes_only_both_capture_candidates_and_checks_the_published_digests(self):
-        workflow = (WORKFLOWS / "publish-helper.yml").read_text().replace("${{ inputs.helper }}", "capture")
-        promote = section(workflow, "  promote-extension:", "  verify-published-extension:")
-        self.assertIn("needs: stage-extension\n", promote)
-        self.assertIn("pattern: extension-candidate-capture-*\n", promote)
-        self.assertIn("promote-extension --extension capture", promote)
-        verify = section(workflow, "  verify-published-extension:", "  distribute-extension:")
-        self.assertIn("needs: promote-extension\n", verify)
-        self.assertIn("extension: capture\n", verify)
-        self.assertIn("images: ${{ needs.promote-extension.outputs.images }}", verify)
-
-    def test_the_published_capture_helper_is_checked_by_digest_as_in_ci(self):
-        published = (WORKFLOWS / "published-extension.yml").read_text()
-        netem = section(published, "  published-extension:", "  published-capture-extension:")
-        capture = section(published, "  published-capture-extension:", "  published-blockio-extension:")
-        self.assertIn("if: inputs.extension == 'netem'", netem)
-        self.assertIn("if: inputs.extension == 'capture'", capture)
-        self.assertIn("published-reference --extension \"$IMAGE_EXTENSION\"", capture)
-        self.assertIn("--extension capture --image \"$reference\"", capture)
-        self.assertIn("--functional", capture)
-        # The same targets as the capture job, and no netem profile.
-        self.assertIn('python3 image/releases.py official "$release"', capture)
-        self.assertNotIn("releases.py role", capture)
-        for option in ("--selector", "--rate", "--packet-faults"):
-            self.assertNotIn(option, capture)
+                publish.validate_extension_reports([value], "capture", "amd64")
 
 
 if __name__ == "__main__":

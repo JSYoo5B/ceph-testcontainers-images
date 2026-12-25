@@ -105,7 +105,7 @@ class BlockioPublicationTests(unittest.TestCase):
 
     def test_a_passing_quick_report_is_the_blockio_gate(self):
         good = blockio_report()
-        publish.validate_extension_report(good, "blockio", "amd64")
+        publish.validate_extension_reports([good], "blockio", "amd64")
         self.assertEqual(publish.extension_targets("blockio"), set())
         bad = []
         value = copy.deepcopy(good); value["level"] = "functional"; bad.append(value)
@@ -122,38 +122,38 @@ class BlockioPublicationTests(unittest.TestCase):
         bad.append(value)
         for value in bad:
             with self.subTest(value=value), self.assertRaises(publish.PublishError):
-                publish.validate_extension_report(value, "blockio", "amd64")
+                publish.validate_extension_reports([value], "blockio", "amd64")
         with self.assertRaises(publish.PublishError):
-            publish.validate_extension_report(good, "blockio", "arm64")
+            publish.validate_extension_reports([good], "blockio", "arm64")
         # A quick report is never the gate of a functionally gated helper.
         for extension in ("netem", "capture"):
             value = copy.deepcopy(good); value["extension"] = extension
             value["image"]["labels"]["io.ceph-testcontainers.extension"] = extension
             with self.subTest(extension=extension), self.assertRaises(publish.PublishError):
-                publish.validate_extension_report(value, extension, "amd64")
+                publish.validate_extension_reports([value], extension, "amd64")
 
     def test_every_published_gate_requires_each_contract_check_once(self):
         reports = {"blockio": (blockio_report(), "amd64"), "netem": (extension_report(), "arm64"),
                    "clock": (clock_report(), "amd64")}
         for extension, (good, architecture) in reports.items():
-            publish.validate_extension_report(good, extension, architecture)
+            publish.validate_extension_reports([good], extension, architecture)
             names = publish.extensions().QUICK_CHECKS[extension]
             for dropped in names:
                 value = copy.deepcopy(good)
                 value["image"]["checks"] = [entry for entry in value["image"]["checks"] if entry["name"] != dropped]
                 with self.subTest(extension=extension, dropped=dropped), \
                         self.assertRaisesRegex(publish.PublishError, "recorded once: " + re.escape(dropped) + "$"):
-                    publish.validate_extension_report(value, extension, architecture)
+                    publish.validate_extension_reports([value], extension, architecture)
             value = copy.deepcopy(good); value["image"]["checks"].append({"name": names[0], "status": "passed"})
             with self.subTest(extension=extension, repeated=names[0]), self.assertRaises(publish.PublishError):
-                publish.validate_extension_report(value, extension, architecture)
+                publish.validate_extension_reports([value], extension, architecture)
 
     def test_stage_extension_refuses_a_blockio_report_without_one_contract_check(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); value = blockio_report()
             value["image"]["checks"] = [entry for entry in value["image"]["checks"] if entry["name"] != "cli:dmsetup"]
-            publish.save(root / "report.json", value)
-            args = SimpleNamespace(report=root / "report.json", extension="blockio", architecture="amd64",
+            publish.save(root / "reports" / "extension-report.json", value)
+            args = SimpleNamespace(reports=root / "reports", extension="blockio", architecture="amd64",
                                    revision="a" * 40, run_id="123-1", output=root / "candidate.json")
             with mock.patch.object(publish, "run") as run, \
                     self.assertRaisesRegex(publish.PublishError, "cli:dmsetup"):
@@ -169,7 +169,7 @@ class BlockioPublicationTests(unittest.TestCase):
             def run(command):
                 calls.append(command)
                 return json.dumps([local]) if command[:3] == ["docker", "image", "inspect"] else ""
-            args = SimpleNamespace(report=root / "blockio" / "extension-report.json", extension="blockio",
+            args = SimpleNamespace(reports=root / "blockio", extension="blockio",
                                    architecture="amd64", revision="a" * 40, run_id="123-1",
                                    output=root / "candidate" / "extension-candidate.json")
             with mock.patch.object(publish, "run", side_effect=run), \
@@ -186,8 +186,8 @@ class BlockioPublicationTests(unittest.TestCase):
     def test_stage_extension_rejects_a_failed_blockio_report_before_any_docker_command(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); value = blockio_report(); value["image"]["checks"][0]["status"] = "failed"
-            publish.save(root / "report.json", value)
-            args = SimpleNamespace(report=root / "report.json", extension="blockio", architecture="amd64",
+            publish.save(root / "reports" / "extension-report.json", value)
+            args = SimpleNamespace(reports=root / "reports", extension="blockio", architecture="amd64",
                                    revision="a" * 40, run_id="123-1", output=root / "candidate.json")
             with mock.patch.object(publish, "run") as run, self.assertRaises(publish.PublishError):
                 publish.stage_extension(args)
@@ -240,43 +240,17 @@ class BlockioPublicationTests(unittest.TestCase):
         self.assertNotIn("extension-netem-v1", reported)
         self.assertNotIn("extension-capture-v1", reported)
 
-    def test_blockio_publication_is_its_own_workflow_route(self):
-        root = Path(publish.__file__).resolve().parents[1] / ".github" / "workflows"
-        workflow = (root / "test.yml").read_text()
-        gate = ("inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
-                " && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner")
-        job = workflow[workflow.index("  blockio-extension:"):workflow.index("  publish-blockio:")]
-        self.assertIn("--extension blockio --image ceph-check:extension-blockio", job)
-        self.assertNotIn("--functional", job)
-        # The read-only check job keeps its report and image; the stage job
-        # loads and uploads exactly those.
-        check = job
-        self.assertNotIn("packages: write", check)
-        self.assertNotIn("publish.py stage-extension", check)
-        self.assertIn('cp "$RUNNER_TEMP/blockio/extension-report.json" "$RUNNER_TEMP/blockio-tested/report/"', check)
-        caller = workflow.split("  publish-blockio:", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("if: " + gate + "\n", caller)
-        self.assertIn("needs: blockio-extension\n", caller)
-        self.assertIn("helper: blockio\n", caller)
-        self.assertIn("uses: ./.github/workflows/publish-helper.yml", caller)
-        published = (root / "published-extension.yml").read_text()
-        recheck = published[published.index("  published-blockio-extension:"):]
-        self.assertIn("if: inputs.extension == 'blockio'", recheck)
-        self.assertIn("image/publish.py published-reference", recheck)
-        self.assertIn("--extension blockio --image \"$reference\"", recheck)
-        self.assertIn("options: [netem, capture, blockio, clock, insmoder]", published)
-
 
 class ClockPublicationTests(unittest.TestCase):
 
     def test_the_clock_gate_is_a_quick_report_with_a_load_in_every_release_target(self):
         good = clock_report()
-        publish.validate_extension_report(good, "clock", "amd64")
+        publish.validate_extension_reports([good], "clock", "amd64")
         targets = publish.extension_targets("clock")
         releases = publish.releases
         incompatible = {"18.2.0", "18.2.1", "18.2.2"}
         expected = [r for r in releases.published() if r not in incompatible]
-        cli = subprocess.check_output([sys.executable, releases.__file__, "clock-releases"], text=True)
+        cli = subprocess.check_output([sys.executable, releases.__file__, "helper-releases", "clock"], text=True)
         self.assertEqual(cli.splitlines(), expected)
         self.assertEqual(targets, {ref for r in expected for ref in (
             releases.official(r), releases.published_role(r, "official", "essential"))})
@@ -289,6 +263,7 @@ class ClockPublicationTests(unittest.TestCase):
         def case(name, change):
             value = copy.deepcopy(good); change(value); bad[name] = value
         case("functional level", lambda v: v.update(level="functional"))
+        case("only the requirement check", lambda v: v.update(targets={}))
         case("a missing target", lambda v: v["targets"].pop(first))
         case("a failed load", lambda v: v["targets"][first].update(status="failed"))
         case("a load problem", lambda v: v["targets"][first].update(problems=["+3600: not mapped"]))
@@ -307,10 +282,10 @@ class ClockPublicationTests(unittest.TestCase):
                                                            for entry in v["image"]["checks"] if entry["name"] == d])
         for name, value in bad.items():
             with self.subTest(name), self.assertRaises(publish.PublishError):
-                publish.validate_extension_report(value, "clock", "amd64")
+                publish.validate_extension_reports([value], "clock", "amd64")
         with self.assertRaises(publish.PublishError):
-            publish.validate_extension_report(good, "clock", "arm64")
-        publish.validate_extension_report(clock_report("arm64"), "clock", "arm64")
+            publish.validate_extension_reports([good], "clock", "arm64")
+        publish.validate_extension_reports([clock_report("arm64")], "clock", "arm64")
 
     def test_stage_extension_uploads_the_quick_checked_clock_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -321,7 +296,7 @@ class ClockPublicationTests(unittest.TestCase):
             def run(command):
                 calls.append(command)
                 return json.dumps([local]) if command[:3] == ["docker", "image", "inspect"] else ""
-            args = SimpleNamespace(report=root / "clock" / "extension-report.json", extension="clock",
+            args = SimpleNamespace(reports=root / "clock", extension="clock",
                                    architecture="amd64", revision="a" * 40, run_id="123-1",
                                    output=root / "candidate" / "extension-candidate.json")
             with mock.patch.object(publish, "run", side_effect=run), \
@@ -354,44 +329,12 @@ class ClockPublicationTests(unittest.TestCase):
             self.assertEqual(publish.published_reference("clock", "amd64", json.dumps(images)),
                              publish.REGISTRY + "@" + digest(70))
 
-    def test_clock_publication_is_its_own_workflow_route(self):
-        root = Path(publish.__file__).resolve().parents[1] / ".github" / "workflows"
-        workflow = (root / "test.yml").read_text()
-        gate = ("inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
-                " && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner")
-        job = workflow[workflow.index("  clock-extension:"):workflow.index("  publish-clock:")]
-        self.assertIn("--extension clock --image ceph-check:extension-clock", job)
-        self.assertNotIn("--functional", job)
-        # The same release targets as the publication gate.
-        self.assertIn('python3 image/releases.py official "$release"', job)
-        self.assertIn('python3 image/releases.py role "$release" official essential', job)
-        # The read-only check job keeps its report and image; the stage job
-        # loads and uploads exactly those.
-        check = job
-        self.assertNotIn("packages: write", check)
-        self.assertNotIn("publish.py stage-extension", check)
-        self.assertIn('cp "$RUNNER_TEMP/clock/extension-report.json" "$RUNNER_TEMP/clock-tested/report/"', check)
-        caller = workflow.split("  publish-clock:", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("if: " + gate + "\n", caller)
-        self.assertIn("needs: clock-extension\n", caller)
-        self.assertIn("helper: clock\n", caller)
-        self.assertIn("uses: ./.github/workflows/publish-helper.yml", caller)
-        published = (root / "published-extension.yml").read_text()
-        recheck = published[published.index("  published-clock-extension:"):]
-        self.assertIn("if: inputs.extension == 'clock'", recheck)
-        self.assertIn("image/publish.py published-reference", recheck)
-        self.assertIn("--extension clock --image \"$reference\"", recheck)
-        self.assertIn('python3 image/releases.py role "$release" official essential', recheck)
-        self.assertNotIn("--functional", recheck)
-        for route in (job, recheck):
-            self.assertIn("for release in $(python3 image/releases.py clock-releases); do", route)
-
 
 class ExtensionPublicationTests(unittest.TestCase):
 
     def test_extension_reports_need_functional_contract_labels_and_every_release_target(self):
         good = extension_report()
-        publish.validate_extension_report(good, "netem", "arm64")
+        publish.validate_extension_reports([good], "netem", "arm64")
         bad = []
         value = copy.deepcopy(good); value["level"] = "quick"; bad.append(value)
         value = copy.deepcopy(good); value["contract"] = "2"; bad.append(value)
@@ -423,29 +366,70 @@ class ExtensionPublicationTests(unittest.TestCase):
             next(iter(value[key]["targets"].values()))["cleanup"]["leftovers"] = ["x"]; bad.append(value)
         for value in bad:
             with self.assertRaises(publish.PublishError):
-                publish.validate_extension_report(value, "netem", "arm64")
+                publish.validate_extension_reports([value], "netem", "arm64")
         with self.assertRaises(publish.PublishError):
-            publish.validate_extension_report(good, "netem", "amd64")
+            publish.validate_extension_reports([good], "netem", "amd64")
+
+    def test_the_reports_of_separate_jobs_together_pass_the_netem_gate(self):
+        whole = extension_report()
+        requirement = copy.deepcopy(whole)
+        for name in ("kernel", "selectors", "targets"):
+            del requirement[name]
+        requirement.update(level="quick", rate={"status": "passed", "scope": "parser"},
+                           packet_faults={"status": "passed", "scope": "parser"})
+        parts = {"requirement": requirement}
+        for release in publish.releases.helper_releases("netem"):
+            chosen = publish.releases.helper_targets("netem", release)
+            def only(results):
+                return {target: results[target] for target in chosen}
+            for test in ("delay", "selectors", "rate", "packet_faults"):
+                part = copy.deepcopy(whole)
+                part["targets"] = only(part["targets"]) if test == "delay" else {}
+                part["selectors"] = ({name: only(results) for name, results in part["selectors"].items()}
+                                     if test == "selectors" else {})
+                for profile in ("rate", "packet_faults"):
+                    if profile == test:
+                        part[profile]["targets"] = only(part[profile]["targets"])
+                    else:
+                        del part[profile]
+                parts[release, test] = part
+        merged = publish.validate_extension_reports(list(parts.values()), "netem", "arm64")
+        self.assertEqual(merged["targets"], whole["targets"])
+        # Leaving out any functional part leaves the check incomplete.
+        for name in parts:
+            if name == "requirement":
+                continue
+            with self.subTest(missing=name), self.assertRaises(publish.PublishError):
+                publish.validate_extension_reports([part for other, part in parts.items() if other != name], "netem", "arm64")
+        for name, change in (("another image", lambda v: v["image"].update(image_id=digest(51))),
+                             ("a failed part", lambda v: v.update(status="failed")),
+                             ("a failed kernel", lambda v: v["kernel"].update(status="failed"))):
+            broken = copy.deepcopy(parts)
+            change(broken["18.2.0", "rate"])
+            with self.subTest(name), self.assertRaises(publish.PublishError):
+                publish.validate_extension_reports(list(broken.values()), "netem", "arm64")
+        with self.assertRaises(publish.PublishError):
+            publish.validate_extension_reports([], "netem", "arm64")
 
     def test_stage_extension_rejects_failed_report_before_any_docker_command(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); value = extension_report(); value["status"] = "failed"
-            publish.save(root / "report.json", value)
-            args = SimpleNamespace(report=root / "report.json", extension="netem", architecture="arm64")
+            publish.save(root / "reports" / "extension-report.json", value)
+            args = SimpleNamespace(reports=root / "reports", extension="netem", architecture="arm64")
             with mock.patch.object(publish, "run") as run, self.assertRaises(publish.PublishError):
                 publish.stage_extension(args)
             run.assert_not_called()
 
     def test_stage_extension_uploads_the_tested_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); publish.save(root / "report.json", extension_report())
+            root = Path(temporary); publish.save(root / "reports" / "extension-report.json", extension_report())
             local = {"Id": digest(50), "Os": "linux", "Architecture": "arm64", "RootFS": {"Layers": [digest(100)]},
                      "Config": {"Labels": {"io.ceph-testcontainers.extension": "netem"}}}
             calls = []
             def run(command):
                 calls.append(command)
                 return json.dumps([local]) if command[:3] == ["docker", "image", "inspect"] else ""
-            args = SimpleNamespace(report=root / "report.json", extension="netem", architecture="arm64",
+            args = SimpleNamespace(reports=root / "reports", extension="netem", architecture="arm64",
                                    revision="a" * 40, run_id="123-1", output=root / "extension-candidate.json")
             with mock.patch.object(publish, "run", side_effect=run), \
                     mock.patch.object(publish, "manifest", return_value={"digest": digest(70)}), \
@@ -665,11 +649,11 @@ class ExtensionPublicationTests(unittest.TestCase):
         def run(command):
             calls.append(command)
             return json.dumps([local]) if command[:3] == ["docker", "image", "inspect"] else ""
-        args = SimpleNamespace(report=report_directory / "extension-report.json", extension="capture",
+        args = SimpleNamespace(reports=report_directory, extension="capture",
                                architecture="amd64", revision="a" * 40, run_id="123-1",
                                output=root / "candidate" / "extension-candidate.json")
         # The report's content is validated separately; this checks the staging.
-        with mock.patch.object(publish, "validate_extension_report"), \
+        with mock.patch.object(publish, "validate_extension_reports", side_effect=lambda reports, *_: reports[0]), \
                 mock.patch.object(publish, "run", side_effect=run), \
                 mock.patch.object(publish, "manifest", return_value={"digest": digest(70)}), \
                 mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"):
@@ -742,7 +726,7 @@ try:
 except check.CheckError:
     admitted = False
 try:
-    publish.validate_extension_report(json.load(open(sys.argv[2])), "blockio", "amd64")
+    publish.validate_extension_reports([json.load(open(sys.argv[2]))], "blockio", "amd64")
     accepted = True
 except publish.PublishError:
     accepted = False
@@ -809,7 +793,7 @@ class InsmoderPublicationTests(unittest.TestCase):
 
     def test_a_passing_quick_report_with_the_kmod_version_is_the_insmoder_gate(self):
         good = insmoder_report()
-        publish.validate_extension_report(good, "insmoder", "arm64")
+        publish.validate_extension_reports([good], "insmoder", "arm64")
         self.assertEqual(publish.extension_targets("insmoder"), set())
         bad = []
         value = copy.deepcopy(good); value["level"] = "functional"; bad.append(value)
@@ -821,35 +805,9 @@ class InsmoderPublicationTests(unittest.TestCase):
         bad.append(value)
         for value in bad:
             with self.subTest(value=value), self.assertRaises(publish.PublishError):
-                publish.validate_extension_report(value, "insmoder", "arm64")
+                publish.validate_extension_reports([value], "insmoder", "arm64")
         self.assertEqual(publish.extension_tag("insmoder", "arm64"),
                          publish.REGISTRY + ":extension-insmoder-v1-linux-arm64")
-
-    def test_insmoder_publication_is_its_own_workflow_route(self):
-        root = Path(publish.__file__).resolve().parents[1] / ".github" / "workflows"
-        workflow = (root / "test.yml").read_text()
-        gate = ("inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
-                " && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner")
-        job = workflow[workflow.index("  insmoder-extension:"):workflow.index("  publish-insmoder:")]
-        self.assertIn("make insmoder-image", job)
-        self.assertIn("--extension insmoder --image ceph-check:extension-insmoder", job)
-        self.assertNotIn("--functional", job)
-        self.assertNotIn("--privileged", job)
-        # The read-only check job keeps its report and image; the stage job
-        # loads and uploads exactly those.
-        check = job
-        self.assertNotIn("packages: write", check)
-        self.assertNotIn("publish.py stage-extension", check)
-        self.assertIn('cp "$RUNNER_TEMP/insmoder/extension-report.json" "$RUNNER_TEMP/insmoder-tested/report/"', check)
-        caller = workflow.split("  publish-insmoder:", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("if: " + gate + "\n", caller)
-        self.assertIn("needs: insmoder-extension\n", caller)
-        self.assertIn("helper: insmoder\n", caller)
-        self.assertIn("uses: ./.github/workflows/publish-helper.yml", caller)
-        published = (root / "published-extension.yml").read_text()
-        recheck = published[published.index("  published-insmoder-extension:"):]
-        self.assertIn("if: inputs.extension == 'insmoder'", recheck)
-        self.assertIn("--extension insmoder --image \"$reference\"", recheck)
 
 
 if __name__ == "__main__":

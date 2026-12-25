@@ -41,12 +41,6 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(releases.cohorts("21.2.1"), ALL_COHORTS)
         for name in ("19.2.8", "20.2.6", "21.2.2"):
             self.assertEqual(releases.cohorts(name), ALL_COHORTS)
-            plan = releases.plan(name, one=True)
-            self.assertEqual(plan["releases"], [name])
-            self.assertCountEqual(
-                [(c["release"], c["variant"], c["architecture"]) for c in plan["matrix"]["include"]],
-                [(name, variant, arch) for variant, arch in ALL_COHORTS],
-            )
         for name in ("19.2.0", "19.2.1", "19.2.2", "19.2.3"):
             self.assertEqual(releases.cohorts(name), ALL_COHORTS - {("debian", "arm64")})
             self.assertIn("arm64", releases.release(name)["debian"]["unavailable"])
@@ -72,8 +66,7 @@ class ReleaseTests(unittest.TestCase):
             expected = ALL_COHORTS - {("debian", "arm64")}
             if name == "18.2.0":
                 expected -= {("debian", "amd64")}
-            cells = releases.plan(name, one=True)["matrix"]["include"]
-            self.assertCountEqual([(c["variant"], c["architecture"]) for c in cells], expected)
+            self.assertEqual(releases.cohorts(name), expected)
             for variant, arch in expected:
                 if variant == "official":
                     continue
@@ -157,39 +150,14 @@ class ReleaseTests(unittest.TestCase):
             for key, value in releases.build_args(releases.DEFAULT, distribution).items():
                 self.assertIn("ARG " + key + "=" + value, dockerfile)
 
-    def test_selection_and_plan_list_only_available_cohorts(self):
-        self.assertEqual(releases.selected("all"), list(releases.RELEASES))
-        self.assertEqual(releases.selected("21.2.0,19.2.0"), ["21.2.0", "19.2.0"])
-        for bad in ("", "19.2.9", "19.2.0,19.2.0", "21.2.0;true", "latest"):
-            with self.subTest(value=bad), self.assertRaises(ValueError):
-                releases.selected(bad)
-        value = releases.plan("all")
-        self.assertEqual(value["releases"], list(releases.RELEASES))
-        cells = value["matrix"]["include"]
-        self.assertEqual(len(cells), 148)
-        self.assertEqual(len({(c["release"], c["variant"], c["architecture"]) for c in cells}), 148)
-        self.assertNotIn({"release": "19.2.6", "variant": "ubuntu", "architecture": "arm64",
-                          "runner": "ubuntu-24.04-arm"}, cells)
-        self.assertTrue(all(c["runner"] == releases.RUNNERS[c["architecture"]] for c in cells))
-        self.assertEqual(len(releases.plan(releases.DEFAULT)["matrix"]["include"]), 6)
-
     def test_a_publishing_run_selects_exactly_one_catalogued_patch_version(self):
         self.assertEqual(releases.single("19.2.7"), "19.2.7")
-        self.assertEqual(releases.plan("19.2.7", one=True)["releases"], ["19.2.7"])
         for bad in ("", "all", "ALL", "19.2.7,20.2.5", "19.2.7 20.2.5", "19.2.*", "*", "19.2", "19",
                     "19.2.99", " 19.2.7", "19.2.7\n", "latest", "v19.2.7", None):
             with self.subTest(value=bad), self.assertRaises(ValueError):
-                releases.plan(bad, one=True)
-        # The command line refuses before it writes any plan output.
+                releases.single(bad)
         with tempfile.TemporaryDirectory() as temporary:
-            output = Path(temporary) / "github-output"
-            for bad in ("all", "19.2.7,20.2.5", "", "19.2.*"):
-                with self.subTest(argument=bad):
-                    result = subprocess.run([sys.executable, str(ROOT / "image/releases.py"), "plan", "--release", bad,
-                                             "--github-output", str(output)], capture_output=True, text=True)
-                    self.assertEqual(result.returncode, 2)
-                    self.assertIn("exactly one catalogued Ceph patch version", result.stderr)
-                    self.assertFalse(output.exists())
+            output = Path(temporary) / "promotion.json"
             # Staging and promotion name one release; neither has a default.
             for argv in (["--release", "all"], ["--release", "19.2.7,20.2.5"], []):
                 with self.subTest(promote=argv):
@@ -200,10 +168,6 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("--release", result.stderr)
                     self.assertFalse(output.exists())
-            value = subprocess.run([sys.executable, str(ROOT / "image/releases.py"), "plan", "--release", "19.2.7",
-                                    "--github-output", str(output)], capture_output=True, text=True, check=True)
-            self.assertEqual(json.loads(value.stdout)["releases"], ["19.2.7"])
-            self.assertIn('releases=["19.2.7"]', output.read_text())
 
     def test_published_releases_are_those_the_catalogue_marks_published(self):
         self.assertEqual(releases.published()[0], releases.DEFAULT)
@@ -257,10 +221,10 @@ class ReleaseTests(unittest.TestCase):
             lambda e: e["official"].update(cpu_baseline={"arm64": "x86-64-v3"}),
             lambda e: e["official"].update(cpu_baseline={"amd64": "haswell"}),
             lambda e: e["debian"].update(cpu_baseline=["x86-64-v3"]),
-            # A published release names the published roles of every variant:
-            # every baseline role, and an optional role only where its variant
-            # publishes it.
-            lambda e: e.update(published={"official": list(releases.ROLES), "debian": list(releases.ROLES)}),
+            # A published release names the published roles of official and of
+            # each other published variant: every baseline role, and an
+            # optional role only where its variant publishes it.
+            lambda e: e.update(published={"debian": list(releases.ROLES), "ubuntu": list(releases.ROLES)}),
             lambda e: e.update(published={v: [r for r in releases.ROLES if r != "rgw"] for v in releases.VARIANTS}),
             lambda e: e.update(published={v: list(releases.roles(v)) + ["mgr-modules"] for v in releases.VARIANTS}),
             lambda e: e.update(published={v: list(releases.ROLES) + ["essential"] for v in releases.VARIANTS}),

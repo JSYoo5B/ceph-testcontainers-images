@@ -1,0 +1,112 @@
+name: role checks
+
+# Builds the role images of one base, release and architecture and checks their
+# image requirements, then runs each selected functional scenario on those same
+# images, one job for each scenario (docs/RELEASES.md).
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build and check
+        type: string
+        required: true
+      release:
+        type: string
+        required: true
+      variant:
+        type: string
+        required: true
+      architecture:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      scenarios:
+        description: JSON list of functional scenarios from image/ci_plan.py
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      # A requested check runs only for the owner, on every attempt: the
+      # trusted revision decides before the requested commit is checked out
+      # (docs/CI_ACCESS.md).
+      - uses: actions/checkout@v4
+        if: github.event_name == 'issue_comment'
+        with:
+          persist-credentials: false
+      - name: Require the repository owner
+        if: github.event_name == 'issue_comment'
+        run: python3 image/authorize.py require --scope build
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Build the role images and check their requirements
+        run: >-
+          python3 image/ci.py --release ${{ inputs.release }} --variant ${{ inputs.variant }}
+          --architecture ${{ inputs.architecture }} --output "$RUNNER_TEMP/images"
+          ${{ inputs.scenarios != '[]' && '--save "$RUNNER_TEMP/images.tar"' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: images-${{ inputs.release }}-${{ inputs.variant }}-${{ inputs.architecture }}
+          path: ${{ runner.temp }}/images
+          retention-days: 14
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        if: inputs.scenarios != '[]'
+        with:
+          name: images-${{ inputs.release }}-${{ inputs.variant }}-${{ inputs.architecture }}-tar
+          path: ${{ runner.temp }}/images.tar
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: error
+
+  scenario:
+    name: ${{ matrix.scenario }}
+    needs: build
+    if: inputs.scenarios != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(inputs.scenarios) }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'issue_comment'
+        with:
+          persist-credentials: false
+      - name: Require the repository owner
+        if: github.event_name == 'issue_comment'
+        run: python3 image/authorize.py require --scope build
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: images-${{ inputs.release }}-${{ inputs.variant }}-${{ inputs.architecture }}-tar
+          path: ${{ runner.temp }}
+      - name: Load the checked images
+        run: docker load --input "$RUNNER_TEMP/images.tar"
+      - name: Run the functional scenario
+        run: >-
+          python3 image/scenario.py ${{ matrix.scenario }} --release ${{ inputs.release }} --variant ${{ inputs.variant }}
+          --architecture ${{ inputs.architecture }} --output-dir "$RUNNER_TEMP/report"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenario-${{ matrix.scenario }}-${{ inputs.release }}-${{ inputs.variant }}-${{ inputs.architecture }}
+          path: ${{ runner.temp }}/report/
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: warn

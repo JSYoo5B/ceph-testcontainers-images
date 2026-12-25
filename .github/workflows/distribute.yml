@@ -2,8 +2,8 @@ name: distribute
 
 # Copies what one passed promotion published in the canonical repository to
 # the role and helper repositories on GHCR and Docker Hub
-# (docs/RELEASES.md#distribution). The subject is exactly one release or one
-# helper, selected from a promotion artifact of this run or of an earlier run
+# (docs/RELEASES.md#distribution). The subject is exactly one base of one
+# release or one helper, selected from a promotion artifact of this run or of an earlier run
 # (the redistribute workflow); other promotions in that artifact are not read.
 # Each promoted index is copied by the exact digest its receipt records;
 # nothing is rebuilt or checked again. A destination that an earlier
@@ -23,11 +23,7 @@ on:
         required: true
         type: string
       subject:
-        description: Exactly one catalogued release or one published helper
-        required: true
-        type: string
-      lock:
-        description: The distribution lock, shared by every distribution to the same repositories
+        description: Exactly one <base>-<release> or one published helper
         required: true
         type: string
       run_id:
@@ -48,14 +44,14 @@ permissions:
 
 jobs:
   distribute:
-    # Distributions under one lock run one at a time: every release
-    # distribution shares the releases lock, whichever version it copies, so
-    # separate version runs never add up to a larger burst against a
-    # registry. Each refuses a tag whose canonical index a newer promotion has
-    # replaced, so an older generation never overwrites a newer one. A second
-    # waiting distribution replaces the first one, which is cancelled.
+    # Distributions of one subject, which write the same tags, run one at a
+    # time, also when the redistribute workflow starts one. Another release or
+    # base neither waits for them nor cancels them. Each refuses a tag whose
+    # canonical index a newer promotion has replaced, so an older generation
+    # never overwrites a newer one. A second waiting distribution of the
+    # subject replaces the first one, which is cancelled.
     concurrency:
-      group: images-distribution-${{ inputs.lock }}
+      group: images-distribution-${{ inputs.subject }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -96,12 +92,12 @@ jobs:
       - uses: actions/download-artifact@v4
         if: inputs.progress_run_id == '' && inputs.run_id == ''
         with:
-          pattern: distributions-*
+          pattern: distributions-${{ inputs.subject }}
           path: ${{ runner.temp }}/progress
       - uses: actions/download-artifact@v4
         if: inputs.progress_run_id != '' || inputs.run_id != ''
         with:
-          pattern: distributions-*
+          pattern: distributions-${{ inputs.subject }}
           path: ${{ runner.temp }}/progress
           run-id: ${{ env.PROGRESS_RUN }}
           github-token: ${{ github.token }}

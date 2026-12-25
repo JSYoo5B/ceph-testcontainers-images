@@ -1,16 +1,24 @@
-"""Authorize review-selected image checks without checking out PR code."""
+"""Authorize one /ci command without checking out pull request code.
+
+The trusted revision decides who may run a command, on which commit, and that
+the command is made of plain words. image/ci_plan.py of the requested commit
+then decides which steps the words name, or refuses them.
+"""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import re
 
 import authorize
-import releases
+
+# Plain lower-case words only: the text reaches later steps, and names the
+# commit status, which GitHub limits.
+COMMAND = re.compile(r'/ci (?:list|run(?: [a-z0-9][a-z0-9.-]*)+)')
+LONGEST = 100
 
 
 def select(event, pull, triggering_actor=None):
-    """The frozen checks of an owner's command, None for no command.
+    """The owner's command and the frozen head it checks, None for no command.
 
     triggering_actor is the user who started this attempt; a re-run by anyone
     but the owner is refused like a command from anyone but the owner.
@@ -32,34 +40,21 @@ def select(event, pull, triggering_actor=None):
     reason = authorize.refusal('build', {'owner': owner, 'actor': author,
                                          'triggering_actor': author if triggering_actor is None else triggering_actor})
     if comment.get('author_association') != 'OWNER' or reason:
-        raise ValueError('Only the repository owner may request image checks: ' + (reason or 'the comment is not the owner\'s'))
+        raise ValueError('Only the repository owner may request checks: ' + (reason or 'the comment is not the owner\'s'))
     if len(commands) != 1:
         raise ValueError('Use one CI command per comment')
-    match = re.fullmatch(r'/ci run image-(quick|full)(?: on (all|[0-9]+\.[0-9]+\.[0-9]+))?', commands[0])
-    if not match:
-        raise ValueError('Use /ci run image-quick or image-full [on <release|all>]')
+    command = ' '.join(commands[0].split())
+    if not COMMAND.fullmatch(command) or len(command) > LONGEST:
+        raise ValueError('Use /ci list, or /ci run <check> [on <release>] [<architecture>]')
     repository = event.get('repository', {}).get('full_name')
     if (pull.get('state') != 'open' or pull.get('number') != event['issue'].get('number')
             or (pull.get('head', {}).get('repo') or {}).get('full_name') != repository
             or (pull.get('base', {}).get('repo') or {}).get('full_name') != repository):
-        raise ValueError('Image checks require an open pull request in this repository; forks are refused')
+        raise ValueError('Requested checks need an open pull request in this repository; forks are refused')
     sha = pull.get('head', {}).get('sha', '')
     if not re.fullmatch(r'[0-9a-f]{40}', sha):
         raise ValueError('The pull request head must be a complete commit SHA')
-    scope, requested = match.groups()
-    selected = list(releases.RELEASES) if requested == 'all' else [requested or releases.DEFAULT]
-    if any(value not in releases.RELEASES for value in selected):
-        raise ValueError('Unsupported Ceph release')
-    variants = releases.VARIANTS if scope == 'full' else ('official',)
-    architectures = releases.ARCHITECTURES if scope == 'full' else ('amd64',)
-    # Cohorts that the catalogue marks unavailable have no inputs to check.
-    cells = [{'release': release, 'variant': variant, 'architecture': arch, 'scope': scope,
-              'runner': releases.RUNNERS[arch]}
-             for release in selected for variant in variants for arch in architectures
-             if (variant, arch) in releases.cohorts(release)]
-    context = 'Image checks / ' + str(comment['id'])
-    key = hashlib.sha256(json.dumps([sha, cells], sort_keys=True).encode()).hexdigest()[:24]
-    return {'sha': sha, 'matrix': {'include': cells}, 'context': context, 'key': key}
+    return {'sha': sha, 'command': command}
 
 
 def main():
@@ -73,7 +68,7 @@ def main():
     with args.github_output.open('a') as output:
         output.write('accepted='+('true' if result else 'false')+'\n')
         for key, value in (result or {}).items():
-            output.write(key+'='+(json.dumps(value, separators=(',', ':')) if key == 'matrix' else value)+'\n')
+            output.write(key+'='+value+'\n')
 
 
 if __name__ == '__main__':

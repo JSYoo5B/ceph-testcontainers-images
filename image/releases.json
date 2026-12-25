@@ -65,6 +65,15 @@
           "rgw",
           "all"
         ]
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture"
+        ],
+        "unsupported": {
+          "clock": "The official and essential images lack GLIBC_2.34, which the interposer requires."
+        }
       }
     },
     "18.2.1": {
@@ -154,6 +163,15 @@
           "rgw",
           "all"
         ]
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture"
+        ],
+        "unsupported": {
+          "clock": "The official and essential images lack GLIBC_2.34, which the interposer requires."
+        }
       }
     },
     "18.2.2": {
@@ -243,6 +261,15 @@
           "rgw",
           "all"
         ]
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture"
+        ],
+        "unsupported": {
+          "clock": "The official and essential images lack GLIBC_2.34, which the interposer requires."
+        }
       }
     },
     "18.2.4": {
@@ -331,6 +358,13 @@
           "rbd-aux",
           "rgw",
           "all"
+        ]
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
         ]
       }
     },
@@ -421,6 +455,13 @@
           "rgw",
           "all"
         ]
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "18.2.6": {
@@ -509,6 +550,13 @@
           "rbd-aux",
           "rgw",
           "all"
+        ]
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
         ]
       }
     },
@@ -599,6 +647,13 @@
           "rgw",
           "all"
         ]
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "18.2.8": {
@@ -687,6 +742,13 @@
           "rbd-aux",
           "rgw",
           "all"
+        ]
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
         ]
       }
     },
@@ -1091,6 +1153,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "19.2.6": {
@@ -1268,6 +1337,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "19.2.8": {
@@ -1359,6 +1435,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "20.2.0": {
@@ -1706,6 +1789,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "20.2.5": {
@@ -1797,6 +1887,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "20.2.6": {
@@ -1888,6 +1985,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "21.2.0": {
@@ -2014,6 +2118,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "21.2.1": {
@@ -2140,6 +2251,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     },
     "21.2.2": {
@@ -2266,6 +2384,13 @@
             }
           }
         }
+      },
+      "helpers": {
+        "supported": [
+          "netem",
+          "capture",
+          "clock"
+        ]
       }
     }
   }

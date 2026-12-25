@@ -8,16 +8,14 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import publish
 
 RELEASE = publish.releases.DEFAULT
 # The catalogue has no Debian arm64 input for this release.
 UNAVAILABLE_RELEASE = "19.2.0"
-ALL_COHORTS = {(v, a) for v in publish.VARIANTS for a in publish.ARCHITECTURES}
 # Every published role name, longest first, to recognize a role in a tag.
 ROLE_NAMES = sorted(set(publish.releases.roles("official")), key=len, reverse=True)
-BASELINE = [r for r in publish.releases.ROLES if r != "all"]
 MGR_LABEL = {"io.ceph-testcontainers.mgr-modules": "dashboard influx volumes",
              "io.ceph-testcontainers.mgr-modules-source-cannot-run": "influx"}
 
@@ -40,23 +38,8 @@ def report(release=RELEASE, variant="official"):
             "checker_sha256": hashlib.sha256(Path(publish.check.__file__).read_bytes()).hexdigest()}
 
 
-def functional_summary(value, status="failed"):
-    """An auxiliary functional summary as image/ci.py writes it."""
-    return {"schema": 1, "status": status, "gating": False, "runs": {
-        "full": {"exit_status": 1 if status == "failed" else 0, "status": status, "outcome": status,
-                 "report_sha256": "f" * 64, "topologies": {
-                     "mixed": {"status": status, "images": {r: value["images"][r]["image_id"] for r in BASELINE},
-                               "scenarios": {"rgw-multisite": status}},
-                     "all": {"status": status, "images": {r: value["images"]["all"]["image_id"] for r in BASELINE},
-                             "scenarios": {"rgw-multisite": status}}}},
-        "mgr-modules": {"exit_status": 0, "status": "passed", "outcome": "passed", "topologies": {
-            "mgr-modules": {"status": "passed", "images": {r: value["images"][r]["image_id"]
-                                                           for r in ("essential", "client", "cephfs", "mgr-modules")},
-                            "scenarios": {"cephfs": "passed"}}}}}}
-
-
-def candidates(directory, release=RELEASE, cohorts=ALL_COHORTS):
-    for variant, architecture in sorted(cohorts):
+def candidates(directory, release=RELEASE, variant="official", architectures=publish.ARCHITECTURES):
+    for architecture in architectures:
         value = {"status": "passed", "release": release, "variant": variant, "architecture": architecture,
                  "revision": "a" * 40, "run_id": "123-1", "contract": "roles", "images": {
                      role: {"role": role, "architecture": architecture, "image_id": digest(n + 1),
@@ -116,9 +99,9 @@ class PublicationTests(unittest.TestCase):
             with mock.patch.object(publish, "run") as run, self.assertRaises(publish.PublishError):
                 publish.stage(args)
             run.assert_not_called()
-            # A missing gate report blocks staging, whatever the functional outcome.
+            # A missing gate report blocks staging.
             args = SimpleNamespace(report=root / "missing.json", variant="official", architecture="arm64",
-                                   release=RELEASE, functional_summary=None)
+                                   release=RELEASE)
             with mock.patch.object(publish, "run") as run, self.assertRaises(OSError):
                 publish.stage(args)
             run.assert_not_called()
@@ -130,7 +113,7 @@ class PublicationTests(unittest.TestCase):
                 publish.stage(args)
             run.assert_not_called()
 
-    def stage(self, root, value, summary_path):
+    def stage(self, root, value):
         local = {i["image_id"]: {"Id": i["image_id"], "Os": "linux", "Architecture": "arm64",
                  "Config": {"Labels": dict({"io.ceph-testcontainers.role": role},
                                            **(MGR_LABEL if role == "mgr-modules" else {}))},
@@ -146,8 +129,7 @@ class PublicationTests(unittest.TestCase):
             role = next(role for role in ROLE_NAMES if tag.rsplit("-linux-",1)[0].endswith("-"+role))
             return {"digest": digest(publish.active_roles("official").index(role) + 11)}
         args = SimpleNamespace(report=root / "check.json", architecture="arm64", variant="official",
-                               release=RELEASE, revision="a" * 40, run_id="123-1", output=root / "candidate.json",
-                               functional_summary=summary_path)
+                               release=RELEASE, revision="a" * 40, run_id="123-1", output=root / "candidate.json")
         with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                 mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"):
             publish.stage(args)
@@ -156,10 +138,10 @@ class PublicationTests(unittest.TestCase):
     def test_stage_tags_tested_ids_and_distinguishes_config_ids_from_manifest_digests(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); value = report(); publish.save(root / "check.json", value)
-            calls, saved = self.stage(root, value, None)
+            calls, saved = self.stage(root, value)
             tagged = [c[2] for c in calls if c[:2] == ["docker", "tag"]]
             self.assertEqual(tagged, [value["images"][r]["image_id"] for r in sorted(publish.active_roles("official"))])
-            self.assertEqual((saved["status"], saved["gate"], saved["functional"]), ("passed", "quick", {"status": "not_recorded"}))
+            self.assertEqual((saved["status"], saved["gate"]), ("passed", "quick"))
             self.assertEqual(saved["report_sha256"], hashlib.sha256((root / "check.json").read_bytes()).hexdigest())
             for image in saved["images"].values():
                 self.assertEqual(image["config_digest"], image["image_id"])
@@ -173,25 +155,25 @@ class PublicationTests(unittest.TestCase):
                 publish.save(root / "check.json", value)
                 with self.subTest(requested=requested), \
                         self.assertRaisesRegex(publish.PublishError, "packaged MGR module"):
-                    self.stage(root, value, None)
+                    self.stage(root, value)
             value = report(); publish.save(root / "check.json", value)
             with mock.patch.dict(MGR_LABEL, {"io.ceph-testcontainers.mgr-modules": ""}), \
                     self.assertRaisesRegex(publish.PublishError, "packaged modules"):
-                self.stage(root, value, None)
+                self.stage(root, value)
             # Only a recorded packaged module that cannot run in the source is exempt.
             cannot_run = "io.ceph-testcontainers.mgr-modules-source-cannot-run"
             for cannot in ("influx absent", "dashboard influx volumes"):
                 with self.subTest(cannot=cannot), mock.patch.dict(MGR_LABEL, {cannot_run: cannot}), \
                         self.assertRaisesRegex(publish.PublishError, "must be packaged modules, and not all"):
-                    self.stage(root, value, None)
+                    self.stage(root, value)
             # Without the exemption the unchecked influx blocks publication.
             with mock.patch.dict(MGR_LABEL, {cannot_run: ""}), \
                     self.assertRaisesRegex(publish.PublishError, "packaged MGR module that can run"):
-                self.stage(root, value, None)
+                self.stage(root, value)
             without = {k: v for k, v in MGR_LABEL.items() if k != cannot_run}
             with mock.patch.dict(MGR_LABEL, without, clear=True), \
                     self.assertRaisesRegex(publish.PublishError, "records no source cannot-run"):
-                self.stage(root, value, None)
+                self.stage(root, value)
 
     def test_distributions_publish_no_mgr_modules_role(self):
         value = report(variant="debian")
@@ -228,32 +210,6 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             publish.releases.published_role(RELEASE, "debian", "mgr-modules")
 
-    def test_a_failing_or_unreadable_functional_result_is_recorded_and_does_not_block_staging(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); value = report(); publish.save(root / "check.json", value)
-            publish.save(root / "functional-summary.json", functional_summary(value))
-            _, saved = self.stage(root, value, root / "functional-summary.json")
-            functional = saved["functional"]
-            self.assertEqual((saved["status"], functional["status"], functional["images_match"]), ("passed", "failed", True))
-            self.assertEqual(functional["summary_sha256"],
-                             hashlib.sha256((root / "functional-summary.json").read_bytes()).hexdigest())
-            self.assertEqual(functional["runs"]["full"]["topologies"]["all"]["scenarios"]["rgw-multisite"], "failed")
-            self.assertEqual(functional["runs"]["full"]["report_sha256"], "f" * 64)
-            # Functional runs of other images are recorded as such.
-            other = functional_summary(value, "passed")
-            other["runs"]["full"]["topologies"]["mixed"]["images"]["rgw"] = digest(99)
-            publish.save(root / "functional-summary.json", other)
-            _, saved = self.stage(root, value, root / "functional-summary.json")
-            self.assertEqual((saved["functional"]["status"], saved["functional"]["images_match"]), ("passed", False))
-            for content in (None, "not json", "[]"):
-                path = root / "broken.json"
-                path.unlink(missing_ok=True)
-                if content is not None:
-                    path.write_text(content)
-                with self.subTest(content=content):
-                    _, saved = self.stage(root, value, path)
-                    self.assertEqual((saved["status"], saved["functional"]["status"]), ("passed", "unreadable"))
-
     def test_uploaded_config_platform_and_layers_must_match_tested_image(self):
         entry = {"digest": digest(11), "config_digest": digest(1), "architecture": "arm64",
                  "role": "essential", "rootfs_diff_ids": [digest(100)]}
@@ -280,20 +236,20 @@ class PublicationTests(unittest.TestCase):
             value = json.loads(path.read_text())
             value["run_id"] = "123-3"
             publish.save(path, value)
-            found = publish.collect_candidates(root, "a" * 40, "123-3", RELEASE)
+            found = publish.collect_candidates(root, "a" * 40, "123-3", RELEASE, "official")
             self.assertEqual({v["run_id"] for v in found.values()}, {"123-1", "123-3"})
             for identity in ("124-1", "123-4", "123-0", "123-01", "123", None, 123):
                 with self.subTest(identity=identity):
                     value["run_id"] = identity
                     publish.save(path, value)
                     with self.assertRaises(publish.PublishError):
-                        publish.collect_candidates(root, "a" * 40, "123-3", RELEASE)
+                        publish.collect_candidates(root, "a" * 40, "123-3", RELEASE, "official")
 
             value["run_id"] = "123-3"
             publish.save(path, value)
             publish.save(root / "duplicate/candidate.json", value)
             with self.assertRaisesRegex(publish.PublishError, "Duplicate candidate"):
-                publish.collect_candidates(root, "a" * 40, "123-3", RELEASE)
+                publish.collect_candidates(root, "a" * 40, "123-3", RELEASE, "official")
 
     def test_run_identities_reject_malformed_and_nonpositive_attempts(self):
         for identity in ("0-1", "123-0", "123-01", "0123-1", "123--1", "123-1-2", "123", "123-x", None, 123):
@@ -306,13 +262,15 @@ class PublicationTests(unittest.TestCase):
     def test_incomplete_wrong_run_and_wrong_revision_candidates_cannot_promote(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); candidates(root)
-            self.assertEqual(len(publish.collect_candidates(root, "a" * 40, "123-1", RELEASE)), 6)
-            for revision, run_id, release in (("b" * 40, "123-1", RELEASE), ("a" * 40, "124-1", RELEASE),
-                                              ("a" * 40, "123-1", "19.2.5")):
+            self.assertEqual(len(publish.collect_candidates(root, "a" * 40, "123-1", RELEASE, "official")), 2)
+            for revision, run_id, release, variant in (
+                    ("b" * 40, "123-1", RELEASE, "official"), ("a" * 40, "124-1", RELEASE, "official"),
+                    ("a" * 40, "123-1", "19.2.5", "official"), ("a" * 40, "123-1", RELEASE, "debian")):
                 with self.assertRaises(publish.PublishError):
-                    publish.collect_candidates(root, revision, run_id, release)
+                    publish.collect_candidates(root, revision, run_id, release, variant)
             (root / "official-arm64/candidate.json").unlink()
-            args = SimpleNamespace(candidates=root, revision="a" * 40, run_id="123-1", release=RELEASE)
+            args = SimpleNamespace(candidates=root, revision="a" * 40, run_id="123-1", release=RELEASE,
+                                   variant="official")
             with mock.patch.object(publish, "run") as run, self.assertRaises(publish.PublishError):
                 publish.promote(args)
             run.assert_not_called()
@@ -336,31 +294,24 @@ class PublicationTests(unittest.TestCase):
             def raw(tag):
                 return {"manifests": [{"platform": {"os": "linux", "architecture": architecture}, "digest": reference.split("@", 1)[1]}
                                       for architecture, reference in zip(publish.ARCHITECTURES, observed[tag])]}
-            for name, functional in (("ubuntu-arm64", {"status": "failed", "runs": {}}),
-                                     ("official-amd64", {"status": "passed", "runs": {}}), ("debian-amd64", "garbage")):
-                path = root / "candidates" / name / "candidate.json"
-                value = json.loads(path.read_text()); value["functional"] = functional; publish.save(path, value)
             args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-3", release=RELEASE,
-                                   output=root / "promotion.json")
+                                   variant="official", output=root / "promotion.json")
             with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                     mock.patch.object(publish, "raw_manifest", side_effect=raw), mock.patch.object(publish, "verify_image") as verify, \
                     mock.patch("sys.stdout"):
                 publish.promote(args)
-            # Official publishes mgr-modules too: 7 roles, the distributions 6.
-            self.assertEqual(verify.call_count, 38)
-            self.assertEqual(len(calls), 57)
+            # Official publishes mgr-modules too: 7 roles.
+            self.assertEqual(verify.call_count, 14)
+            self.assertEqual(len(calls), 21)
             self.assertTrue(all(all('@sha256:' in ref for ref in refs) for refs in observed.values()))
             saved = json.loads(args.output.read_text())
-            self.assertEqual((saved["status"], len(saved["platforms"]), len(saved["indexes"])), ("passed", 38, 19))
+            self.assertEqual((saved["status"], len(saved["platforms"]), len(saved["indexes"])), ("passed", 14, 7))
             self.assertEqual(saved["run_id"], "123-3")
-            self.assertEqual(saved["candidate_runs"]["official"], {"amd64": "123-1", "arm64": "123-3"})
+            self.assertEqual(saved["candidate_runs"], {"amd64": "123-1", "arm64": "123-3"})
             self.assertIn(publish.release_tag(RELEASE, "official", "mgr-modules"), saved["indexes"])
-            self.assertNotIn(publish.release_tag(RELEASE, "debian", "mgr-modules"), saved["indexes"])
-            # A failing functional outcome promotes and is carried into the receipt.
-            self.assertEqual(saved["functional"]["ubuntu"]["arm64"]["status"], "failed")
-            self.assertEqual(saved["functional"]["official"]["amd64"]["status"], "passed")
-            self.assertEqual(saved["functional"]["debian"]["amd64"], {"status": "not_recorded"})
-            self.assertEqual(saved["images"]["official"]["amd64"]["essential"],
+            # No tag of another base is read or written.
+            self.assertFalse([tag for tag in (*observed, *saved["previous"]) if ":official-" not in tag])
+            self.assertEqual(saved["images"]["amd64"]["essential"],
                              saved["platforms"][publish.release_tag(RELEASE, "official", "essential", "amd64")]["digest"])
 
 
@@ -392,7 +343,7 @@ class PublicationTests(unittest.TestCase):
                         children.append({"platform": {"os": "linux", "architecture": "amd64"}, "digest": digest(998)})
                     return {"manifests": children}
                 args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-1",
-                                       release=RELEASE, output=root / "promotion.json")
+                                       release=RELEASE, variant="official", output=root / "promotion.json")
                 with mock.patch.object(publish, "run", side_effect=run), \
                         mock.patch.object(publish, "manifest", side_effect=manifest), \
                         mock.patch.object(publish, "raw_manifest", side_effect=raw), \
@@ -410,7 +361,7 @@ class PublicationTests(unittest.TestCase):
                     self.assertEqual(set(saved["platforms"]), set(observed) - {platform})
                     self.assertEqual(saved["indexes"], {})
                 else:
-                    self.assertEqual(len(saved["platforms"]), 38)
+                    self.assertEqual(len(saved["platforms"]), 14)
                     self.assertNotIn(index, saved["indexes"])
                     self.assertEqual(set(saved["indexes"]), {tag for tag in observed if tag not in saved["platforms"]}
                                      - {index})
@@ -447,24 +398,26 @@ class PublicationTests(unittest.TestCase):
         self.assertIn("linux/arm64 image", "".join(str(call) for call in stderr.write.call_args_list))
 
     def test_only_available_catalogued_cohorts_are_required_for_promotion(self):
-        expected = publish.releases.cohorts(UNAVAILABLE_RELEASE)
-        self.assertEqual(expected, ALL_COHORTS - {("debian", "arm64")})
+        def collect():
+            return publish.collect_candidates(root, "a" * 40, "123-1", UNAVAILABLE_RELEASE, "debian")
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); candidates(root, UNAVAILABLE_RELEASE)
+            root = Path(temporary); candidates(root, UNAVAILABLE_RELEASE, "debian")
             # A candidate for an unavailable cohort is foreign, not an extra child.
             with self.assertRaises(publish.PublishError):
-                publish.collect_candidates(root, "a" * 40, "123-1", UNAVAILABLE_RELEASE)
+                collect()
             (root / "debian-arm64/candidate.json").unlink()
-            self.assertEqual(set(publish.collect_candidates(root, "a" * 40, "123-1", UNAVAILABLE_RELEASE)), expected)
-            # A failed available cohort cannot be omitted to make the release publish.
-            (root / "official-arm64/candidate.json").unlink()
+            self.assertEqual(set(collect()), {("debian", "amd64")})
+            # A failed available cohort cannot be omitted to make the base publish.
+            (root / "debian-amd64/candidate.json").unlink()
             with self.assertRaises(publish.PublishError):
-                publish.collect_candidates(root, "a" * 40, "123-1", UNAVAILABLE_RELEASE)
+                collect()
+            # A base without any input has nothing to publish.
+            with self.assertRaisesRegex(publish.PublishError, "no debian inputs"):
+                publish.collect_candidates(root, "a" * 40, "123-1", "18.2.0", "debian")
 
     def test_promotion_without_an_unavailable_child_and_its_health(self):
-        cohorts = publish.releases.cohorts(UNAVAILABLE_RELEASE)
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); candidates(root / "candidates", UNAVAILABLE_RELEASE, cohorts)
+            root = Path(temporary); candidates(root / "candidates", UNAVAILABLE_RELEASE, "debian", ("amd64",))
             observed = {}
             def run(command):
                 tag = command[command.index("--tag") + 1]
@@ -474,30 +427,27 @@ class PublicationTests(unittest.TestCase):
                 refs = observed.get(tag)
                 return {"digest": refs[0].split("@", 1)[1] if refs and len(refs) == 1 else digest(999)}
             def raw(tag):
-                variant = next(v for v in publish.VARIANTS if ":" + v + "-" in tag)
-                architectures = [a for a in publish.ARCHITECTURES if (variant, a) in cohorts]
                 return {"manifests": [{"platform": {"os": "linux", "architecture": a}, "digest": ref.split("@", 1)[1]}
-                                      for a, ref in zip(architectures, observed[tag])]}
+                                      for a, ref in zip(("amd64",), observed[tag])]}
             args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-1",
-                                   release=UNAVAILABLE_RELEASE, output=root / "promotion.json")
+                                   release=UNAVAILABLE_RELEASE, variant="debian", output=root / "promotion.json")
             with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                     mock.patch.object(publish, "raw_manifest", side_effect=raw), mock.patch.object(publish, "verify_image") as verify:
                 publish.promote(args)
-            self.assertEqual(verify.call_count, 32)
+            self.assertEqual(verify.call_count, 6)
             debian = publish.release_tag(UNAVAILABLE_RELEASE, "debian", "essential")
             self.assertEqual(len(observed[debian]), 1)
             self.assertNotIn(publish.release_tag(UNAVAILABLE_RELEASE, "debian", "essential", "arm64"), observed)
             saved = json.loads(args.output.read_text())
-            self.assertEqual((len(saved["platforms"]), len(saved["indexes"])), (32, 19))
+            self.assertEqual((len(saved["platforms"]), len(saved["indexes"])), (6, 6))
             with mock.patch.object(publish, "check_tags") as checked:
                 publish.health(SimpleNamespace(promotion=args.output))
             tags, architectures, identities = checked.call_args.args
-            self.assertEqual(len(tags), 19)
+            self.assertEqual(len(tags), 6)
             self.assertEqual(architectures[debian], ["amd64"])
-            self.assertEqual(architectures[publish.release_tag(UNAVAILABLE_RELEASE, "ubuntu", "all")], ["amd64", "arm64"])
-            self.assertEqual(identities[debian], {("linux", "amd64"): saved["images"]["debian"]["amd64"]["essential"]})
+            self.assertEqual(identities[debian], {("linux", "amd64"): saved["images"]["amd64"]["essential"]})
             # A receipt that claims the unavailable child is refused before any registry read.
-            saved["images"]["debian"]["arm64"] = saved["images"]["debian"]["amd64"]
+            saved["images"]["arm64"] = saved["images"]["amd64"]
             publish.save(args.output, saved)
             with mock.patch.object(publish, "check_tags") as checked, self.assertRaises(publish.PublishError):
                 publish.health(SimpleNamespace(promotion=args.output))

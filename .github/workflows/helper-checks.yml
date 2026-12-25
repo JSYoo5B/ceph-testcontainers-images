@@ -1,0 +1,142 @@
+name: helper checks
+
+# Builds one extension helper for one architecture and checks its image
+# requirements, then runs each selected functional test on that same image, one
+# job for each test and release (docs/EXTENSIONS.md).
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build and check
+        type: string
+        required: true
+      helper:
+        type: string
+        required: true
+      architecture:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      tests:
+        description: 'JSON list of {test, release} from image/ci_plan.py'
+        type: string
+        required: true
+      publish:
+        description: Keep the image and the reports for the publication that follows
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ceph-check:extension-${{ inputs.helper }}
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      # A requested check or a publication runs only for the owner, on every
+      # attempt: the trusted revision decides before the requested commit is
+      # checked out (docs/CI_ACCESS.md).
+      - uses: actions/checkout@v4
+        if: github.event_name == 'issue_comment' || github.event_name == 'workflow_dispatch'
+        with:
+          persist-credentials: false
+      - name: Require the repository owner, and the default branch to publish
+        if: github.event_name == 'issue_comment' || github.event_name == 'workflow_dispatch'
+        run: python3 image/authorize.py require --scope build --publish ${{ inputs.publish }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - uses: docker/setup-buildx-action@v4
+        with:
+          driver: docker-container
+      - name: Build the helper
+        run: make ${{ inputs.helper }}-image PLATFORM=linux/${{ inputs.architecture }} IMAGE_REPOSITORY=ceph-check
+      - name: Check the image requirements
+        run: >-
+          python3 image/extension_test.py ${{ inputs.helper }} check --image "$IMAGE"
+          --architecture ${{ inputs.architecture }} --output-dir "$RUNNER_TEMP/report"
+      - name: Keep raw captures out of the artifacts
+        id: raw-captures
+        if: always()
+        run: python3 image/publish.py check-artifacts --directory "$RUNNER_TEMP/report"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.raw-captures.outcome == 'success'
+        with:
+          name: helper-${{ inputs.helper }}-${{ inputs.architecture }}-report-check
+          path: ${{ runner.temp }}/report/
+          retention-days: ${{ inputs.publish && 30 || 14 }}
+          overwrite: true
+          if-no-files-found: warn
+      - name: Save the checked image
+        if: inputs.publish || inputs.tests != '[]'
+        run: docker save --output "$RUNNER_TEMP/image.tar" "$IMAGE"
+      # The other jobs' only input: a publication keeps it for the whole re-run
+      # window, and a new attempt of this job replaces it.
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish || inputs.tests != '[]'
+        with:
+          name: helper-${{ inputs.helper }}-${{ inputs.architecture }}-image
+          path: ${{ runner.temp }}/image.tar
+          retention-days: ${{ inputs.publish && 30 || 14 }}
+          overwrite: true
+          if-no-files-found: error
+
+  test:
+    name: ${{ matrix.test }} on ${{ matrix.release }}
+    needs: build
+    if: inputs.tests != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.tests) }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'issue_comment' || github.event_name == 'workflow_dispatch'
+        with:
+          persist-credentials: false
+      - name: Require the repository owner, and the default branch to publish
+        if: github.event_name == 'issue_comment' || github.event_name == 'workflow_dispatch'
+        run: python3 image/authorize.py require --scope build --publish ${{ inputs.publish }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - uses: actions/download-artifact@v4
+        with:
+          name: helper-${{ inputs.helper }}-${{ inputs.architecture }}-image
+          path: ${{ runner.temp }}/image
+      - name: Load the checked image
+        run: docker load --input "$RUNNER_TEMP/image/image.tar"
+      - name: Run the functional test
+        run: >-
+          python3 image/extension_test.py ${{ inputs.helper }} ${{ matrix.test }} --release ${{ matrix.release }}
+          --image "$IMAGE" --architecture ${{ inputs.architecture }} --output-dir "$RUNNER_TEMP/report"
+      # A report directory is uploaded only after the guard found no raw
+      # capture in it, also after an earlier checker failure.
+      - name: Keep raw captures out of the artifacts
+        id: raw-captures
+        if: always()
+        run: python3 image/publish.py check-artifacts --directory "$RUNNER_TEMP/report"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.raw-captures.outcome == 'success'
+        with:
+          name: helper-${{ inputs.helper }}-${{ inputs.architecture }}-report-${{ matrix.test }}-${{ matrix.release }}
+          path: ${{ runner.temp }}/report/
+          retention-days: ${{ inputs.publish && 30 || 14 }}
+          overwrite: true
+          if-no-files-found: warn

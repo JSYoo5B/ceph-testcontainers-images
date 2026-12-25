@@ -14,8 +14,8 @@
 
 <!-- Keep each kind separate, and name the commit it ran on.
 - Host checks: make check, and actionlint for a workflow change. A documentation-only change: the diff review and the affected links.
-- Quick requirement check (the publication gate): python3 image/ci.py --scope quick, or /ci run image-quick (requested by the repository owner), with release, variant and platform.
-- Functional evidence (optional for publication): python3 image/ci.py --scope full or /ci run image-full, and its functional-summary.json outcome. -->
+- Requirement check (the publication gate of a role image): python3 image/ci.py, or /ci run roles (requested by the repository owner), with release, base and platform. For a helper: python3 image/extension_test.py <helper> check.
+- Functional evidence: python3 image/scenario.py or /ci run scenario for role images (never required), python3 image/extension_test.py or /ci run <helper> for a helper, with the release of each. -->
 
 ## Not verified
 
