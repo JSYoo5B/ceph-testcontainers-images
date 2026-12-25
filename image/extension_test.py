@@ -56,7 +56,7 @@ def admit(helper, test, release):
     if release not in candidates(helper):
         reason = releases.helper_unsupported(release, helper) if release in releases.RELEASES else None
         raise ValueError("The " + helper + " helper cannot be tested on " + repr(release)
-                         + (": " + reason if reason else "") + "; choose one of " + ", ".join(candidates(helper)))
+                         + (": " + reason.rstrip(".") if reason else "") + "; choose one of " + ", ".join(candidates(helper)))
 
 
 def command(helper, test, release, architecture, image, output):

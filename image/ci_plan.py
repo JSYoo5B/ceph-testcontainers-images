@@ -37,6 +37,7 @@ ALL = "*"
 RULES = (
     # Shared inputs of every helper build or check, and of the role checks.
     ("image/extension_check.py", ("extension", "publication"), ALL, ()),
+    ("image/extension_test.py", ("extension", "publication"), ALL, ()),
     ("image/extension_runtime.py", ("extension",), ALL, ()),
     ("image/check.py", ALL, ALL, ALL),
     ("image/check-runtime.sh", ("checker",), (), ALL),
@@ -54,7 +55,6 @@ RULES = (
     *(("image/extensions/" + name + "/*", ("extension",), (name,), ()) for name in HELPERS),
     *(("image/extension_" + name + ".py", ("extension",), (name,), ()) for name in ("netem", "clock")),
     ("image/*capture*.py", ("extension",), ("capture",), ()),
-    ("image/extension_test.py", ("extension", "publication"), (), ()),
     # The role build and its requirement check.
     ("image/roles/*", ("checker", "roles"), (), ALL),
     ("image/mgr_modules.py", ("checker",), (), ALL),

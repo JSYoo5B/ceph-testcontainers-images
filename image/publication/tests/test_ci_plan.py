@@ -47,7 +47,7 @@ class ChangedTests(unittest.TestCase):
 
     def test_a_shared_build_or_checker_change_checks_every_helper(self):
         for path in ("Makefile", "image/check.py", "image/extension_check.py", "image/extension_runtime.py",
-                     ".github/workflows/helper-checks.yml"):
+                     "image/extension_test.py", ".github/workflows/helper-checks.yml"):
             with self.subTest(path=path):
                 self.assertEqual(built(ci_plan.changed([path])), set(ci_plan.HELPERS))
 
