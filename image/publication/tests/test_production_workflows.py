@@ -117,7 +117,9 @@ class PublicationTests(unittest.TestCase):
 
     def test_distribution_reads_one_admitted_subject(self):
         workflow = WORKFLOWS['distribute.yml']
-        self.assertIn('      group: images-distribution-${{ inputs.lock }}\n      cancel-in-progress: false\n', workflow)
+        # The subject is the lock: the same tags are written one run at a time,
+        # and another release or base is never held back or cancelled.
+        self.assertIn('      group: images-distribution-${{ inputs.subject }}\n      cancel-in-progress: false\n', workflow)
         self.assertIn('image/distribute.py distribute --promotions', workflow)
         self.assertIn('--subject "$SUBJECT"', workflow)
         # The subject and runs are refused before any artifact is downloaded.
@@ -129,7 +131,8 @@ class PublicationTests(unittest.TestCase):
         self.assertIn('    needs: admit\n', again['distribute'])
         self.assertIn('      run_id: ${{ inputs.run_id }}\n', again['distribute'])
         published = jobs('publish-base.yml')['distribute']
-        for field in ('artifact: promotion-', 'subject: ', 'lock: '):
+        self.assertIn('      subject: ${{ inputs.variant }}-${{ inputs.release }}\n', published)
+        for field in ('artifact: promotion-', 'subject: '):
             values = [re.search('      ' + field + '(.+)', job).group(1).replace('inputs.base', 'inputs.variant')
                       for job in (published, again['distribute'])]
             self.assertEqual(*values)

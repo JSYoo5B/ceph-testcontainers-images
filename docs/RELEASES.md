@@ -370,13 +370,13 @@ indexes that promotion accepted, each a single index by digest, so platforms of
 different promotions cannot mix. Before copying an index it reads the
 canonical tag; when a newer promotion has replaced it, that tag is recorded as
 `superseded` and not copied, and the newer promotion's distribution copies its
-own. Distributions take one lock per subject family,
-`images-distribution-<base>` for every release of that base, whichever version,
-and `images-distribution-<helper>` for a helper. Copies of one base never
-interleave, and its separate version runs never add up to a larger burst
-against a registry.
-As with promotion, a second waiting distribution replaces the first, which is
-cancelled and can be dispatched again.
+own. Distributions of one subject take one lock,
+`images-distribution-<base>-<release>` or `images-distribution-<helper>`,
+whether a publication or the redistribute workflow starts them, so copies to
+the same tags never interleave. Other releases and bases run at the same time:
+one that waits out a registry's throttling neither holds back nor cancels
+them. As with promotion, a second waiting distribution of the same subject
+replaces the first, which is cancelled and can be dispatched again.
 
 ### Redistribution
 

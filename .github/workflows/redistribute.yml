@@ -68,6 +68,5 @@ jobs:
     with:
       artifact: promotion-${{ inputs.base }}
       subject: ${{ inputs.base }}-${{ inputs.release }}
-      lock: ${{ inputs.base }}
       run_id: ${{ inputs.run_id }}
       progress_run_id: ${{ inputs.progress_run_id }}

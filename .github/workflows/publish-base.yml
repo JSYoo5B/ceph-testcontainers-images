@@ -141,4 +141,3 @@ jobs:
     with:
       artifact: promotion-${{ inputs.variant }}
       subject: ${{ inputs.variant }}-${{ inputs.release }}
-      lock: ${{ inputs.variant }}
