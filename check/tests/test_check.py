@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -22,50 +23,32 @@ class ImageContractTests(unittest.TestCase):
         self.assertEqual(role_check.image_arguments(["all=repo/ceph:v1@sha256:abc"]),
                          {"all": "repo/ceph:v1@sha256:abc"})
 
-    def test_partial_roles_cannot_run_full_check(self):
-        # Valid current roles that lack the rest of the full suite reach the
-        # role requirement, not the unknown-role refusal.
-        for roles in (("essential", "client"), ("essential", "client", "rbd-aux", "rgw")):
-            with self.subTest(roles=roles), self.assertRaisesRegex(
-                    role_check.CheckError, "^--full requires all=REF or required roles: cephfs,client,essential,rbd-aux,rgw$"):
-                role_check.runtime_sets({role: role for role in roles})
+    def test_a_scenario_runs_with_every_topology_of_the_supplied_images(self):
+        with self.assertRaisesRegex(role_check.CheckError, "rbd-snapshot-mirror scenario needs .*: client, essential, rbd-aux$"):
+            role_check.runtime_sets({"essential": "e", "client": "c"}, "rbd-snapshot-mirror")
         with self.assertRaisesRegex(role_check.CheckError, "^Unknown image role$"):
-            role_check.runtime_sets({"control": "control", "osd": "osd"})
-        # A selected scenario needs only its own roles.
-        self.assertEqual(role_check.runtime_sets({"essential": "e", "client": "c"}, ["rbd"]),
+            role_check.runtime_sets({"control": "control", "osd": "osd"}, "rbd")
+        # A scenario needs only its own roles.
+        self.assertEqual(role_check.runtime_sets({"essential": "e", "client": "c"}, "rbd"),
                          {"mixed": {"essential": "e", "client": "c"}})
         images = {role: role for role in role_check.ROLES}
-        sets = role_check.runtime_sets(images)
+        sets = role_check.runtime_sets(images, "rbd")
         baseline = {role: role for role in role_check.contract.ROLES}
         self.assertEqual(sets["mixed"], baseline)
         self.assertEqual(set(sets["all"].values()), {"all"})
         # mgr-modules replaces only the MGR image of the mixed roles.
         self.assertEqual(sets["mgr-modules"], dict(baseline, **{"mgr-modules": "mgr-modules"}))
         self.assertEqual(set(sets), {"mixed", "all", "mgr-modules"})
-
-    def test_topologies_select_and_require_their_images(self):
-        images = {"essential": "e", "client": "c", "cephfs": "f", "mgr-modules": "m"}
-        sets = role_check.runtime_sets(images, ["cephfs"], ["mgr-modules"])
-        self.assertEqual(sets, {"mgr-modules": dict(images)})
-        self.assertEqual(set(role_check.runtime_sets(images, ["cephfs"])), {"mixed", "mgr-modules"})
-        for topologies in (["all"], ["mgr-modules", "all"]):
-            with self.subTest(topologies=topologies), self.assertRaisesRegex(role_check.CheckError, "lack"):
-                role_check.runtime_sets(images, ["cephfs"], topologies)
         # Without its baseline roles mgr-modules has no topology of its own.
         with self.assertRaises(role_check.CheckError):
-            role_check.runtime_sets({"mgr-modules": "m"}, ["cephfs"])
+            role_check.runtime_sets({"mgr-modules": "m"}, "cephfs")
 
     def test_requested_mgr_modules_are_validated_and_reach_only_the_mgr_probe(self):
-        args = role_check.arguments(["--image", "mgr-modules=m", "--mgr-module", "volumes",
-                                "--mgr-module", "my_custom", "--mgr-module", "volumes"])
-        self.assertEqual(args.mgr_module, ["my_custom", "volumes"])
         for name in ("bad-name", "1st", "a.b", ""):
-            with self.subTest(name=name), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
-                role_check.arguments(["--image", "mgr-modules=m", "--mgr-module", name])
-        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
-            role_check.arguments(["--image", "all=a", "--topology", "all"])
-        with self.assertRaisesRegex(role_check.CheckError, "mgr-modules=REF"):
-            role_check.main(["--image", "essential=e", "--mgr-module", "dashboard"])
+            with self.subTest(name=name), self.assertRaisesRegex(role_check.CheckError, "Invalid MGR module"):
+                role_check.check("mgr-modules", "m", mgr_modules=[name])
+        with self.assertRaisesRegex(role_check.CheckError, "Only the mgr-modules role"):
+            role_check.check("essential", "e", mgr_modules=["dashboard"])
         commands = []
         def run(command, **kwargs):
             commands.append(command)
@@ -76,7 +59,7 @@ class ImageContractTests(unittest.TestCase):
                 mock.patch.object(role_check.subprocess, "run", return_value=started):
             for role in ("mgr-modules", "essential"):
                 image = {"image_id": "sha256:" + "1" * 64, "platform": "linux/amd64"}
-                role_check.probe_image(role, image, args, Path(folder))
+                role_check.probe_image(role, image, ["my_custom", "volumes"], Path(folder))
                 create = next(c for c in reversed(commands) if c[:2] == ["docker", "create"])
                 tail = create[create.index("--") + 1:]
                 if role == "mgr-modules":
@@ -137,11 +120,10 @@ class ImageContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             image = {"platform": "linux/arm64", "image_id": "sha256:resolved"}
-            args = role_check.arguments(["--image", "all=mutable"])
             with mock.patch.object(role_check, "run", return_value="container") as run, \
                     mock.patch.object(role_check.subprocess, "run", side_effect=subprocess.TimeoutExpired(
                         "docker start", 1, output=b"partial log")), self.assertRaises(role_check.CheckError):
-                role_check.probe_image("all", image, args, output)
+                role_check.probe_image("all", image, [], output)
             calls = [call.args[0] for call in run.call_args_list]
             self.assertEqual(calls[0][-4:], ["sha256:resolved", "-s", "--", "all"])
             self.assertEqual(calls[1][:3], ["docker", "rm", "--force"])
@@ -154,7 +136,7 @@ class ImageContractTests(unittest.TestCase):
                 mock.patch.object(role_check.subprocess, "run", return_value=subprocess.CompletedProcess(
                     [], 0, "CHECK\tpassed\tshell\nVERSION\tceph\tceph version 20.2.4 (abc)\n", "")):
             image = {"platform": "linux/arm64", "image_id": "fixed"}
-            role_check.probe_image("essential", image, role_check.arguments(["--image", "essential=image"]), Path(temporary))
+            role_check.probe_image("essential", image, [], Path(temporary))
         self.assertEqual(image["status"], "failed")
         self.assertIn("did not finish", image["error"])
 
@@ -164,24 +146,23 @@ class ImageContractTests(unittest.TestCase):
                 output = Path(temporary)
                 def inspect(reference, platform):
                     return {"image_id": "sha256:fixed", "platform": "linux/arm64", "reference": reference}
-                def probe(role, image, args, output):
+                def probe(role, image, mgr_modules, output):
                     image.update({"status": "passed", "versions": {
                         "ceph": {"release": "20.2.4", "commit": "abc"}}})
                 def run(images, scenarios, output, log):
                     self.assertEqual(set(images.values()), {"sha256:fixed"})
-                    self.assertEqual(tuple(scenarios), role_check.suite.SCENARIOS)
-                    return {name: {"status": "failed" if runtime_fails and name == "rgw-multisite" else "passed"}
-                            for name in scenarios}
+                    self.assertEqual(scenarios, ["rgw-multisite"])
+                    return {name: {"status": "failed" if runtime_fails else "passed"} for name in scenarios}
                 with mock.patch.object(role_check.shutil, "which", return_value="installed"), \
                         mock.patch.object(role_check, "inspect_image", side_effect=inspect), \
                         mock.patch.object(role_check, "probe_image", side_effect=probe), \
                         mock.patch.object(role_check.suite, "run", side_effect=run), \
                         contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    code = role_check.main(["--image", "all=mutable", "--full", "--output-dir", str(output)])
+                    code = role_check.test("rgw-multisite", ["all=mutable"], output=output)
                 report = json.loads((output / "check-report.json").read_text())
                 expected = "failed" if runtime_fails else "passed"
                 self.assertEqual(code, 1 if runtime_fails else 0)
-                self.assertEqual(report["level"], "full")
+                self.assertEqual(report["level"], "functional")
                 self.assertEqual(report["scenarios"], expected)
                 self.assertEqual(report["functional"]["all"]["status"], expected)
                 self.assertEqual(report["functional"]["all"]["failed"], ["rgw-multisite"] if runtime_fails else [])
@@ -194,13 +175,12 @@ class ImageContractTests(unittest.TestCase):
                 mock.patch.object(role_check, "inspect_image", side_effect=[
                     {"platform": "linux/arm64"}, {"platform": "linux/amd64"}]), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = role_check.main(["--image", "essential=a", "--image", "client=b", "--output-dir", temporary])
+            code = role_check.test("rbd", ["essential=a", "client=b"], output=Path(temporary))
             report = json.loads((Path(temporary) / "check-report.json").read_text())
         probe.assert_not_called()
         self.assertEqual(code, 1)
         self.assertEqual(report["preflight"], "failed")
-        self.assertEqual(report["level"], "quick")
-        self.assertEqual(report["scenarios"], "not_requested")
+        self.assertEqual(report["scenarios"], "not_run")
 
     def test_existing_report_cannot_be_overwritten(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -208,7 +188,7 @@ class ImageContractTests(unittest.TestCase):
             report.write_text("previous evidence")
             with mock.patch.object(role_check.shutil, "which", return_value="docker"), \
                     self.assertRaises(role_check.CheckError):
-                role_check.main(["--image", "all=image", "--output-dir", temporary])
+                role_check.check("all", "image", output=Path(temporary))
             self.assertEqual(report.read_text(), "previous evidence")
 
     def test_missing_and_loading_failures_remain_distinct(self):
@@ -220,7 +200,7 @@ class ImageContractTests(unittest.TestCase):
 
     def test_missing_supported_dependency_fails_without_running_functional(self):
         with tempfile.TemporaryDirectory() as temporary:
-            def probe(role, image, args, output):
+            def probe(role, image, mgr_modules, output):
                 image.update(status="failed", checks=[{"name": "path:cryptsetup", "status": "failed",
                     "failure_kind": "missing_file"}], versions={})
             with mock.patch.object(role_check.shutil, "which", return_value="docker"), \
@@ -228,13 +208,67 @@ class ImageContractTests(unittest.TestCase):
                     mock.patch.object(role_check, "probe_image", side_effect=probe), \
                     mock.patch.object(role_check.suite, "run") as functional, \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                code = role_check.main(["--image", "all=image", "--full", "--scenario", "rbd-encryption",
-                                   "--output-dir", temporary])
+                code = role_check.test("rbd-encryption", ["all=image"], output=Path(temporary))
             functional.assert_not_called()
             report = json.loads((Path(temporary) / "check-report.json").read_text())
         self.assertEqual(code, 1)
-        self.assertEqual(report["level"], "functional-selected")
+        self.assertEqual(report["level"], "functional")
         self.assertEqual(report["scenarios"], "not_run")
+
+
+class RequirementLineTests(unittest.TestCase):
+    """What a reader sees of a probe."""
+
+    def lines(self, output, role):
+        return [role_check.result_line(item, role) for item in role_check.parse_checks(output)[0]]
+
+    def test_a_failure_names_what_is_missing_and_the_role_that_needs_it(self):
+        output = ("ROLES\tclient\nCHECK\tpassed\tpath:rbd\n"
+                  "CHECK\tfailed\tpath:cryptsetup\nFAILURE\tmissing_file\tpath:cryptsetup\n"
+                  "librbd.so.1: cannot open shared object file\n"
+                  "CHECK\tfailed\tlibrary-present:rbd\nFAILURE\tmissing_file\tlibrary-present:rbd\n"
+                  "ROLES\tessential\nTraceback (most recent call last):\n  import x\n"
+                  "ModuleNotFoundError: No module named 'x'\n"
+                  "CHECK\tfailed\tcontrol-python\nFAILURE\tquick_failure\tcontrol-python\n")
+        self.assertEqual(self.lines(output, "all"), [
+            "PASS  path:rbd",
+            "FAIL  path:cryptsetup: command cryptsetup is missing, needed by client",
+            "FAIL  library-present:rbd: library rbd is missing, needed by client"
+            " (librbd.so.1: cannot open shared object file)",
+            "FAIL  control-python: quick failure, needed by essential (ModuleNotFoundError: No module named 'x')"])
+        # The image of one role failed that role, whatever else needs the tool.
+        self.assertIn("needed by rgw", self.lines(output, "rgw")[1])
+
+    def test_a_record_after_an_unfinished_line_is_not_lost(self):
+        checks, _ = role_check.parse_checks("warning without newlineCHECK\tfailed\tshell\n")
+        self.assertEqual([(item["name"], item["detail"]) for item in checks], [("shell", "warning without newline")])
+
+    def test_the_verdict_follows_the_requirements(self):
+        for output, code in (("CHECK\tpassed\tshell\n", 0),
+                             ("CHECK\tfailed\tpath:ceph\nFAILURE\tmissing_file\tpath:ceph\n", 1),
+                             ("CHECK\tpassed\tshell\n", 1)):
+            output += "VERSION\tceph\tceph version 20.2.4 (abc)\nCOMPLETE\tessential\n"
+            printed = io.StringIO()
+            with self.subTest(output=output, code=code), tempfile.TemporaryDirectory() as temporary, \
+                    mock.patch.object(role_check.shutil, "which", return_value="docker"), \
+                    mock.patch.object(role_check, "run", return_value=""), \
+                    mock.patch.object(role_check, "inspect_image", return_value={
+                        "platform": "linux/arm64", "reference": "mine", "image_id": "fixed"}), \
+                    mock.patch.object(role_check.subprocess, "run",
+                                      return_value=subprocess.CompletedProcess([], code, output, "")), \
+                    contextlib.redirect_stdout(printed):
+                self.assertEqual(role_check.check("essential", "mine", output=Path(temporary)), code)
+            lines = printed.getvalue().splitlines()
+            self.assertEqual(lines[-1], "FAILED: essential mine: Requirements not met: essential" if code
+                             else "PASSED: essential mine")
+            self.assertEqual(any(line.startswith("FAIL  ") for line in lines), bool(code))
+
+    def test_every_check_of_the_all_role_names_its_roles(self):
+        # A ROLES record precedes the first check, so no later one lacks it.
+        script = (role_check.HERE / "check-runtime.sh").read_text()
+        self.assertLess(script.index("printf 'ROLES"), script.index('    check "path:$utility"'))
+        named = set(", ".join(re.findall(r"ROLES\\t([^\\']+)", script)).split(", "))
+        self.assertEqual(named, set(role_check.contract.ROLES) | {"every role"})
 
 
 class ControlProbeTests(unittest.TestCase):

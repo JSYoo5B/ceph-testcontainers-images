@@ -6,6 +6,8 @@ set -u
 role=${1:?role required}
 shift
 # The mgr-modules role takes the requested MGR module names after the role.
+# A ROLES record names the roles that need the checks after it. The output of
+# a check precedes its CHECK record, so that a failure can be explained.
 failed=0
 work=/tmp/ceph-image-check-$$
 
@@ -13,12 +15,12 @@ check() {
     name=$1
     shift
     version_failure=loading_failure
-    if "$@"; then
+    if "$@" 2>&1; then
         printf 'CHECK\tpassed\t%s\n' "$name"
     else
         printf 'CHECK\tfailed\t%s\n' "$name"
         case "$name" in
-            path:*|object-class:*) kind=missing_file ;;
+            path:*|object-class:*|plugins:*) kind=missing_file ;;
             library-load:*|class-load:*) kind=loading_failure ;;
             version:*) kind=$version_failure ;;
             *) kind=quick_failure ;;
@@ -40,6 +42,7 @@ external_command() {
     return 1)
 }
 
+printf 'ROLES\tevery role\n'
 for utility in sh mkdir cp cat rm test sleep hostname awk; do
     check "path:$utility" external_command "$utility"
 done
@@ -127,6 +130,7 @@ if "$client"; then
             awk 'tolower($1) == "usage:" && $2 == "rbd" && $3 == "device" && $4 == "map" { found=1 }
                  END { exit !found }' "$work/rbd-map-help"
     }
+    printf 'ROLES\tclient\n'
     check kernel-client:rbd-device-map rbd_device_map_help
     for symbol in setns mount umount2 sethostname; do
         check "library-load:kernel-client:$symbol" python3 -I -c \
@@ -255,6 +259,7 @@ cache_mountinfo() {
 essential_utilities="grep tr ls mv stat readlink"
 rgw_utilities="mv readlink"
 if "$core"; then
+    printf 'ROLES\tessential\n'
     if ! "$cache"; then
         for utility in $essential_utilities; do check "path:$utility" external_command "$utility"; done
     fi
@@ -275,15 +280,19 @@ if "$core"; then
     check mon-list ls -A "$work"
     check mon-cipher /bin/sh -c 'printf "a,b\n" | tr , " " | grep -q -- "a b"'
 elif "$rgw"; then
+    printf 'ROLES\trgw\n'
     for utility in $rgw_utilities; do check "path:$utility" external_command "$utility"; done
 fi
 if "$core" || "$rgw"; then
+    printf 'ROLES\tessential, rgw\n'
     check runtime-readlink /bin/sh -c 'test -n "$(readlink /proc/self/exe)"'
 fi
 if "$core" || "$rgw" || "$mgrbundle"; then
+    printf 'ROLES\tessential, rgw\n'
     check runtime-move /bin/sh -c ': > "$1/src" && : > "$1/dst" && mv -f "$1/src" "$1/dst"' sh "$work"
 fi
 if "$mds" || "$rgw"; then
+    printf 'ROLES\tcephfs, rgw\n'
     check keyring-move /bin/sh -c '
         printf key > "$1/new" && : > "$1/current" &&
         mv -fT "$1/new" "$1/current" && test "$(cat "$1/current")" = key
@@ -293,6 +302,7 @@ fi
 # the child's process group. A signal-zero call checks group access without
 # sending a signal. The context manager reaps the child after the probe.
 if "$core" || "$client" || "$cache" || "$fsmirror" || "$rgw"; then
+    printf 'ROLES\tevery role\n'
     check python-supervisor python3 -I - <<'PYTHON'
 import os
 import subprocess
@@ -307,20 +317,31 @@ with subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True) as
 PYTHON
 fi
 if "$core" || "$client" || "$cache" || "$fsmirror" || "$rgw" || "$mgrbundle"; then
+    printf 'ROLES\tevery role\n'
     check path:ceph-conf external_command ceph-conf
     binaries="ceph ceph-conf"
     if "$core"; then binaries="$binaries ceph-mon ceph-mgr ceph-authtool monmaptool"; fi
     if "$mgrbundle"; then binaries="$binaries ceph-mgr"; fi
     if "$client" || "$cache"; then binaries="$binaries rados rbd"; fi
     for binary in $binaries; do
+        case "$binary" in
+            ceph|ceph-conf) printf 'ROLES\tevery role\n' ;;
+            rados|rbd) printf 'ROLES\tclient, rbd-aux\n' ;;
+            *) printf 'ROLES\tessential\n' ;;
+        esac
         check "version:$binary" version "$binary"
     done
+    printf 'ROLES\tevery role\n'
     check path:python3 external_command python3
     check python-cli python3 -c 'import rados, ceph_argparse, ceph_daemon'
     if "$client"; then
+        printf 'ROLES\tclient\n'
         check python-bindings python3 -c 'import rados, rbd, cephfs, ceph_argparse, ceph_daemon'
     fi
-    if "$cache"; then check python-rbd python3 -c 'import rados,rbd'; fi
+    if "$cache"; then
+        printf 'ROLES\trbd-aux\n'
+        check python-rbd python3 -c 'import rados,rbd'
+    fi
     if "$client"; then
     map_tools_roundtrip() {
         python3 - "$work" <<'MAPTOOLS'
@@ -348,6 +369,7 @@ with tempfile.TemporaryDirectory(dir=sys.argv[1]) as directory:
     assert restored.read_bytes() == compiled.read_bytes(), 'OSD map CRUSH bytes differ'
 MAPTOOLS
     }
+    printf 'ROLES\tclient\n'
     check path:crushtool external_command crushtool
     check path:osdmaptool external_command osdmaptool
     check map-tools-roundtrip map_tools_roundtrip
@@ -406,6 +428,7 @@ for name, (fallback, symbols) in libraries.items():
 # librbd loads a plugin by name from the plugin directory, so the parent
 # cache client needs that file and its dependencies, not only librbd.
 if sys.argv[1] in ('all','rbd-aux'):
+    print('ROLES\trbd-aux')
     try:
         lookup = subprocess.run(['ceph-conf', '--show-config-value', 'plugin_dir'],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors='backslashreplace', check=True)
@@ -429,6 +452,7 @@ if sys.argv[1] in ('all','rbd-aux'):
             else:
                 result('library-load:rbd-parent-cache', True, 'loading_failure')
 if sys.argv[1] != 'rbd-aux':
+    print('ROLES\tclient')
     try:
         import rados, rbd
         assert callable(rbd.Image.encryption_format) and callable(rbd.Image.encryption_load)
@@ -446,6 +470,7 @@ sys.exit(1 if failed else 0)
 PY
     fi
     if "$core"; then
+    printf 'ROLES\tessential\n'
     check tmp-mode python3 -c 'import os, stat; assert stat.S_IMODE(os.stat("/tmp").st_mode) == 0o1777'
     check keyring ceph-authtool --create-keyring "$work/keyring" --gen-key -n client.admin
     check keyring-read /bin/sh -c 'ceph-authtool "$1" --print-key > /dev/null' check "$work/keyring"
@@ -457,6 +482,7 @@ PY
     # snap_schedule, and any requested module, each with its import closure.
     # The static import closure and an isolated module load are both required;
     # the latter substitutes only the MGR's embedded native bindings.
+    printf 'ROLES\tessential\n'
     mgr_module_path=$(ceph-mgr --show-config-value mgr_module_path 2>/dev/null)
     mgr_release=$(ceph-mgr --version 2>/dev/null | awk '/^ceph version / {print $3; exit}')
     python3 - "$mgr_module_path" "$mgr_release" "$@" <<'MGR' || failed=1
@@ -467,12 +493,23 @@ MGR
     if "$cache"; then binaries="$binaries rbd-mirror ceph-immutable-object-cache"; fi
     if "$fsmirror"; then binaries="$binaries cephfs-mirror"; fi
     for binary in $binaries; do
+        case "$binary" in
+            cephfs-mirror) printf 'ROLES\tcephfs\n' ;;
+            *) printf 'ROLES\trbd-aux\n' ;;
+        esac
         check "version:$binary" version "$binary"
     done
     if "$cache"; then
     for utility in $cache_utilities; do
+        # The all role checks the tools of its other roles here too.
+        case "$utility" in
+            mv|readlink) printf 'ROLES\tessential, rbd-aux, rgw\n' ;;
+            grep|tr|ls|stat) printf 'ROLES\tessential, rbd-aux\n' ;;
+            *) printf 'ROLES\trbd-aux\n' ;;
+        esac
         check "path:$utility" external_command "$utility"
     done
+    printf 'ROLES\trbd-aux\n'
     check immutable-cache:flock cache_flock
     check immutable-cache:renameat2 python3 -c 'import ctypes; ctypes.CDLL(None).renameat2'
     for form in realpath stat find links rename text directories kill sleep mountinfo; do
@@ -490,6 +527,7 @@ plugins() {
     return 1
 }
 if "$osd"; then
+    printf 'ROLES\tessential\n'
     check version:ceph-osd version ceph-osd
     check version:ceph-bluestore-tool version ceph-bluestore-tool
     # Quincy and Reef validate the path and operation before global options.
@@ -573,9 +611,11 @@ if "$osd"; then
     done
 fi
 if "$rgw"; then
+    printf 'ROLES\trgw\n'
     check version:radosgw version radosgw
     check version:radosgw-admin version radosgw-admin
 fi
+printf 'ROLES\tcephfs\n'
 if "$mds"; then
     check version:ceph-mds version ceph-mds
 fi

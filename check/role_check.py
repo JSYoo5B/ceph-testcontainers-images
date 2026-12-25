@@ -1,9 +1,9 @@
-"""Check whether supplied Ceph images meet the image requirements.
+"""The requirement check of a role image, and the functional scenarios.
 
-The quick check (default) inspects each image for the required components.
-The full check also runs every functional scenario on real clusters.
+check() decides whether an image is acceptable: it inspects the image for the
+components its role requires. test() runs one functional scenario on real
+clusters, after the requirement check of the images it uses.
 """
-import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -11,7 +11,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import uuid
 
 from check.functional import suite
@@ -26,47 +25,19 @@ ROLES = contract.ROLES + tuple(contract.OPTIONAL_ROLES) + ("all",)
 TOPOLOGIES = ("mixed", "all", "mgr-modules")
 VERSION = re.compile(r"ceph version (\S+) \(([^)]+)\)")
 MGR_MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The longest that the requirement check of one image may run, in seconds.
+PROBE_TIMEOUT = 120
+# A record of a probe. Diagnostics of a check share the stream and need not end
+# with a newline, so a record can start within a line.
+RECORD = re.compile(r"(CHECK|FAILURE|VERSION|ROLES)\t(.*)")
+# What a failed check of this kind says is missing.
+MISSING = {"path": "command", "version": "command", "library-present": "library", "object-class": "object class library",
+           "plugins": "OSD plugin group", "mgr-module": "MGR module"}
+DIAGNOSIS = re.compile(r"No module named|cannot|not found|No such|undefined symbol|has no|dependency|[Ee]rror|failed|refused")
 
 
 class CheckError(Exception):
     pass
-
-
-def positive_number(value):
-    number = int(value)
-    if number <= 0:
-        raise argparse.ArgumentTypeError("must be positive")
-    return number
-
-
-def arguments(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", action="append", required=True, metavar="ROLE=REF",
-                        help="Repeat for essential, client, cephfs, rbd-aux, rgw, mgr-modules or all; "
-                             "extra daemons are allowed")
-    parser.add_argument("--platform", choices=("linux/arm64", "linux/amd64"),
-                        help="Reject other platforms; otherwise record each local image's platform")
-    parser.add_argument("--output-dir", type=Path, help="Fresh report/log directory (default: artifacts/image-check-UUID)")
-    parser.add_argument("--full", action="store_true",
-                        help="Full check: also run every functional scenario on real clusters")
-    parser.add_argument("--scenario", action="append", choices=suite.SCENARIOS,
-                        help="With --full, run only selected scenarios; records a scoped functional check")
-    parser.add_argument("--topology", action="append", choices=TOPOLOGIES,
-                        help="With --full, run only the selected topologies (default: every supplied one)")
-    parser.add_argument("--mgr-module", action="append", default=[], metavar="NAME",
-                        help="Require this MGR module and its dependencies in the mgr-modules image, "
-                             "in addition to the baseline; repeatable, any valid module name")
-    parser.add_argument("--probe-timeout", type=positive_number, default=120, metavar="SECONDS")
-    args = parser.parse_args(argv)
-    if args.scenario and not args.full:
-        parser.error("--scenario requires --full")
-    if args.topology and not args.full:
-        parser.error("--topology requires --full")
-    invalid = [name for name in args.mgr_module if not MGR_MODULE.fullmatch(name)]
-    if invalid:
-        parser.error("Invalid MGR module name: " + ", ".join(invalid))
-    args.mgr_module = sorted(set(args.mgr_module))
-    return args
 
 
 def image_arguments(values):
@@ -81,25 +52,20 @@ def image_arguments(values):
     return images
 
 
-def runtime_sets(images, scenarios=None, topologies=None):
+def runtime_sets(images, scenario):
+    """The images of each topology that the supplied images can run."""
     result = {}
-    roles = contract.ROLES
-    mixed = contract.required(scenarios) if scenarios else set(roles)
+    required = contract.required([scenario])
     if set(images) - set(ROLES):
         raise CheckError("Unknown image role")
-    if mixed.issubset(images):
-        result["mixed"] = {role: images[role] for role in roles if role in images}
+    if required.issubset(images):
+        result["mixed"] = {role: images[role] for role in contract.ROLES if role in images}
         if "mgr-modules" in images:
             result["mgr-modules"] = dict(result["mixed"], **{"mgr-modules": images["mgr-modules"]})
     if "all" in images:
-        result["all"] = {role: images["all"] for role in roles}
-    if topologies:
-        unavailable = sorted(set(topologies) - set(result))
-        if unavailable:
-            raise CheckError("Selected topologies lack their images: " + ", ".join(unavailable))
-        result = {name: value for name, value in result.items() if name in topologies}
+        result["all"] = {role: images["all"] for role in contract.ROLES}
     if not result:
-        raise CheckError("--full requires all=REF or required roles: " + ",".join(sorted(mixed)))
+        raise CheckError("The " + scenario + " scenario needs an all image or these roles: " + ", ".join(sorted(required)))
     return result
 
 
@@ -146,27 +112,44 @@ def inspect_image(reference, platform):
             "runtime_env": (metadata.get("Config") or {}).get("Env", [])}
 
 
-def parse_probe(output):
-    checks = []
-    versions = {}
-    failures = {}
+def records(output):
+    """The records of a probe, each with the diagnostics printed before it."""
+    diagnostics = []
     for line in output.splitlines():
-        fields = line.split("\t", 2)
-        if len(fields) != 3:
+        match = RECORD.search(line)
+        text = line[:match.start()] if match else line
+        if text.strip():
+            diagnostics.append(text.strip())
+        if match:
+            yield match[1], match[2].split("\t", 1), diagnostics
+            diagnostics = []
+
+
+def diagnosis(lines):
+    """The part of a failed check's output that names the cause."""
+    if any(line.startswith("Traceback") for line in lines):
+        return lines[-1]
+    return "; ".join([line for line in lines if DIAGNOSIS.search(line)][:3] or lines[-1:])
+
+
+def parse_checks(output):
+    """The checks of a probe and its version lines. A failed check carries its
+    failure kind, its diagnosis and, where the probe states them, its roles."""
+    checks, versions, failures, roles = [], {}, {}, None
+    for kind, fields, diagnostics in records(output):
+        if kind == "ROLES":
+            roles = fields[0]
+        elif len(fields) != 2:
             continue
-        if fields[0] == "CHECK":
-            checks.append({"name": fields[2], "status": fields[1]})
-        elif fields[0] == "FAILURE":
-            failures[fields[2]] = fields[1]
-        elif fields[0] == "VERSION":
-            match = VERSION.search(fields[2])
-            if not match:
-                raise CheckError("Unrecognized Ceph version: " + line)
-            versions[fields[1]] = {"release": match[1], "commit": match[2], "output": fields[2]}
-    if not checks or (not versions and all(check["status"] == "passed" for check in checks)):
-        raise CheckError("Runtime probe returned no checks or versions")
-    if len({(version["release"], version["commit"]) for version in versions.values()}) > 1:
-        raise CheckError("Ceph binaries within one image have different release/commit values")
+        elif kind == "CHECK":
+            item = {"name": fields[1], "status": fields[0]}
+            if item["status"] != "passed":
+                item.update({"detail": diagnosis(diagnostics)} if diagnostics else {}, **({"roles": roles} if roles else {}))
+            checks.append(item)
+        elif kind == "FAILURE":
+            failures[fields[1]] = fields[0]
+        else:
+            versions[fields[0]] = fields[1]
     for item in checks:
         if item["status"] != "passed":
             item.update(failure_stage="quick:" + item["name"],
@@ -174,10 +157,39 @@ def parse_probe(output):
     return checks, versions
 
 
-def probe_image(role, image, args, output):
+def result_line(item, role=None):
+    """One requirement for a reader: what was checked, and what is missing."""
+    if item["status"] == "passed":
+        return "PASS  " + item["name"]
+    prefix, _, subject = item["name"].partition(":")
+    kind = item.get("failure_kind", "quick_failure")
+    reason = (MISSING[prefix] + " " + subject + " is missing" if kind.startswith("missing_") and prefix in MISSING
+              else kind.replace("_", " "))
+    needed = item.get("roles") if role == "all" else role
+    detail = item.get("detail") or item.get("error")
+    return ("FAIL  " + item["name"] + ": " + reason + (", needed by " + needed if needed else "")
+            + (" (" + detail + ")" if detail else ""))
+
+
+def parse_probe(output):
+    checks, lines = parse_checks(output)
+    versions = {}
+    for binary, line in lines.items():
+        match = VERSION.search(line)
+        if not match:
+            raise CheckError("Unrecognized Ceph version: " + binary + " " + line)
+        versions[binary] = {"release": match[1], "commit": match[2], "output": line}
+    if not checks or (not versions and all(check["status"] == "passed" for check in checks)):
+        raise CheckError("Runtime probe returned no checks or versions")
+    if len({(version["release"], version["commit"]) for version in versions.values()}) > 1:
+        raise CheckError("Ceph binaries within one image have different release/commit values")
+    return checks, versions
+
+
+def probe_image(role, image, mgr_modules, output):
     container = "ceph-image-check-" + uuid.uuid4().hex
     # Only the mgr-modules role takes requested modules beyond its baseline.
-    requested = list(getattr(args, "mgr_module", [])) if role == "mgr-modules" else []
+    requested = list(mgr_modules) if role == "mgr-modules" else []
     if role == "mgr-modules":
         image["requested_mgr_modules"] = requested
     try:
@@ -187,7 +199,7 @@ def probe_image(role, image, args, output):
             + requested)
         result = subprocess.run(["docker", "start", "--attach", "--interactive", container],
                                 input=runtime_script(), capture_output=True,
-                                text=True, errors="backslashreplace", timeout=args.probe_timeout)
+                                text=True, errors="backslashreplace", timeout=PROBE_TIMEOUT)
         log = output / (role + ".log")
         log.write_text(result.stdout + result.stderr)
         # Preserve all failed check names even if no binary could report a version.
@@ -198,6 +210,8 @@ def probe_image(role, image, args, output):
         image["exit_code"] = result.returncode
         if "COMPLETE\t" + role not in result.stdout.splitlines():
             image.update({"status": "failed", "error": "Runtime probe did not finish all checks"})
+        elif image["status"] == "failed" and all(check["status"] == "passed" for check in checks):
+            image["error"] = "The check failed outside a named requirement; see " + log.name
     except subprocess.TimeoutExpired as error:
         image.update({"status": "failed", "error": "Runtime probe timed out",
                       "failure_stage": "quick-probe", "failure_kind": "timeout"})
@@ -229,8 +243,8 @@ def functional_sha256():
     return digest.hexdigest()
 
 
-def scenarios(name, images, output, selected=None):
-    results = suite.run(images, selected or suite.SCENARIOS, output / ("scenarios-" + name),
+def scenarios(name, images, output, scenario):
+    results = suite.run(images, [scenario], output / ("scenarios-" + name),
                         log=lambda line: print("  " + line, flush=True))
     failed = [scenario for scenario, result in results.items() if result["status"] != "passed"]
     status = "failed" if failed else "passed"
@@ -241,25 +255,32 @@ def save(output, report):
     (output / "check-report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
 
-def main(argv=None):
-    args = arguments(argv)
-    references = image_arguments(args.image)
-    allowed = ROLES
-    if set(references) - set(allowed):
-        raise CheckError("Image roles do not match selected contract")
-    if args.mgr_module and "mgr-modules" not in references:
-        raise CheckError("--mgr-module requires a mgr-modules=REF image")
-    sets = runtime_sets(references, args.scenario, args.topology) if args.full else {}
+def check(role, image, platform=None, mgr_modules=(), output=None):
+    """Whether a local image meets the requirements of a role."""
+    invalid = [name for name in mgr_modules if not MGR_MODULE.fullmatch(name)]
+    if invalid:
+        raise CheckError("Invalid MGR module name: " + ", ".join(invalid))
+    if mgr_modules and role != "mgr-modules":
+        raise CheckError("Only the mgr-modules role takes further MGR modules")
+    return run_checks(image_arguments([role + "=" + image]), platform, sorted(set(mgr_modules)), None, output)
+
+
+def test(scenario, images, platform=None, output=None):
+    """Run one scenario on role=image references, with every topology they form."""
+    return run_checks(image_arguments(images), platform, [], scenario, output)
+
+
+def run_checks(references, platform, mgr_modules, scenario, output):
+    sets = runtime_sets(references, scenario) if scenario else {}
     if not shutil.which("docker"):
         raise CheckError("Docker CLI must be installed")
-    output = (args.output_dir or Path("artifacts") / ("image-check-" + uuid.uuid4().hex)).resolve()
+    output = (output or Path("artifacts") / ("image-check-" + uuid.uuid4().hex)).resolve()
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise CheckError("Output directory must be empty: " + str(output))
-    report = {"schema": 4, "level": ("functional-selected" if args.scenario else "full") if args.full else "quick",
-              "requested_scenarios": args.scenario or (list(suite.SCENARIOS) if args.full else []),
+    report = {"schema": 4, "level": "functional" if scenario else "quick", "requested_scenario": scenario,
               "requested_topologies": sorted(sets),
-              "requested_mgr_modules": args.mgr_module,
+              "requested_mgr_modules": mgr_modules,
               "started_at": datetime.now(timezone.utc).isoformat(), "status": "running",
               "preflight": "running", "scenarios": "pending" if sets else "not_requested",
               "images": {}, "functional": {}, "contract": "roles",
@@ -272,20 +293,27 @@ def main(argv=None):
         resolved = {}
         for role, reference in references.items():
             if reference not in resolved:
-                resolved[reference] = inspect_image(reference, args.platform)
+                resolved[reference] = inspect_image(reference, platform)
             report["images"][role] = dict(resolved[reference])
         platforms = {image["platform"] for image in report["images"].values()}
         if len(platforms) != 1:
             raise CheckError("All supplied images must target the same platform")
         if sets and any(image.get("default_platform", image["platform"]) != image["platform"]
                         for image in report["images"].values()):
-            raise CheckError("Containers use the local default platform; prepare a single-platform image for --full")
+            raise CheckError("Containers use the local default platform; prepare a single-platform image for a scenario")
         for role, image in report["images"].items():
             print("Checking " + role + ": " + image["reference"], flush=True)
-            probe_image(role, image, args, output)
+            probe_image(role, image, mgr_modules, output)
             save(output, report)
-        if any(image["status"] != "passed" for image in report["images"].values()):
-            raise CheckError("Image requirements failed; see per-role checks and logs")
+            # A scenario repeats the requirement check; only its failures matter.
+            for item in image.get("checks", []):
+                if not scenario or item["status"] != "passed":
+                    print(result_line(item, role), flush=True)
+            if "error" in image:
+                print("FAIL  " + image["error"], flush=True)
+        failed = [role for role, image in report["images"].items() if image["status"] != "passed"]
+        if failed:
+            raise CheckError("Requirements not met: " + ", ".join(failed))
         releases = {version["release"] for image in report["images"].values() for version in image["versions"].values()}
         if len(releases) != 1:
             raise CheckError("Supplied images have different Ceph releases")
@@ -295,14 +323,14 @@ def main(argv=None):
             report["scenarios"] = "running"
             report["functional"][name] = {"status": "running"}
             save(output, report)
-            print("Running functional scenarios: " + name, flush=True)
-            report["functional"][name] = scenarios(name, identities, output, args.scenario)
+            print("Running " + scenario + ": " + name, flush=True)
+            report["functional"][name] = scenarios(name, identities, output, scenario)
             save(output, report)
         if sets:
             failed = [name for name, result in report["functional"].items() if result["status"] != "passed"]
             if failed:
                 report["scenarios"] = "failed"
-                raise CheckError("Functional scenarios failed for: " + ", ".join(failed))
+                raise CheckError("The " + scenario + " scenario failed for: " + ", ".join(failed))
             report["scenarios"] = "passed"
         report["status"] = "passed"
     except (CheckError, suite.ClusterError, OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
@@ -315,18 +343,11 @@ def main(argv=None):
         for result in report["functional"].values():
             if result["status"] == "running":
                 result["status"] = "failed"
-        print(report["error"], file=sys.stderr)
     finally:
         report["finished_at"] = datetime.now(timezone.utc).isoformat()
         save(output, report)
-        print("Preflight: " + report["preflight"] + "; scenarios: " + report["scenarios"], flush=True)
         print("Report: " + str(output / "check-report.json"), flush=True)
+        subject = scenario or ", ".join(role + " " + reference for role, reference in references.items())
+        print(("PASSED: " + subject) if report["status"] == "passed"
+              else "FAILED: " + subject + ": " + report.get("error", "interrupted"), flush=True)
     return 0 if report["status"] == "passed" else 1
-
-
-if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (CheckError, OSError, subprocess.SubprocessError) as error:
-        print(str(error), file=sys.stderr)
-        sys.exit(2)
