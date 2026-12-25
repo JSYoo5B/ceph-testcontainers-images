@@ -54,7 +54,6 @@ jobs:
     needs: [plan, unit]
     name: ${{ matrix.variant }}
     permissions:
-      actions: read
       contents: read
       packages: write
     strategy:

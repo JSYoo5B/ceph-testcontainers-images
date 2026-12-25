@@ -75,31 +75,6 @@ def clock_report(architecture="amd64"):
                                  "io.ceph-testcontainers.extension.contract": "1"}}}
 
 
-def promote_with_fake_registry(test, root, extension):
-    """Promote the candidates below root/candidates against a fake registry;
-    returns the tags written and the references each points to."""
-    observed = {}
-    def run(command):
-        observed[command[command.index("--tag") + 1]] = command[command.index("--tag") + 2:]
-        return ""
-    def manifest(tag):
-        references = observed.get(tag)
-        return {"digest": references[0].split("@", 1)[1] if references and len(references) == 1 else digest(999)}
-    def raw(tag):
-        return {"manifests": [{"platform": {"os": "linux", "architecture": architecture},
-                               "digest": reference.split("@", 1)[1]}
-                              for architecture, reference in zip(publish.ARCHITECTURES, observed[tag])]}
-    args = SimpleNamespace(extension=extension, candidates=root / "candidates", revision="a" * 40, run_id="123-1",
-                           output=root / "promotion.json", github_output=root / "outputs")
-    with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
-            mock.patch.object(publish, "raw_manifest", side_effect=raw), \
-            mock.patch.object(publish, "previous_manifest", return_value=None), \
-            mock.patch.object(publish, "verify_image") as verify, mock.patch("sys.stdout"):
-        publish.promote_extension(args)
-    test.assertEqual(verify.call_count, 2)
-    return observed, args
-
-
 class BlockioPublicationTests(unittest.TestCase):
 
     def test_a_passing_quick_report_is_the_blockio_gate(self):
@@ -159,7 +134,7 @@ class BlockioPublicationTests(unittest.TestCase):
                 publish.stage_extension(args)
             run.assert_not_called()
 
-    def test_stage_extension_uploads_the_quick_checked_blockio_helper(self):
+    def test_stage_extension_keeps_the_quick_checked_blockio_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); publish.save(root / "blockio" / "extension-report.json", blockio_report())
             local = {"Id": digest(50), "Os": "linux", "Architecture": "amd64", "RootFS": {"Layers": [digest(100)]},
@@ -173,9 +148,9 @@ class BlockioPublicationTests(unittest.TestCase):
                                    output=root / "candidate" / "extension-candidate.json")
             with mock.patch.object(publish, "run", side_effect=run), \
                     mock.patch.object(publish, "manifest", return_value={"digest": digest(70)}), \
-                    mock.patch.object(publish, "verify_image") as verify, mock.patch("sys.stdout"):
+                    mock.patch.object(publish.registry, "local"), mock.patch.object(publish, "verify_image") as verify, mock.patch("sys.stdout"):
                 publish.stage_extension(args)
-            self.assertIn(["docker", "tag", digest(50), publish.REGISTRY + ":ci-123-1-extension-blockio-v1-linux-amd64"],
+            self.assertIn(["docker", "tag", digest(50), "localhost:5000/ceph-testcontainers-blockio:amd64"],
                           calls)
             saved = json.loads(args.output.read_text())
             self.assertEqual((saved["status"], saved["extension"], saved["gate"], saved["targets"], saved["image"]["digest"]),
@@ -193,10 +168,10 @@ class BlockioPublicationTests(unittest.TestCase):
             run.assert_not_called()
             self.assertFalse(args.output.exists())
 
-    def test_blockio_promotion_needs_both_platforms_and_only_blockio_candidates(self):
+    def test_blockio_publication_needs_both_platforms_and_only_blockio_candidates(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            # A failed architecture uploads no candidate, which blocks promotion.
+            # A failed architecture stages no candidate, which blocks publication.
             extension_candidates(root / "one", architectures=("arm64",), extension="blockio")
             with self.assertRaises(publish.PublishError):
                 publish.collect_extension_candidates(root / "one", "a" * 40, "123-1", "blockio")
@@ -212,32 +187,6 @@ class BlockioPublicationTests(unittest.TestCase):
                 with self.subTest(extension=extension), self.assertRaises(publish.PublishError):
                     publish.collect_extension_candidates(root / "mixed", "a" * 40, "123-1", extension)
 
-    def test_blockio_promotion_tags_only_the_blockio_helper(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); extension_candidates(root / "candidates", extension="blockio")
-            observed, args = promote_with_fake_registry(self, root, "blockio")
-            self.assertEqual(set(observed), {publish.REGISTRY + ":extension-blockio-v1",
-                                             publish.REGISTRY + ":extension-blockio-v1-linux-amd64",
-                                             publish.REGISTRY + ":extension-blockio-v1-linux-arm64"})
-            images = {"blockio": {"amd64": digest(70), "arm64": digest(71)}}
-            self.assertEqual(json.loads(args.output.read_text())["images"], images)
-            self.assertEqual(publish.published_reference("blockio", "arm64", json.dumps(images)),
-                             publish.REGISTRY + "@" + digest(71))
-
-    def test_extension_health_reports_a_blockio_tag_without_both_platforms(self):
-        def raw(reference):
-            if "@" in reference:
-                return {"config": {}}
-            architectures = ("amd64",) if "extension-blockio-v1" in reference else publish.ARCHITECTURES
-            return {"manifests": [{"platform": {"os": "linux", "architecture": a}, "digest": digest(2)}
-                                  for a in architectures]}
-        with mock.patch.object(publish, "raw_manifest", side_effect=raw), mock.patch("sys.stdout"), \
-                mock.patch("sys.stderr") as stderr, self.assertRaises(publish.PublishError):
-            publish.extension_health(SimpleNamespace())
-        reported = "".join(str(call) for call in stderr.write.call_args_list)
-        self.assertIn("extension-blockio-v1: tag does not list exactly", reported)
-        self.assertNotIn("extension-netem-v1", reported)
-        self.assertNotIn("extension-capture-v1", reported)
 
 
 class ClockPublicationTests(unittest.TestCase):
@@ -286,7 +235,7 @@ class ClockPublicationTests(unittest.TestCase):
             publish.validate_extension_reports([good], "clock", "arm64")
         publish.validate_extension_reports([clock_report("arm64")], "clock", "arm64")
 
-    def test_stage_extension_uploads_the_quick_checked_clock_helper(self):
+    def test_stage_extension_keeps_the_quick_checked_clock_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); publish.save(root / "clock" / "extension-report.json", clock_report())
             local = {"Id": digest(50), "Os": "linux", "Architecture": "amd64", "RootFS": {"Layers": [digest(100)]},
@@ -300,33 +249,13 @@ class ClockPublicationTests(unittest.TestCase):
                                    output=root / "candidate" / "extension-candidate.json")
             with mock.patch.object(publish, "run", side_effect=run), \
                     mock.patch.object(publish, "manifest", return_value={"digest": digest(70)}), \
-                    mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"):
+                    mock.patch.object(publish.registry, "local"), mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"):
                 publish.stage_extension(args)
-            self.assertIn(["docker", "tag", digest(50), publish.REGISTRY + ":ci-123-1-extension-clock-v1-linux-amd64"],
+            self.assertIn(["docker", "tag", digest(50), "localhost:5000/ceph-testcontainers-clock:amd64"],
                           calls)
             saved = json.loads(args.output.read_text())
             self.assertEqual((saved["status"], saved["gate"], saved["targets"], saved["versions"]["interposer_sha256"]),
                              ("passed", "quick", sorted(publish.extension_targets("clock")), "f" * 64))
-
-    def test_clock_promotion_tags_only_the_clock_helper(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            extension_candidates(root / "one", architectures=("amd64",), extension="clock")
-            with self.assertRaises(publish.PublishError):
-                publish.collect_extension_candidates(root / "one", "a" * 40, "123-1", "clock")
-            extension_candidates(root / "mixed", extension="clock")
-            extension_candidates(root / "mixed", extension="blockio")
-            with self.assertRaises(publish.PublishError):
-                publish.collect_extension_candidates(root / "mixed", "a" * 40, "123-1", "clock")
-            extension_candidates(root / "candidates", extension="clock")
-            observed, args = promote_with_fake_registry(self, root, "clock")
-            self.assertEqual(set(observed), {publish.REGISTRY + ":extension-clock-v1",
-                                             publish.REGISTRY + ":extension-clock-v1-linux-amd64",
-                                             publish.REGISTRY + ":extension-clock-v1-linux-arm64"})
-            images = {"clock": {"amd64": digest(70), "arm64": digest(71)}}
-            self.assertEqual(json.loads(args.output.read_text())["images"], images)
-            self.assertEqual(publish.published_reference("clock", "amd64", json.dumps(images)),
-                             publish.REGISTRY + "@" + digest(70))
 
 
 class ExtensionPublicationTests(unittest.TestCase):
@@ -419,7 +348,7 @@ class ExtensionPublicationTests(unittest.TestCase):
                 publish.stage_extension(args)
             run.assert_not_called()
 
-    def test_stage_extension_uploads_the_tested_helper(self):
+    def test_stage_extension_keeps_the_tested_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); publish.save(root / "reports" / "extension-report.json", extension_report())
             local = {"Id": digest(50), "Os": "linux", "Architecture": "arm64", "RootFS": {"Layers": [digest(100)]},
@@ -432,9 +361,9 @@ class ExtensionPublicationTests(unittest.TestCase):
                                    revision="a" * 40, run_id="123-1", output=root / "extension-candidate.json")
             with mock.patch.object(publish, "run", side_effect=run), \
                     mock.patch.object(publish, "manifest", return_value={"digest": digest(70)}), \
-                    mock.patch.object(publish, "verify_image") as verify:
+                    mock.patch.object(publish.registry, "local"), mock.patch.object(publish, "verify_image") as verify:
                 publish.stage_extension(args)
-            self.assertIn(["docker", "tag", digest(50), publish.REGISTRY + ":ci-123-1-extension-netem-v1-linux-arm64"], calls)
+            self.assertIn(["docker", "tag", digest(50), "localhost:5000/ceph-testcontainers-netem:arm64"], calls)
             saved = json.loads(args.output.read_text())
             self.assertEqual((saved["status"], saved["image"]["digest"]), ("passed", digest(70)))
             self.assertEqual(verify.call_args.args[0]["extension"], "netem")
@@ -475,7 +404,7 @@ class ExtensionPublicationTests(unittest.TestCase):
             with self.assertRaisesRegex(publish.PublishError, "Duplicate extension candidate"):
                 publish.collect_extension_candidates(root, "a" * 40, "123-3", "netem")
 
-    def test_extension_promotion_needs_both_platforms_from_one_run(self):
+    def test_extension_publication_needs_both_platforms_from_one_run(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             extension_candidates(root / "one", architectures=("arm64",))
@@ -486,101 +415,13 @@ class ExtensionPublicationTests(unittest.TestCase):
             with self.assertRaises(publish.PublishError):
                 publish.collect_extension_candidates(root / "two", "a" * 40, "124-1", "netem")
 
-    def test_extension_promotion_uses_only_verified_digests(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); extension_candidates(root / "candidates")
-            retried = root / "candidates/netem-arm64/extension-candidate.json"
-            candidate = json.loads(retried.read_text()); candidate["run_id"] = "123-3"
-            publish.save(retried, candidate)
-            observed = {}
-            def run(command):
-                observed[command[command.index("--tag") + 1]] = command[command.index("--tag") + 2:]
-                return ""
-            def manifest(tag):
-                references = observed.get(tag)
-                return {"digest": references[0].split("@", 1)[1] if references and len(references) == 1 else digest(999)}
-            def raw(tag):
-                return {"manifests": [{"platform": {"os": "linux", "architecture": architecture},
-                                       "digest": reference.split("@", 1)[1]}
-                                      for architecture, reference in zip(publish.ARCHITECTURES, observed[tag])]}
-            args = SimpleNamespace(extension="netem", candidates=root / "candidates", revision="a" * 40, run_id="123-3",
-                                   output=root / "promotion.json", github_output=root / "outputs")
-            with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
-                    mock.patch.object(publish, "raw_manifest", side_effect=raw), \
-                    mock.patch.object(publish, "previous_manifest", return_value=None), \
-                    mock.patch.object(publish, "verify_image") as verify:
-                publish.promote_extension(args)
-            saved = json.loads(args.output.read_text())
-            self.assertEqual(saved["run_id"], "123-3")
-            self.assertEqual(saved["candidate_runs"], {"amd64": "123-1", "arm64": "123-3"})
-            self.assertEqual(verify.call_count, 2)
-            self.assertEqual(set(observed), {publish.extension_tag("netem"), publish.extension_tag("netem", "amd64"),
-                                             publish.extension_tag("netem", "arm64")})
-            self.assertEqual(observed[publish.extension_tag("netem")],
-                             [publish.REGISTRY + "@" + digest(70), publish.REGISTRY + "@" + digest(71)])
-            self.assertEqual(json.loads(args.output.read_text())["images"], {"netem": {"amd64": digest(70), "arm64": digest(71)}})
-            self.assertEqual(args.github_output.read_text(),
-                             "images=" + json.dumps(saved["images"], separators=(",", ":")) + "\n")
-            self.assertEqual(publish.extension_tag("netem"), publish.REGISTRY + ":extension-netem-v1")
-
-    def test_a_failed_extension_promotion_step_keeps_the_verified_steps_and_never_passes(self):
-        # As for the role images: a wrong platform digest after the write, or
-        # an index with a swapped or an extra child, stops the promotion with
-        # every earlier verified step checkpointed and no passed receipt.
-        for wrong in ("digest", "swapped", "extra"):
-            with self.subTest(wrong=wrong), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary); extension_candidates(root / "candidates")
-                observed = {}
-                def run(command):
-                    observed[command[command.index("--tag") + 1]] = command[command.index("--tag") + 2:]
-                    return ""
-                def manifest(tag):
-                    references = observed.get(tag)
-                    if tag == publish.extension_tag("netem", "arm64") and wrong == "digest":
-                        return {"digest": digest(999)}
-                    return {"digest": references[0].split("@", 1)[1] if references and len(references) == 1
-                            else digest(999)}
-                def raw(tag):
-                    children = [{"platform": {"os": "linux", "architecture": architecture},
-                                 "digest": reference.split("@", 1)[1]}
-                                for architecture, reference in zip(publish.ARCHITECTURES, observed[tag])]
-                    if wrong == "swapped":
-                        children[0]["digest"], children[1]["digest"] = children[1]["digest"], children[0]["digest"]
-                    if wrong == "extra":
-                        children.append({"platform": {"os": "linux", "architecture": "amd64"}, "digest": digest(998)})
-                    return {"manifests": children}
-                args = SimpleNamespace(extension="netem", candidates=root / "candidates", revision="a" * 40,
-                                       run_id="123-1", output=root / "promotion.json", github_output=root / "outputs")
-                with mock.patch.object(publish, "run", side_effect=run), \
-                        mock.patch.object(publish, "manifest", side_effect=manifest), \
-                        mock.patch.object(publish, "raw_manifest", side_effect=raw), \
-                        mock.patch.object(publish, "previous_manifest", return_value=None), \
-                        mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"), \
-                        self.assertRaises(publish.PublishError):
-                    publish.promote_extension(args)
-                saved = json.loads(args.output.read_text())
-                self.assertEqual(saved["status"], "promoting")
-                self.assertNotIn("finished_at", saved)
-                self.assertFalse(args.github_output.exists())
-                self.assertEqual(saved["indexes"], {})
-                # The amd64 platform tag was written and verified first.
-                platforms = {publish.extension_tag("netem", "amd64")} if wrong == "digest" else \
-                    {publish.extension_tag("netem", "amd64"), publish.extension_tag("netem", "arm64")}
-                self.assertEqual(set(saved["platforms"]), platforms)
-
-    def test_extension_health_reports_a_helper_tag_without_both_platforms(self):
-        def raw(reference):
-            if "@" in reference:
-                return {"config": {}}
-            return {"manifests": [{"platform": {"os": "linux", "architecture": "arm64"}, "digest": digest(2)}]}
-        with mock.patch.object(publish, "raw_manifest", side_effect=raw), mock.patch("sys.stdout"), \
-                mock.patch("sys.stderr") as stderr, self.assertRaises(publish.PublishError):
+    def test_extension_health_checks_every_helper_on_both_platforms(self):
+        with mock.patch.object(publish, "check_tags") as checked:
             publish.extension_health(SimpleNamespace())
-        reported = "".join(str(call) for call in stderr.write.call_args_list)
-        for extension in ("netem", "capture", "blockio", "clock", "insmoder"):
-            self.assertIn("extension-" + extension + "-v1", reported)
+        checked.assert_called_once_with({"ghcr.io/jsyoo5b/ceph-testcontainers-" + extension + ":v1": ("amd64", "arm64")
+                                         for extension in ("netem", "capture", "blockio", "clock", "insmoder")})
 
-    def test_extension_promotion_takes_one_extension_and_rejects_another_ones_candidates(self):
+    def test_extension_publication_takes_one_extension_and_rejects_another_ones_candidates(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             extension_candidates(root / "capture", extension="capture")
@@ -588,7 +429,7 @@ class ExtensionPublicationTests(unittest.TestCase):
                              {("capture", "amd64"), ("capture", "arm64")})
             with self.assertRaises(publish.PublishError):
                 publish.collect_extension_candidates(root / "capture", "a" * 40, "123-1", "netem")
-            # A platform whose own check failed uploads nothing, which blocks promotion.
+            # A platform whose own check failed stages nothing, which blocks publication.
             extension_candidates(root / "one", architectures=("amd64",), extension="capture")
             with self.assertRaises(publish.PublishError):
                 publish.collect_extension_candidates(root / "one", "a" * 40, "123-1", "capture")
@@ -597,38 +438,6 @@ class ExtensionPublicationTests(unittest.TestCase):
             for extension in ("netem", "capture"):
                 with self.subTest(extension=extension), self.assertRaises(publish.PublishError):
                     publish.collect_extension_candidates(root / "mixed", "a" * 40, "123-1", extension)
-
-    def test_capture_promotion_tags_only_the_capture_helper(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); extension_candidates(root / "candidates", extension="capture")
-            observed = {}
-            def run(command):
-                observed[command[command.index("--tag") + 1]] = command[command.index("--tag") + 2:]
-                return ""
-            def manifest(tag):
-                references = observed.get(tag)
-                return {"digest": references[0].split("@", 1)[1] if references and len(references) == 1 else digest(999)}
-            def raw(tag):
-                return {"manifests": [{"platform": {"os": "linux", "architecture": architecture},
-                                       "digest": reference.split("@", 1)[1]}
-                                      for architecture, reference in zip(publish.ARCHITECTURES, observed[tag])]}
-            args = SimpleNamespace(extension="capture", candidates=root / "candidates", revision="a" * 40,
-                                   run_id="123-1", output=root / "promotion.json", github_output=root / "outputs")
-            with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
-                    mock.patch.object(publish, "raw_manifest", side_effect=raw), \
-                    mock.patch.object(publish, "previous_manifest", return_value=None), \
-                    mock.patch.object(publish, "verify_image") as verify, mock.patch("sys.stdout"):
-                publish.promote_extension(args)
-            self.assertEqual(verify.call_count, 2)
-            self.assertEqual(set(observed), {publish.REGISTRY + ":extension-capture-v1",
-                                             publish.REGISTRY + ":extension-capture-v1-linux-amd64",
-                                             publish.REGISTRY + ":extension-capture-v1-linux-arm64"})
-            images = {"capture": {"amd64": digest(70), "arm64": digest(71)}}
-            self.assertEqual(json.loads(args.output.read_text())["images"], images)
-            self.assertEqual((root / "outputs").read_text(), "images=" + json.dumps(images, separators=(",", ":")) + "\n")
-        args.extension = "tc"
-        with self.assertRaises(publish.PublishError):
-            publish.promote_extension(args)
 
     def capture_report(self, architecture="amd64"):
         report = {"status": "passed", "image": {"image_id": digest(50), "platform": "linux/" + architecture,
@@ -655,14 +464,15 @@ class ExtensionPublicationTests(unittest.TestCase):
         with mock.patch.object(publish, "validate_extension_reports", side_effect=lambda reports, *_: reports[0]), \
                 mock.patch.object(publish, "run", side_effect=run), \
                 mock.patch.object(publish, "manifest", return_value={"digest": digest(70)}), \
-                mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"):
+                mock.patch.object(publish.registry, "local"), mock.patch.object(publish, "verify_image"), \
+                mock.patch("sys.stdout"):
             publish.stage_extension(args)
         return calls, args
 
-    def test_stage_extension_uploads_the_tested_capture_helper(self):
+    def test_stage_extension_keeps_the_tested_capture_helper(self):
         with tempfile.TemporaryDirectory() as temporary:
             calls, args = self.stage_capture(Path(temporary), {"capture-1/result.json": b"{}", "quick.log": b"ok"})
-            self.assertIn(["docker", "tag", digest(50), publish.REGISTRY + ":ci-123-1-extension-capture-v1-linux-amd64"],
+            self.assertIn(["docker", "tag", digest(50), "localhost:5000/ceph-testcontainers-capture:amd64"],
                           calls)
             saved = json.loads(args.output.read_text())
             self.assertEqual((saved["status"], saved["extension"], saved["image"]["digest"]),
@@ -698,9 +508,9 @@ class ExtensionPublicationTests(unittest.TestCase):
     def test_published_reference_needs_the_extensions_digests_for_both_platforms(self):
         images = {"netem": {"amd64": digest(1), "arm64": digest(2)}, "capture": {"amd64": digest(3), "arm64": digest(4)}}
         self.assertEqual(publish.published_reference("capture", "arm64", json.dumps(images)),
-                         publish.REGISTRY + "@" + digest(4))
+                         "ghcr.io/jsyoo5b/ceph-testcontainers-capture@" + digest(4))
         self.assertEqual(publish.published_reference("netem", "amd64", json.dumps({"netem": images["netem"]})),
-                         publish.REGISTRY + "@" + digest(1))
+                         "ghcr.io/jsyoo5b/ceph-testcontainers-netem@" + digest(1))
         bad = [("capture", {"netem": images["netem"]}),
                ("capture", {"capture": {"amd64": digest(3)}}),
                ("capture", {"capture": {"amd64": digest(3), "arm64": "latest"}}),
@@ -761,12 +571,7 @@ print(json.dumps({"admitted": admitted, "accepted": accepted,
 sys.path.insert(0, sys.argv[1])
 from types import SimpleNamespace
 from ci import publish
-indexes = {publish.releases.published_role(r, v, k): arches
-           for r in publish.releases.published()
-           for v, arches in publish.releases.published_architectures(r).items()
-           for k in publish.releases.published_roles(r, v)}
-publish.raw_manifest = lambda reference: {"config": {}} if reference not in indexes else {"manifests": [
-    {"platform": {"os": "linux", "architecture": a}, "digest": "sha256:" + "1" * 64} for a in indexes[reference]]}
+publish.check_tags = lambda tags: None
 publish.health(SimpleNamespace(releases=publish.releases.published()))
 print("check.extension_check" in sys.modules)
 """
@@ -806,8 +611,7 @@ class InsmoderPublicationTests(unittest.TestCase):
         for value in bad:
             with self.subTest(value=value), self.assertRaises(publish.PublishError):
                 publish.validate_extension_reports([value], "insmoder", "arm64")
-        self.assertEqual(publish.extension_tag("insmoder", "arm64"),
-                         publish.REGISTRY + ":extension-insmoder-v1-linux-arm64")
+        self.assertEqual(publish.extension_tag("insmoder"), "ghcr.io/jsyoo5b/ceph-testcontainers-insmoder:v1")
 
 
 if __name__ == "__main__":

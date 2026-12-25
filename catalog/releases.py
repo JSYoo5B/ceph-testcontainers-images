@@ -35,7 +35,8 @@ BASE_CATALOGUE = Path(__file__).with_name("bases.json")
 # Tags published before a tag named its base OS version, with the bases that
 # they were built on. They receive no new release.
 FORMER_VARIANTS = {"debian": ("debian-12",), "ubuntu": ("ubuntu-24.04", "ubuntu-22.04")}
-REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-images"
+# Every role and helper has its own repository, with the same tags on each registry.
+NAMESPACES = ("ghcr.io/jsyoo5b", "docker.io/jsyoo5b")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
 
@@ -229,9 +230,14 @@ def tag_name(variant):
     return variant.replace("-", "")
 
 
-def role_tag(name, variant, role, architecture=None):
-    """The tag of a release role index, or with an architecture of its platform image."""
-    return REGISTRY + ":" + tag_name(variant) + "-" + name + "-" + role + ("-linux-" + architecture if architecture else "")
+def repository(name, namespace=NAMESPACES[0]):
+    """The repository of a role or a helper."""
+    return namespace + "/ceph-testcontainers-" + name
+
+
+def role_tag(name, variant, role):
+    """The tag of a release role index, on GHCR."""
+    return repository(role) + ":" + tag_name(variant) + "-" + name
 
 
 def published_role(name, variant, role):

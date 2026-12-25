@@ -73,7 +73,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(releases.published_architectures(name),
                                  dict.fromkeys(("official", "ubuntu-22.04", "ubuntu"), releases.ARCHITECTURES))
                 self.assertEqual(releases.published_role(name, "ubuntu-22.04", "all"),
-                                 releases.REGISTRY + ":ubuntu22.04-18.2.0-all")
+                                 "ghcr.io/jsyoo5b/ceph-testcontainers-all:ubuntu22.04-18.2.0")
                 with self.assertRaises(KeyError):
                     releases.published_role(name, "debian", "all")
             for variant in ("debian", "debian-12", "ubuntu-24.04", "ubuntu-26.04"):
@@ -119,12 +119,12 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(value=bad), self.assertRaises(ValueError):
                 releases.single(bad)
         with tempfile.TemporaryDirectory() as temporary:
-            output = Path(temporary) / "promotion.json"
-            # Staging and promotion name one release; neither has a default.
+            output = Path(temporary) / "candidate.json"
+            # Staging names one release, without a default.
             for argv in (["--release", "all"], ["--release", "19.2.7,20.2.5"], []):
-                with self.subTest(promote=argv):
-                    result = subprocess.run([sys.executable, "-m", "ci.publish", "promote", *argv,
-                                             "--candidates", str(Path(temporary) / "absent"), "--revision", "a",
+                with self.subTest(stage=argv):
+                    result = subprocess.run([sys.executable, "-m", "ci.publish", "stage", *argv,
+                                             "--variant", "official", "--architecture", "amd64", "--reports", str(Path(temporary) / "absent"), "--revision", "a",
                                              "--run-id", "1-1", "--output", str(output)],
                                             capture_output=True, text=True, cwd=ROOT)
                     self.assertEqual(result.returncode, 2)
@@ -143,7 +143,7 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             releases.published_role("19.2.0", "official", "essential")
         self.assertEqual(releases.published_role(releases.DEFAULT, "ubuntu", "rgw"),
-                         releases.REGISTRY + ":ubuntu-" + releases.DEFAULT + "-rgw")
+                         "ghcr.io/jsyoo5b/ceph-testcontainers-rgw:ubuntu-" + releases.DEFAULT)
 
     def test_published_roles_name_the_tag_of_each_published_role(self):
         entry = copy.deepcopy(releases.release(releases.DEFAULT))
@@ -155,7 +155,7 @@ class ReleaseTests(unittest.TestCase):
                 releases.published_role(releases.DEFAULT, "official", "mgr-modules")
             entry["published"]["official"].append("mgr-modules")
             self.assertEqual(releases.published_role(releases.DEFAULT, "official", "mgr-modules"),
-                             releases.REGISTRY + ":official-" + releases.DEFAULT + "-mgr-modules")
+                             "ghcr.io/jsyoo5b/ceph-testcontainers-mgr-modules:official-" + releases.DEFAULT)
 
     def test_no_tracked_file_records_published_image_digests(self):
         root = Path(releases.__file__).resolve().parents[1]
@@ -164,7 +164,8 @@ class ReleaseTests(unittest.TestCase):
             for variant, roles in entry.get("published", {}).items():
                 with self.subTest(release=name, variant=variant):
                     self.assertTrue(all(isinstance(role, str) and not role.startswith("sha256:") for role in roles))
-        self.assertEqual(releases.published_role(releases.DEFAULT, "official", "essential"), releases.REGISTRY + ":official-" + releases.DEFAULT + "-essential")
+        self.assertEqual(releases.published_role(releases.DEFAULT, "official", "essential"),
+                         "ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-" + releases.DEFAULT)
 
     def test_catalogue_rejects_unpinned_mixed_or_silently_missing_inputs(self):
         baseline = {"schema": 1, "releases": {name: copy.deepcopy(releases.release(name))

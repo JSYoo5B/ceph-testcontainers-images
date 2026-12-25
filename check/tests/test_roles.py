@@ -60,10 +60,9 @@ class RoleSelectionTests(unittest.TestCase):
         self.assertEqual(publish.active_roles('debian-12'),contract.ROLES+('all',))
         self.assertEqual(publish.active_roles('ubuntu-24.04'),contract.ROLES+('all',))
         self.assertEqual(publish.active_roles('official'),contract.ROLES+('all','mgr-modules'))
-        self.assertEqual(publish.release_tag('20.2.4','official','mgr-modules'),
-                         publish.REGISTRY+':official-20.2.4-mgr-modules')
-        self.assertEqual(publish.release_tag('20.2.6','ubuntu-24.04','rgw'),publish.REGISTRY+':ubuntu24.04-20.2.6-rgw')
-        self.assertEqual(publish.release_tag('19.2.5','official','all'),publish.REGISTRY+':official-19.2.5-all')
+        for release,variant,role,tag in (('20.2.4','official','mgr-modules','mgr-modules:official-20.2.4'),
+                                         ('20.2.6','ubuntu-24.04','rgw','rgw:ubuntu24.04-20.2.6')):
+            self.assertEqual(publish.releases.role_tag(release,variant,role),'ghcr.io/jsyoo5b/ceph-testcontainers-'+tag)
 
 class VersionDiagnosticsTests(unittest.TestCase):
     def test_python_diagnostics_do_not_corrupt_version_records(self):

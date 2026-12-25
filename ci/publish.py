@@ -1,9 +1,19 @@
-"""Publish exact checked identities.
+"""Publish exactly the images that passed their check.
 
 A role publication is one base (variant) of one release, gated by the image
 requirement (quick) check of each of its platforms. A helper publication is
 one helper, gated by its requirement check and its complete functional test,
-which several jobs report."""
+which several jobs report.
+
+  <variant>-<release> of a role  ->  ceph-testcontainers-<role>:<variant>-<release>
+  a helper                       ->  ceph-testcontainers-<helper>:v<contract>
+
+stage puts the checked images of one platform into a registry of its own on
+the runner, whose files are the job's artifact, so that no image under test is
+ever uploaded. publish serves those files again, puts the platforms of each
+image in one index and copies that index by digest to GHCR and Docker Hub.
+Nothing is built again, also when a failed upload is repeated.
+"""
 import argparse
 import copy
 from concurrent.futures import ThreadPoolExecutor
@@ -12,16 +22,37 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import subprocess
+import shutil
 import sys
 
 from check import role_check
 from catalog import releases
+from ci import registry
+from ci.registry import DIGEST, PublishError, manifest, raw_manifest, require, run
 
-REGISTRY = releases.REGISTRY
 VARIANTS = releases.VARIANTS
 ARCHITECTURES = releases.ARCHITECTURES
 CONTRACT = "roles"
+PROJECT_URL = "https://github.com/JSYoo5B/ceph-testcontainers-images"
+# The page description of each repository, at most the 100 characters that
+# Docker Hub accepts. GHCR takes it from the annotations of a published index.
+DESCRIPTIONS = {
+    "essential": "Ceph MON, MGR and OSD for integration tests, extracted from a full Ceph image",
+    "client": "Ceph command-line clients and Python bindings for integration tests",
+    "cephfs": "Ceph MDS, cephfs-mirror and CephFS recovery tools for integration tests",
+    "rbd-aux": "Ceph rbd-mirror and the RBD immutable object cache for integration tests",
+    "rgw": "Ceph RADOS Gateway and radosgw-admin for integration tests",
+    "all": "All baseline Ceph roles in one image for integration tests",
+    "mgr-modules": "Ceph MGR with every MGR module of the official image for integration tests",
+    "netem": "Helper for Ceph integration tests: network delay, loss, rate and packet faults with tc",
+    "capture": "Helper for Ceph integration tests: packet capture with tcpdump",
+    "blockio": "Helper for Ceph integration tests: device-mapper and loop-device tools",
+    "insmoder": "Helper for Ceph integration tests: insertion of kernel modules that you supply",
+    "clock": "Helper for Ceph integration tests: wall-clock offsets with libfaketime",
+}
+# The workflow run that published an index.
+RUN_ANNOTATION = "io.ceph-testcontainers.publication-run"
+
 
 def active_roles(variant):
     """The roles a variant publishes, as the release catalogue defines them."""
@@ -30,25 +61,6 @@ def active_roles(variant):
 MGR_MODULES_LABEL = "io.ceph-testcontainers.mgr-modules"
 MGR_MODULES_CANNOT_RUN_LABEL = "io.ceph-testcontainers.mgr-modules-source-cannot-run"
 
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-
-
-class PublishError(RuntimeError):
-    pass
-
-
-def require(condition, message):
-    if not condition:
-        raise PublishError(message)
-
-
-def run(command):
-    result = subprocess.run(command, capture_output=True, text=True)
-    if result.returncode:
-        raise PublishError("Command failed: " + " ".join(command) + "\n" + result.stderr[-3000:])
-    return result.stdout
-
-
 def save(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
@@ -56,27 +68,9 @@ def save(path, value):
     temporary.replace(path)
 
 
-def manifest(reference):
-    return json.loads(run(["docker", "buildx", "imagetools", "inspect", reference,
-                           "--format", "{{json .Manifest}}"] ))
-
-
-def raw_manifest(reference):
-    return json.loads(run(["docker", "buildx", "imagetools", "inspect", "--raw", reference]))
-
-
-def release_tag(release, variant, role, architecture=None):
-    return releases.role_tag(release, variant, role, architecture)
-
-
-def previous_manifest(tag):
-    """The manifest a release tag points to, or None before its first publication."""
-    try:
-        return manifest(tag)
-    except PublishError as error:
-        if "not found" in str(error) or "manifest unknown" in str(error):
-            return None
-        raise
+def staged(name):
+    """The repository of a role or helper in the registry on the runner."""
+    return releases.repository(name, registry.LOCAL)
 
 
 def validate_report(report, architecture, release):
@@ -115,33 +109,33 @@ def validate_reports(reports, architecture, release, variant):
 
 
 def verify_image(entry):
-    reference = REGISTRY + "@" + entry["digest"]
+    reference = staged(entry.get("extension") or entry["role"]) + "@" + entry["digest"]
     metadata = raw_manifest(reference)
     require(metadata.get("config", {}).get("digest") == entry["config_digest"],
-            "Uploaded config differs from the tested image: " + reference)
+            "Staged config differs from the tested image: " + reference)
     config = json.loads(run(["docker", "buildx", "imagetools", "inspect", reference,
                              "--format", "{{json .Image}}"] ))
     require(config.get("os") == "linux" and config.get("architecture") == entry["architecture"],
-            "Uploaded image platform differs from the tested image")
+            "Staged image platform differs from the tested image")
     require(config.get("rootfs", {}).get("diff_ids") == entry["rootfs_diff_ids"],
-            "Uploaded layers differ from the tested image")
+            "Staged layers differ from the tested image")
     label, value = (("io.ceph-testcontainers.extension", entry["extension"]) if "extension" in entry
                     else ("io.ceph-testcontainers.role", entry["role"]))
     require(config.get("config", {}).get("Labels", {}).get(label) == value,
-            "Uploaded image has the wrong role or extension")
+            "Staged image has the wrong role or extension")
 
 
 def run_identity(value):
-    """The workflow run and positive attempt that staged or promotes images."""
+    """The workflow run and positive attempt that staged or publishes images."""
     require(isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*", value) is not None,
             "Run identity must include a positive run and attempt")
     run, attempt = value.split("-")
     return run, int(attempt)
 
 
-def candidate_run_matches(candidate, promotion):
+def candidate_run_matches(candidate, publication):
     """Failed-job retries retain successful candidates from earlier attempts."""
-    run, attempt = run_identity(promotion)
+    run, attempt = run_identity(publication)
     staged_run, staged_attempt = run_identity(candidate)
     return staged_run == run and staged_attempt <= attempt
 
@@ -155,7 +149,7 @@ def stage(args):
     require(re.fullmatch(r"[0-9a-f]{40}", args.revision) is not None, "Revision must be a full commit SHA")
     run_identity(args.run_id)
     prepared = {}
-    # Check every immutable local identity before uploading the first image.
+    # Check every immutable local identity before storing the first image.
     for role, checked in sorted(images.items()):
         local = json.loads(run(["docker", "image", "inspect", checked["image_id"]]))[0]
         require(local["Id"] == checked["image_id"] and local["Os"] + "/" + local["Architecture"] == checked["platform"],
@@ -180,22 +174,30 @@ def stage(args):
                           "image_id": checked["image_id"], "config_digest": config_digest,
                           "rootfs_diff_ids": local["RootFS"]["Layers"]}
     result = {"schema": 1, "release": args.release, "variant": args.variant, "architecture": args.architecture,
-              "revision": args.revision, "run_id": args.run_id, "status": "uploading",
+              "revision": args.revision, "run_id": args.run_id, "status": "staging",
               "gate": "quick", "contract": CONTRACT,
               "reports": {name: hashlib.sha256(part).hexdigest() for name, part in parts.items()}, "images": {}}
     save(args.output, result)
-    for role, entry in prepared.items():
-        tag = REGISTRY + ":ci-" + args.run_id + "-" + args.variant + "-" + args.release + "-" + role + "-linux-" + args.architecture
-        run(["docker", "tag", entry["image_id"], tag])
-        (args.output.parent / ("push-" + role + ".log")).write_text(run(["docker", "push", tag]))
-        entry.update(digest=manifest(tag)["digest"], candidate_tag=tag)
-        require(DIGEST.fullmatch(entry["digest"]) is not None, "Invalid uploaded manifest digest")
-        verify_image(entry)
-        result["images"][role] = entry
-        save(args.output, result)
-        print("Uploaded tested image: " + tag + "@" + entry["digest"], flush=True)
+    with registry.local(args.output.parent / "registry"):
+        for role, entry in prepared.items():
+            (args.output.parent / ("push-" + role + ".log")).write_text(stage_image(role, entry))
+            result["images"][role] = entry
+            save(args.output, result)
     result["status"] = "passed"
     save(args.output, result)
+
+
+def stage_image(name, entry):
+    """Store a checked image in the registry on the runner, which gives it the
+    manifest digest that is published."""
+    tag = staged(name) + ":" + entry["architecture"]
+    run(["docker", "tag", entry["image_id"], tag])
+    log = run(["docker", "push", tag])
+    entry["digest"] = manifest(tag)["digest"]
+    require(DIGEST.fullmatch(entry["digest"]) is not None, "Invalid manifest digest")
+    verify_image(entry)
+    print("Staged tested image: " + name + " " + entry["architecture"] + "@" + entry["digest"], flush=True)
+    return log
 
 
 def collect_candidates(directory, revision, run_id, release, variant):
@@ -224,76 +226,16 @@ def collect_candidates(directory, revision, run_id, release, variant):
     return result
 
 
-def promote_platform(tag, entry, result, path):
-    """Point a platform tag at a verified, tested image by its digest, never
-    at an index; confirm that the tag now names that digest, record the step
-    and checkpoint the report before the next registry change."""
-    run(["docker", "buildx", "imagetools", "create", "--prefer-index=false", "--tag", tag,
-         REGISTRY + "@" + entry["digest"]])
-    require(manifest(tag)["digest"] == entry["digest"], "Platform tag differs from tested candidate")
-    result["platforms"][tag] = entry
-    save(path, result)
-    return entry["digest"]
-
-
-def promote_index(tag, expected, result, path):
-    """Create an index tag from exact platform digests, {(os, architecture):
-    digest}; its children must be exactly those, one per platform. Record the
-    index and checkpoint the report before the next registry change."""
-    run(["docker", "buildx", "imagetools", "create", "--tag", tag] +
-        [REGISTRY + "@" + digest for digest in expected.values()])
-    raw = raw_manifest(tag)
-    observed = {(m["platform"]["os"], m["platform"]["architecture"]): m["digest"] for m in raw.get("manifests", [])}
-    require(len(raw.get("manifests", [])) == len(expected) and observed == expected,
-            "Index differs from tested platforms")
-    result["indexes"][tag] = manifest(tag)
-    save(path, result)
-
-
-def promoted(args, result, digests):
-    """Save the passed receipt only after every platform and index step."""
-    result.update(status="passed", images=digests, finished_at=datetime.now(timezone.utc).isoformat())
-    save(args.output, result)
-
-
-def promote(args):
-    variant = args.variant
-    candidates = collect_candidates(args.candidates, args.revision, args.run_id, args.release, variant)
-    entries = [entry for candidate in candidates.values() for entry in candidate["images"].values()]
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        list(pool.map(verify_image, entries))
-    architectures = [a for a in ARCHITECTURES if (variant, a) in candidates]
-    tags = [release_tag(args.release, variant, r, a) for r in active_roles(variant) for a in (*architectures, None)]
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        previous = dict(zip(tags, pool.map(previous_manifest, tags)))
-    result = {"status": "promoting", "release": args.release, "variant": variant, "revision": args.revision,
-              "run_id": args.run_id, "previous": previous,
-              "candidate_runs": {a: candidates[(variant, a)]["run_id"] for a in architectures},
-              "platforms": {}, "indexes": {}}
-    save(args.output, result)
-    digests = {a: {} for a in architectures}
-    for (_, architecture), candidate in candidates.items():
-        for role, entry in candidate["images"].items():
-            tag = release_tag(args.release, variant, role, architecture)
-            digests[architecture][role] = promote_platform(tag, entry, result, args.output)
-    for role in active_roles(variant):
-        tag = release_tag(args.release, variant, role)
-        promote_index(tag, {("linux", a): digests[a][role] for a in architectures}, result, args.output)
-        print("Promoted tested platforms: " + tag, flush=True)
-    promoted(args, result, digests)
-
-
 def extensions():
     """The extension checker, imported only for extension commands, so that a
-    defect in it cannot stop the publication of release images."""
+    defect in it cannot stop the publication of role images."""
     from check import extension_check
     return extension_check
 
 
-def extension_tag(extension, architecture=None):
-    """The tag of an extension helper; the contract version is part of it."""
-    return REGISTRY + ":extension-" + extension + "-v" + extensions().EXTENSIONS[extension]["contract"] + (
-        "-linux-" + architecture if architecture else "")
+def extension_tag(extension):
+    """The tag of an extension helper, on GHCR; the contract version is the tag."""
+    return releases.repository(extension) + ":v" + extensions().EXTENSIONS[extension]["contract"]
 
 
 def extension_targets(extension):
@@ -501,7 +443,7 @@ def raw_captures(directory):
 
 def published_reference(extension, architecture, images):
     """The digest reference of one published helper platform, from a digest
-    map (extension -> architecture -> sha256 digest) as promotion writes it."""
+    map (extension -> architecture -> sha256 digest) as publish writes it."""
     images = json.loads(images)
     names = extensions().EXTENSIONS
     require(isinstance(images, dict) and extension in names and extension in images,
@@ -512,7 +454,7 @@ def published_reference(extension, architecture, images):
                 "Provide both architectures for " + name)
         require(all(isinstance(digest, str) and DIGEST.fullmatch(digest) for digest in platforms.values()),
                 "Image references must be immutable sha256 digests")
-    return REGISTRY + "@" + images[extension][architecture]
+    return releases.repository(extension) + "@" + images[extension][architecture]
 
 
 def check_artifacts(args):
@@ -542,7 +484,7 @@ def stage_extension(args):
              "config_digest": config_digest, "rootfs_diff_ids": local["RootFS"]["Layers"]}
     result = {"schema": 1, "extension": args.extension, "contract": report["contract"],
               "architecture": args.architecture, "revision": args.revision, "run_id": args.run_id,
-              "status": "uploading", "targets": sorted(report["targets"]), "reports": {
+              "status": "staging", "targets": sorted(report["targets"]), "reports": {
                   name: {"sha256": hashlib.sha256(part).hexdigest(), "environment": json.loads(part).get("environment")}
                   for name, part in parts.items()}}
     if args.extension == "netem":
@@ -551,19 +493,14 @@ def stage_extension(args):
         result["versions"] = checked.get("versions")
     result["gate"] = extensions().EXTENSIONS[args.extension]["gate"]
     save(args.output, result)
-    tag = REGISTRY + ":ci-" + args.run_id + "-" + extension_tag(args.extension, args.architecture).split(":", 1)[1]
-    run(["docker", "tag", entry["image_id"], tag])
-    (args.output.parent / "push-extension.log").write_text(run(["docker", "push", tag]))
-    entry.update(digest=manifest(tag)["digest"], candidate_tag=tag)
-    require(DIGEST.fullmatch(entry["digest"]) is not None, "Invalid uploaded manifest digest")
-    verify_image(entry)
+    with registry.local(args.output.parent / "registry"):
+        (args.output.parent / "push-extension.log").write_text(stage_image(args.extension, entry))
     result.update(image=entry, status="passed")
     save(args.output, result)
-    print("Uploaded tested helper: " + tag + "@" + entry["digest"], flush=True)
 
 
 def collect_extension_candidates(directory, revision, run_id, extension):
-    """The candidates of one extension: one per architecture, each uploaded by
+    """The candidates of one extension: one per architecture, each staged by
     the job whose own functional check passed on that architecture."""
     result = {}
     for path in sorted(directory.rglob("extension-candidate.json")):
@@ -584,30 +521,138 @@ def collect_extension_candidates(directory, revision, run_id, extension):
     return result
 
 
-def promote_extension(args):
-    require(args.extension in extensions().EXTENSIONS, "Unknown extension " + repr(args.extension))
-    candidates = collect_extension_candidates(args.candidates, args.revision, args.run_id, args.extension)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(verify_image, [candidate["image"] for candidate in candidates.values()]))
-    names = (args.extension,)
-    tags = [extension_tag(e, a) for e in names for a in (*ARCHITECTURES, None)]
-    result = {"status": "promoting", "extension": args.extension, "revision": args.revision, "run_id": args.run_id,
-              "previous": {tag: previous_manifest(tag) for tag in tags},
-              "candidate_runs": {a: candidates[(args.extension, a)]["run_id"] for a in ARCHITECTURES},
-              "platforms": {}, "indexes": {}}
+def admit(subject):
+    """One subject of a publication: (variant, release) for exactly one base of
+    one catalogued release, or (helper, None) for one helper."""
+    variant, separator, release = subject.rpartition("-")
+    if separator and variant in VARIANTS:
+        try:
+            releases.single(release)
+        except ValueError as error:
+            raise PublishError(str(error))
+        require(variant in available_architectures(release), "The catalogue has no " + variant + " inputs for " + release)
+        return variant, release
+    require(subject in extensions().EXTENSIONS, "Neither <base>-<release> nor a helper: " + repr(subject))
+    return subject, None
+
+
+def destinations(tag):
+    """A GHCR tag and the same tag on every other registry."""
+    return [namespace + tag[len(releases.NAMESPACES[0]):] for namespace in releases.NAMESPACES]
+
+
+def published_by_newer_run(tag, run_id):
+    """Whether a later workflow run published the index that a tag names."""
+    published = (raw_manifest(tag).get("annotations") or {}).get(RUN_ANNOTATION, "0")
+    return int(published) > int(run_id)
+
+
+def look_up(destination, digest, run_id, call):
+    """The record of a destination before its upload: the index it names now."""
+    record = {"digest": digest, "upload": "not_run", "readback": "not_run", "public": "not_run", "status": "pending"}
+    status, previous, _ = call(registry.anonymous, destination)
+    record["previous"] = previous if status == 200 else None
+    record["superseded"] = bool(record["previous"] not in (None, digest)
+                                and call(registry.registry_command, published_by_newer_run, destination, run_id))
+    return record
+
+
+def upload(record, source, destination, children, call):
+    """Copy one index and its platform images by digest, unless the
+    destination already names it, and verify what the registry serves."""
+    if record["previous"] == record["digest"]:
+        record["upload"] = "present"
+    else:
+        record["upload"] = "failed"
+        call(registry.registry_command, run, ["docker", "buildx", "imagetools", "create", "--tag", destination,
+                                              source + "@" + record["digest"]])
+        record["upload"] = "passed"
+    record["readback"] = "failed"
+    index = call(registry.registry_command, manifest, destination)
+    require(index.get("digest") == record["digest"], destination + " reads back as " + str(index.get("digest")))
+    record["readback"] = "passed"
+    record["public"] = "failed"
+    registry.require_public(destination, record["digest"], children, call)
+    record.update(public="passed", status="passed")
+
+
+def attempt(destination, pacer, action):
+    """Run one step of a destination. A failure is returned and never stops
+    another destination."""
+    name = destination.split("/", 1)[0]
+    try:
+        return action(lambda function, *args: pacer.call(name, lambda: function(*args))), None
+    except registry.Exhausted as error:
+        return None, {"status": "throttled", "error": str(error).strip()[-2000:]}
+    except PublishError as error:
+        return None, {"status": "failed", "error": str(error).strip()[-2000:]}
+
+
+def publish(args):
+    """Publish the staged images of one subject on every registry."""
+    name, release = admit(args.subject)
+    if release:
+        filename, images = "candidate.json", "images"
+        candidates = collect_candidates(args.candidates, args.revision, args.run_id, release, name)
+        tags = {role: releases.role_tag(release, name, role) for role in active_roles(name)}
+    else:
+        filename, images = "extension-candidate.json", "image"
+        candidates = collect_extension_candidates(args.candidates, args.revision, args.run_id, name)
+        tags = {name: extension_tag(name)}
+    platforms = {architecture: candidate[images] if release else {name: candidate[images]}
+                 for (_, architecture), candidate in sorted(candidates.items())}
+    digests = {image: {architecture: entries[image]["digest"] for architecture, entries in platforms.items()}
+               for image in tags}
+    result = {"status": "publishing", "subject": args.subject, "revision": args.revision, "run_id": args.run_id,
+              "candidate_runs": {architecture: candidate["run_id"] for (_, architecture), candidate in candidates.items()},
+              "images": digests, "destinations": {}}
     save(args.output, result)
-    digests = {extension: {} for extension in names}
-    for (extension, architecture), candidate in sorted(candidates.items()):
-        tag = extension_tag(extension, architecture)
-        digests[extension][architecture] = promote_platform(tag, candidate["image"], result, args.output)
-    for extension in names:
-        tag = extension_tag(extension)
-        promote_index(tag, {("linux", a): digests[extension][a] for a in ARCHITECTURES}, result, args.output)
-        print("Promoted tested helper platforms: " + tag, flush=True)
-    promoted(args, result, digests)
+    storage = args.output.parent / "registry"
+    for path in sorted(args.candidates.rglob(filename)):
+        shutil.copytree(path.parent / "registry", storage, dirs_exist_ok=True)
+    with registry.local(storage):
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(verify_image, [entry for entries in platforms.values() for entry in entries.values()]))
+        publish_indexes(args, tags, digests, result)
     if args.github_output:
         with args.github_output.open("a") as output:
             output.write("images=" + json.dumps(digests, separators=(",", ":")) + "\n")
+
+
+def publish_indexes(args, tags, digests, result):
+    run_id, _ = run_identity(args.run_id)
+    pacer = registry.Pacer()
+    records = result["destinations"]
+    sources = {}
+    for image, tag in tags.items():
+        digest = registry.put_index(staged(image), digests[image], {
+            "org.opencontainers.image.source": PROJECT_URL,
+            "org.opencontainers.image.description": DESCRIPTIONS[image], RUN_ANNOTATION: run_id})
+        for destination in destinations(tag):
+            sources[destination] = image
+            record, error = attempt(destination, pacer, lambda call: look_up(destination, digest, run_id, call))
+            records[destination] = record or {"digest": digest, **error}
+    save(args.output, result)
+    # A repeated upload of an older run never replaces a newer publication.
+    superseded = [destination for destination, record in records.items() if record.get("superseded")]
+    require(not superseded, "A newer run has published " + ", ".join(superseded) + "; start a new publication instead")
+    for destination, record in records.items():
+        if record["status"] != "pending":
+            continue
+        image = sources[destination]
+        _, error = attempt(destination, pacer, lambda call: upload(
+            record, staged(image), destination, {("linux", a): d for a, d in digests[image].items()}, call))
+        record.update(error or {})
+        save(args.output, result)
+        print(record["status"].capitalize() + ": " + destination + "@" + record["digest"], flush=True)
+    failed = {destination: record["error"] for destination, record in records.items() if record["status"] != "passed"}
+    result.update(status="incomplete" if failed else "passed", throttling=pacer.summary(),
+                  finished_at=datetime.now(timezone.utc).isoformat())
+    save(args.output, result)
+    for destination, error in failed.items():
+        print(destination + ": " + error, file=sys.stderr)
+    require(not failed, "%d of %d tags were not published; re-run this job to upload them again"
+            % (len(failed), len(records)))
 
 
 def available_architectures(release):
@@ -616,62 +661,17 @@ def available_architectures(release):
             for variant in VARIANTS if releases.architectures(release, variant)}
 
 
-def promotion_identities(receipt):
-    """The index tags of a passed release promotion receipt and, for each, its
-    tested platform digests {(os, architecture): digest}, as the catalogue
-    defines the available cohorts and roles of its release and base."""
-    require(receipt.get('status') == 'passed', 'Promotion must have completed')
-    release, variant = receipt.get('release'), receipt.get('variant')
-    require(release in releases.RELEASES, 'Promotion names an uncatalogued release')
-    architectures = available_architectures(release).get(variant)
-    require(architectures, 'Promotion names a base that the release does not have')
-    roles = active_roles(variant)
-    require(set(receipt.get('indexes', {})) == {release_tag(release, variant, r) for r in roles},
-            'Promotion indexes differ from the catalogued cohorts')
-    images = receipt.get('images', {})
-    require(isinstance(images, dict) and set(images) == set(architectures),
-            'Promotion images differ from the catalogued cohorts')
-    require(all(isinstance(value, dict) and set(value) == set(roles)
-                and all(isinstance(d, str) and DIGEST.fullmatch(d) for d in value.values())
-                for value in images.values()), 'Promotion image digests are incomplete')
-    return {release_tag(release, variant, r): {('linux', a): images[a][r] for a in architectures} for r in roles}
-
-
-def extension_promotion_identities(receipt):
-    """The same for a passed extension promotion receipt: its one helper index
-    tag and the digests of both platforms."""
-    require(receipt.get('status') == 'passed', 'Promotion must have completed')
-    extension = receipt.get('extension')
-    require(extension in extensions().EXTENSIONS, 'Promotion names an unpublished extension')
-    tag = extension_tag(extension)
-    require(set(receipt.get('indexes', {})) == {tag}, 'Promotion indexes differ from the helper contract')
-    images = receipt.get('images', {})
-    require(isinstance(images, dict) and set(images) == {extension} and isinstance(images[extension], dict)
-            and set(images[extension]) == set(ARCHITECTURES)
-            and all(isinstance(d, str) and DIGEST.fullmatch(d) for d in images[extension].values()),
-            'Promotion image digests are incomplete')
-    return {tag: {('linux', a): images[extension][a] for a in ARCHITECTURES}}
-
-
 def health(args):
-    """Check the native platforms of the selected published role indexes."""
-    promotion = getattr(args, 'promotion', None)
-    if promotion:
-        identities = promotion_identities(json.loads(promotion.read_text()))
-        tags = {tag: [a for _, a in platforms] for tag, platforms in identities.items()}
-        check_tags(list(tags), tags, identities)
-    else:
-        # The published role tags of the selected releases; an optional role
-        # is checked once a publication of its release has added it.
-        tags = {releases.published_role(release, v, r): list(architectures)
+    """Check the published role tags of the selected releases; an optional role
+    is checked once a publication of its release has added it."""
+    check_tags({releases.published_role(release, v, r): architectures
                 for release in args.releases for v, architectures in releases.published_architectures(release).items()
-                for r in releases.published_roles(release, v)}
-        check_tags(list(tags), tags)
+                for r in releases.published_roles(release, v)})
 
 
 def extension_health(args):
     """The same for every extension helper tag."""
-    check_tags([extension_tag(extension) for extension in extensions().EXTENSIONS])
+    check_tags({extension_tag(extension): ARCHITECTURES for extension in extensions().EXTENSIONS})
 
 
 def health_children(index, architectures):
@@ -697,66 +697,63 @@ def health_children(index, architectures):
     return children
 
 
-def check_tags(tags, architectures_by_tag=None, identities_by_tag=None):
+def check_tags(architectures_by_tag):
+    """Every tag is public, lists exactly its platforms, whose images are
+    present, and names the same index on every registry."""
     problems = []
-    present = 0
-    for tag in tags:
-        architectures = (architectures_by_tag or {}).get(tag, ARCHITECTURES)
+    checked = 0
+    pacer = registry.Pacer()
+
+    def paced(destination):
+        return lambda function, *args: pacer.call(destination.split("/", 1)[0], lambda: function(*args))
+    for tag, architectures in architectures_by_tag.items():
         try:
-            platforms = health_children(raw_manifest(tag), architectures)
+            status, digest, body = paced(tag)(registry.anonymous, tag, "GET")
+            require(status == 200, "not publicly readable (HTTP %d)" % status)
+            require(isinstance(digest, str) and DIGEST.fullmatch(digest), "missing or invalid index digest")
+            children = health_children(json.loads(body), architectures)
         except (PublishError, ValueError) as error:
             problems.append(tag + ": " + str(error).splitlines()[0])
             continue
-        if identities_by_tag is not None and platforms != identities_by_tag[tag]:
-            problems.append(tag + ": published platform digests differ from the checked promotion")
-            continue
-        for (_, architecture), digest in sorted(platforms.items()):
+        for destination in destinations(tag):
+            checked += 1
             try:
-                raw_manifest(REGISTRY + "@" + digest)
-            except (PublishError, ValueError) as error:
-                problems.append(f"{tag}: linux/{architecture} image {digest} is unreadable: {str(error).splitlines()[0]}")
-            else:
-                present += 1
+                registry.require_public(destination, digest, children, paced(destination))
+            except PublishError as error:
+                problems.append(str(error).splitlines()[0])
     for problem in problems:
         print(problem, file=sys.stderr)
-    print("Published platform images: %d present, %d problems" % (present, len(problems)))
-    require(not problems, "Published tags are incomplete")
+    print("Published tags: %d checked, %d problems" % (checked, len(problems)))
+    require(not problems, "Published tags are incomplete, not public or differ between the registries")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    upload = commands.add_parser("stage")
-    upload.add_argument("--reports", type=Path, required=True,
-                        help="Directory of the check-report.json files of every role")
-    upload.add_argument("--architecture", choices=ARCHITECTURES, required=True)
-    promote_parser = commands.add_parser("promote")
-    promote_parser.add_argument("--candidates", type=Path, required=True)
-    for command in (upload, promote_parser):
-        # One explicit release and base per staging or promotion; no default.
-        command.add_argument("--release", type=releases.single, required=True)
-        command.add_argument("--variant", choices=VARIANTS, required=True)
-        command.add_argument("--revision", required=True)
-        command.add_argument("--run-id", required=True)
-        command.add_argument("--output", type=Path, required=True)
-    stage_helper = commands.add_parser("stage-extension", help="Upload an extension helper that passed its gate")
+    stage_parser = commands.add_parser("stage", help="Keep the checked role images of one platform for publish")
+    stage_parser.add_argument("--reports", type=Path, required=True,
+                              help="Directory of the check-report.json files of every role")
+    # One explicit release and base; no default.
+    stage_parser.add_argument("--release", type=releases.single, required=True)
+    stage_parser.add_argument("--variant", choices=VARIANTS, required=True)
+    stage_helper = commands.add_parser("stage-extension", help="Keep a helper that passed its gate for publish")
     stage_helper.add_argument("--reports", type=Path, required=True,
                               help="Directory of the extension-report.json files of every check of the helper")
     stage_helper.add_argument("--extension", required=True)
-    stage_helper.add_argument("--architecture", choices=ARCHITECTURES, required=True)
-    promote_helper = commands.add_parser("promote-extension", help="Promote one extension from both platforms")
-    promote_helper.add_argument("--extension", required=True)
-    promote_helper.add_argument("--candidates", type=Path, required=True)
-    promote_helper.add_argument("--github-output", type=Path)
-    for command in (stage_helper, promote_helper):
+    for command in (stage_parser, stage_helper):
+        command.add_argument("--architecture", choices=ARCHITECTURES, required=True)
+    publish_parser = commands.add_parser("publish", help="Publish the staged images of one subject")
+    publish_parser.add_argument("--subject", required=True, help="exactly one <base>-<release> or one helper")
+    publish_parser.add_argument("--candidates", type=Path, required=True)
+    publish_parser.add_argument("--github-output", type=Path)
+    for command in (stage_parser, stage_helper, publish_parser):
         command.add_argument("--revision", required=True)
         command.add_argument("--run-id", required=True)
         command.add_argument("--output", type=Path, required=True)
-    health_parser = commands.add_parser("health", help="Check that every published platform image still exists")
-    health_parser.add_argument("--promotion", type=Path, help="Check the tags of this completed promotion")
+    health_parser = commands.add_parser("health", help="Check every published role tag on every registry")
     health_parser.add_argument("--release", dest="releases", action="append", choices=tuple(releases.published()))
-    commands.add_parser("extension-health", help="Check that every published helper platform image still exists")
-    reference = commands.add_parser("published-reference", help="Print one platform of a promoted helper by digest")
+    commands.add_parser("extension-health", help="Check every published helper tag on every registry")
+    reference = commands.add_parser("published-reference", help="Print one platform of a published helper by digest")
     reference.add_argument("--extension", required=True)
     reference.add_argument("--architecture", choices=ARCHITECTURES, required=True)
     reference.add_argument("--images", required=True)
@@ -776,8 +773,7 @@ def main():
     if args.command == "check-artifacts":
         check_artifacts(args)
         return
-    {"stage": stage, "promote": promote, "stage-extension": stage_extension,
-     "promote-extension": promote_extension}[args.command](args)
+    {"stage": stage, "stage-extension": stage_extension, "publish": publish}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -1072,9 +1072,7 @@ class CapturePublicationTests(unittest.TestCase):
 
     def test_the_capture_helper_is_published(self):
         from ci import publish
-        self.assertEqual(publish.extension_tag("capture"), publish.REGISTRY + ":extension-capture-v1")
-        self.assertEqual(publish.extension_tag("capture", "arm64"),
-                         publish.REGISTRY + ":extension-capture-v1-linux-arm64")
+        self.assertEqual(publish.extension_tag("capture"), "ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1")
 
     def test_the_checkers_negative_controls_are_the_ones_publication_requires(self):
         result = self.scenario(FakeCaptureEngine(self))
