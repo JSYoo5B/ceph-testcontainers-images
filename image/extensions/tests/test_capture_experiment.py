@@ -308,7 +308,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_the_new_files_stay_within_the_oldest_python_that_ci_uses(self):
-        # CI runs the unit tests on Python 3.9 (.github/workflows/test.yml); the helper has 3.11.
+        # CI runs the unit tests on Python 3.9 (.github/workflows/unit-tests.yml); the helper has 3.11.
         files = [Path(__file__), Path(experiment.__file__), Path(supervisor.__file__)]
         newer = ("stdlib_module_names", "bit_count", "strict=", "slots=True", "kw_only", "TaskGroup", "tomllib")
         for path in files:

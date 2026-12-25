@@ -4,11 +4,12 @@
 The quick check (default) runs the extension's probe in the image without any
 capability or network. The functional check (--functional) also checks this
 Docker engine: the kernel feature with NET_ADMIN in a disposable namespace,
-then a delay that the helper applies, changes and removes inside the network
-namespace of a container from each --target image. Each --selector adds a
-selector profile of the contract: a delay and a loss that only the selected
-peers, families and ports of a target's egress get, and the lifecycle of the
-owned qdisc and filter hierarchy. --rate adds the optional bandwidth profile:
+then, with --delay or without any other profile, a delay that the helper
+applies, changes and removes inside the network namespace of a container from
+each --target image. Each --selector adds a selector profile of the contract:
+a delay and a loss that only the selected peers, families and ports of a
+target's egress get, and the lifecycle of the owned qdisc and filter
+hierarchy. --rate adds the optional bandwidth profile:
 whether the image's tc parses netem's rate and queue limit (without any
 capability), and with --functional whether this engine's kernel keeps them and
 a rate limits only the selected peers of each target's egress.
@@ -117,7 +118,7 @@ EXTENSIONS = {"netem": {"contract": "1", "probe": HERE / "extensions" / "netem" 
 # both architectures.
 PUBLISHED = tuple(name for name, spec in EXTENSIONS.items() if spec["published"])
 # The checks that exist only for the netem helper.
-NETEM_ONLY = ("selector", "rate", "packet_faults")
+NETEM_ONLY = ("delay", "selector", "rate", "packet_faults")
 
 
 def rate_kbit(value):
@@ -138,10 +139,13 @@ def arguments(argv=None):
     parser.add_argument("--platform", choices=("linux/arm64", "linux/amd64"),
                         help="Reject other platforms; otherwise record each local image's platform")
     parser.add_argument("--functional", action="store_true",
-                        help="Also check the kernel feature and a delay inside each target's namespace")
+                        help="Also check the kernel feature and the selected profiles inside each target's namespace")
     parser.add_argument("--target", action="append", default=[], metavar="REF",
                         help="With --functional, a Ceph image whose container namespace the helper joins; for "
                              "clock, a Ceph image that the interposer is loaded in; repeat")
+    parser.add_argument("--delay", action="store_true",
+                        help="With --functional, check the delay scenario in each target; it also runs when no "
+                             "--selector, --rate or --packet-faults is given")
     parser.add_argument("--selector", action="append", default=[], choices=tuple(netem.SELECTORS),
                         help="With --functional, also check a selector profile in each target; repeat")
     parser.add_argument("--rate", action="store_true",
@@ -164,13 +168,13 @@ def arguments(argv=None):
         parser.error("--target requires --functional")
     if args.functional and not args.target:
         parser.error("--functional requires at least one --target")
-    if args.selector and not args.functional:
-        parser.error("--selector requires --functional")
+    if (args.selector or args.delay) and not args.functional:
+        parser.error("--delay and --selector require --functional")
     if args.extension in ("clock-probe", "blockio", "insmoder") and (args.functional or args.target):
         parser.error("--extension " + args.extension + " has only the quick check; --functional and --target belong to "
                      "netem and capture")
     if args.extension != "netem" and any(getattr(args, option) for option in NETEM_ONLY):
-        parser.error("--extension " + args.extension + " has no --selector, --rate or --packet-faults; "
+        parser.error("--extension " + args.extension + " has no --delay, --selector, --rate or --packet-faults; "
                      "they belong to netem")
     if args.image.startswith("-") or any(target.startswith("-") for target in args.target):
         parser.error("image references cannot start with -")

@@ -474,7 +474,8 @@ class RateTests(unittest.TestCase):
         self.assertNotIn("rate", report)
 
     def test_a_missing_parser_is_its_own_outcome_and_the_baseline_still_runs(self):
-        code, report = self.run_main(self.engine(tc_rate=False), "--functional", "--target", "t", "--rate")
+        code, report = self.run_main(self.engine(tc_rate=False), "--functional", "--target", "t", "--delay",
+                                     "--rate")
         self.assertEqual((code, report["failure_kind"]), (1, "image_unsupported"))
         rate = report["rate"]
         self.assertEqual((rate["status"], rate["stage"], rate["failure_kind"]), ("failed", "parser", "image_unsupported"))
