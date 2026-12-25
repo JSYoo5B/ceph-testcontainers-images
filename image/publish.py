@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Publish exact checked identities.
 
-The image requirement (quick) check gates publication. The functional
-scenarios are auxiliary: their outcome is recorded in the candidate and the
-promotion receipt, and never blocks staging or promotion."""
+A role publication is one base (variant) of one release, gated by the image
+requirement (quick) check of each of its platforms. A helper publication is
+one helper, gated by its requirement check and its complete functional test,
+which several jobs report."""
 import argparse
+import copy
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
@@ -102,30 +104,6 @@ def validate_report(report, architecture, release, variant):
             "Check report must come from the current checker and image contract")
 
 
-def functional_outcome(path, images):
-    """The auxiliary functional outcome for a candidate. It is informational:
-    a missing, unreadable, failing or malformed summary is recorded as such and
-    never raises."""
-    if path is None:
-        return {"status": "not_recorded"}
-    try:
-        data = Path(path).read_bytes()
-        summary = json.loads(data)
-        runs = summary.get("runs", {})
-        outcome = {"status": summary.get("status") if summary.get("status") in ("passed", "failed") else "unknown",
-                   "summary_sha256": hashlib.sha256(data).hexdigest(), "runs": runs}
-        checked = {role: image["image_id"] for role, image in images.items()}
-        # Whether the functional topologies ran the images that passed the gate;
-        # None when no run recorded its images.
-        matches = [identity == checked.get("all" if topology == "all" else role)
-                   for run in runs.values() for topology, result in (run.get("topologies") or {}).items()
-                   for role, identity in (result.get("images") or {}).items()]
-        outcome["images_match"] = all(matches) if matches else None
-        return outcome
-    except Exception as error:  # noqa: BLE001 - the outcome must never block publication
-        return {"status": "unreadable", "error": type(error).__name__ + ": " + str(error)}
-
-
 def verify_image(entry):
     reference = REGISTRY + "@" + entry["digest"]
     metadata = raw_manifest(reference)
@@ -194,7 +172,6 @@ def stage(args):
     result = {"schema": 1, "release": args.release, "variant": args.variant, "architecture": args.architecture,
               "revision": args.revision, "run_id": args.run_id, "status": "uploading",
               "report_sha256": hashlib.sha256(report_bytes).hexdigest(), "gate": "quick", "contract": CONTRACT,
-              "functional": functional_outcome(getattr(args, "functional_summary", None), report["images"]),
               "images": {}}
     save(args.output, result)
     for role, entry in prepared.items():
@@ -211,11 +188,12 @@ def stage(args):
     save(args.output, result)
 
 
-def collect_candidates(directory, revision, run_id, release):
-    """One passing candidate for every available cohort of the release; a
-    cohort that the catalogue marks unavailable has none and is not required."""
+def collect_candidates(directory, revision, run_id, release, variant):
+    """One passing candidate for every available architecture of the variant;
+    an architecture that the catalogue marks unavailable is not required."""
     result = {}
-    expected = releases.cohorts(release)
+    expected = {(variant, a) for a in published_architectures(release).get(variant, ())}
+    require(expected, "The catalogue has no " + variant + " inputs for " + release)
     for path in sorted(directory.rglob("candidate.json")):
         candidate = json.loads(path.read_text())
         key = (candidate.get("variant"), candidate.get("architecture"))
@@ -224,7 +202,8 @@ def collect_candidates(directory, revision, run_id, release):
                 and candidate_run_matches(candidate.get("run_id"), run_id),
                 "Candidates must pass in the same workflow run and revision, with no future attempt")
         require(candidate.get("contract") == CONTRACT, "Candidate contract differs")
-        require(candidate.get("release") == release, "Candidates must be built for release " + release)
+        require(candidate.get("release") == release and candidate.get("variant") == variant,
+                "Candidates must be built for " + variant + " " + release)
         require(set(candidate.get("images", {})) == set(active_roles(key[0])), "Incomplete candidate roles")
         for role, entry in candidate["images"].items():
             require(entry.get("role") == role and entry.get("architecture") == key[1], "Candidate role/platform mismatch")
@@ -233,11 +212,6 @@ def collect_candidates(directory, revision, run_id, release):
         result[key] = candidate
     require(set(result) == expected, "Every available catalogued cohort must pass, and no other")
     return result
-
-
-def functional_record(candidate):
-    value = candidate.get("functional")
-    return value if isinstance(value, dict) else {"status": "not_recorded"}
 
 
 def promote_platform(tag, entry, result, path):
@@ -273,38 +247,29 @@ def promoted(args, result, digests):
 
 
 def promote(args):
-    candidates = collect_candidates(args.candidates, args.revision, args.run_id, args.release)
+    variant = args.variant
+    candidates = collect_candidates(args.candidates, args.revision, args.run_id, args.release, variant)
     entries = [entry for candidate in candidates.values() for entry in candidate["images"].values()]
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(verify_image, entries))
-    variants = [v for v in VARIANTS if any(variant == v for variant, _ in candidates)]
-    architectures = {v: [a for a in ARCHITECTURES if (v, a) in candidates] for v in variants}
-    tags = [release_tag(args.release, v, r, a) for v in variants for r in active_roles(v)
-            for a in (*architectures[v], None)]
+    architectures = [a for a in ARCHITECTURES if (variant, a) in candidates]
+    tags = [release_tag(args.release, variant, r, a) for r in active_roles(variant) for a in (*architectures, None)]
     with ThreadPoolExecutor(max_workers=6) as pool:
         previous = dict(zip(tags, pool.map(previous_manifest, tags)))
-    # The auxiliary functional outcome of each cohort, carried forward as recorded.
-    functional = {v: {a: functional_record(candidates[(v, a)]) for a in architectures[v]} for v in variants}
-    for variant in variants:
-        for architecture in architectures[variant]:
-            print("Functional (auxiliary) " + variant + "/" + architecture + ": "
-                  + str(functional[variant][architecture].get("status")), flush=True)
-    result = {"status": "promoting", "release": args.release, "revision": args.revision, "run_id": args.run_id,
-              "previous": previous, "functional": functional,
-              "candidate_runs": {v: {a: candidates[(v, a)]["run_id"] for a in architectures[v]} for v in variants},
+    result = {"status": "promoting", "release": args.release, "variant": variant, "revision": args.revision,
+              "run_id": args.run_id, "previous": previous,
+              "candidate_runs": {a: candidates[(variant, a)]["run_id"] for a in architectures},
               "platforms": {}, "indexes": {}}
     save(args.output, result)
-    digests = {v: {a: {} for a in architectures[v]} for v in variants}
-    for (variant, architecture), candidate in candidates.items():
+    digests = {a: {} for a in architectures}
+    for (_, architecture), candidate in candidates.items():
         for role, entry in candidate["images"].items():
             tag = release_tag(args.release, variant, role, architecture)
-            digests[variant][architecture][role] = promote_platform(tag, entry, result, args.output)
-    for variant in variants:
-        for role in active_roles(variant):
-            tag = release_tag(args.release, variant, role)
-            promote_index(tag, {("linux", a): digests[variant][a][role] for a in architectures[variant]},
-                          result, args.output)
-            print("Promoted tested platforms: " + tag, flush=True)
+            digests[architecture][role] = promote_platform(tag, entry, result, args.output)
+    for role in active_roles(variant):
+        tag = release_tag(args.release, variant, role)
+        promote_index(tag, {("linux", a): digests[a][role] for a in architectures}, result, args.output)
+        print("Promoted tested platforms: " + tag, flush=True)
     promoted(args, result, digests)
 
 
@@ -322,29 +287,28 @@ def extension_tag(extension, architecture=None):
 
 
 def extension_targets(extension):
-    """The targets every published helper must pass. The netem helper: the
-    official image and the published essential role image, by its tag, of
-    every published release. The capture helper: the official image of every
-    published release, which is what its CI job checks. The blockio and
-    insmoder helpers have no target: the quick check is the whole gate. The
-    clock helper loads its interposer in both images of each compatible
-    published release."""
-    if extension in ("blockio", "insmoder"):
+    """The targets every published helper must pass: the images of its
+    functional test in every release that lists it as supported. The blockio
+    and insmoder helpers have no target: the quick check is the whole gate."""
+    if extension not in releases.TARGETED_HELPERS:
         return set()
-    if extension == "capture":
-        return {releases.official(release) for release in releases.published()}
-    selected = releases.clock_releases() if extension == "clock" else releases.published()
-    return {reference for release in selected
-            for reference in (releases.official(release), releases.published_role(release, "official", "essential"))}
+    return {reference for release in releases.helper_releases(extension)
+            for reference in releases.helper_targets(extension, release)}
 
 
-def validate_extension_report(report, extension, architecture):
+def require_scenarios(results, message):
+    for result in results.values():
+        require(result.get("status") == "passed" and result.get("cleanup", {}).get("status") == "passed"
+                and not result["cleanup"].get("leftovers"), message)
+
+
+def validate_extension_check(report, extension, architecture):
+    """One report of the helper: a passing check by the current checker of a
+    helper image that meets the contract on the requested platform."""
     extension_check = extensions()
-    require(extension in extension_check.PUBLISHED, "Unknown or unpublished extension " + repr(extension))
     contract = extension_check.EXTENSIONS[extension]["contract"]
-    gate = extension_check.EXTENSIONS[extension]["gate"]
-    require(report.get("status") == "passed" and report.get("level") == gate,
-            "Publishing the " + extension + " helper requires a passing " + gate + " check")
+    require(report.get("status") == "passed" and report.get("level") in ("quick", "functional"),
+            "Publishing the " + extension + " helper requires only passing checks")
     require(report.get("extension") == extension and report.get("contract") == contract,
             "The report checked a different extension or contract")
     require(report.get("checker_sha256") == extension_check.checker_sha256(),
@@ -358,22 +322,59 @@ def validate_extension_report(report, extension, architecture):
             labels.get("io.ceph-testcontainers.extension.contract") == contract,
             "A published helper must declare its extension and contract")
     require_quick_checks(image, extension)
+    if extension == "netem" and report["level"] == "functional":
+        kernel = report.get("kernel", {})
+        require(kernel.get("status") == "passed" and kernel.get("cleanup", {}).get("status") == "passed",
+                "The kernel check must pass and clean up")
+
+
+def merge_extension_reports(reports):
+    """The reports of one helper image as one: the targets of every part. Of
+    an optional profile only its functional reports count."""
+    merged = {**copy.deepcopy(reports[0]), "level": "quick", "targets": {}, "selectors": {}}
+    merged.pop("rate", None)
+    merged.pop("packet_faults", None)
+    for report in copy.deepcopy(reports):
+        require(report["image"].get("image_id") == merged["image"].get("image_id"),
+                "Every report must check the same helper image")
+        merged["targets"].update(report.get("targets", {}))
+        for profile, results in report.get("selectors", {}).items():
+            merged["selectors"].setdefault(profile, {}).update(results)
+        if report["level"] != "functional":
+            continue
+        merged["level"] = "functional"
+        for name in ("rate", "packet_faults"):
+            if name in report:
+                require(report[name].get("status") == "passed" and report[name].get("scope") == "functional",
+                        "Every " + name + " report must pass functionally")
+                merged.setdefault(name, {"status": "passed", "scope": "functional", "targets": {}})[
+                    "targets"].update(report[name].get("targets", {}))
+    return merged
+
+
+def validate_extension_reports(reports, extension, architecture):
+    """The publication gate of a helper: its reports pass, and together cover
+    its complete check on every release that lists it. Returns them merged."""
+    extension_check = extensions()
+    require(extension in extension_check.PUBLISHED, "Unknown or unpublished extension " + repr(extension))
+    require(reports, "Publishing the " + extension + " helper requires its check reports")
+    for report in reports:
+        validate_extension_check(report, extension, architecture)
+    report = merge_extension_reports(reports)
+    gate = extension_check.EXTENSIONS[extension]["gate"]
+    require(report["level"] == gate, "Publishing the " + extension + " helper requires a passing " + gate + " check")
     targets = report.get("targets", {})
     require(extension_targets(extension) <= set(targets),
             "Every release target of the " + extension + " helper must be a checked target")
-    for result in targets.values():
-        require(result.get("status") == "passed" and result.get("cleanup", {}).get("status") == "passed"
-                and not result["cleanup"].get("leftovers"), "Every target scenario must pass and clean up")
+    require_scenarios(targets, "Every target scenario must pass and clean up")
     {"netem": validate_netem_report, "capture": validate_capture_report,
      "blockio": validate_blockio_report, "insmoder": validate_insmoder_report,
      "clock": validate_clock_report}[extension](report, architecture)
+    return report
 
 
 def validate_netem_report(report, architecture):
     extension_check = extensions()
-    kernel = report.get("kernel", {})
-    require(kernel.get("status") == "passed" and kernel.get("cleanup", {}).get("status") == "passed",
-            "The kernel check must pass and clean up")
     targets = extension_targets("netem")
     selectors = report.get("selectors", {})
     require(set(extension_check.netem.SELECTORS) <= set(selectors),
@@ -381,9 +382,7 @@ def validate_netem_report(report, architecture):
     for profile in extension_check.netem.SELECTORS:
         results = selectors[profile]
         require(targets <= set(results), "Each selector profile must be checked in every release target")
-        for result in results.values():
-            require(result.get("status") == "passed" and result.get("cleanup", {}).get("status") == "passed"
-                    and not result["cleanup"].get("leftovers"), "Every selector scenario must pass and clean up")
+        require_scenarios(results, "Every selector scenario must pass and clean up")
     # The optional profiles that the published helper promises.
     for key, name in (("rate", "bandwidth"), ("packet_faults", "packet-fault")):
         profile = report.get(key, {})
@@ -391,9 +390,7 @@ def validate_netem_report(report, architecture):
                 "The %s profile must pass functionally" % name)
         results = profile.get("targets", {})
         require(targets <= set(results), "The %s profile must be checked in every release target" % name)
-        for result in results.values():
-            require(result.get("status") == "passed" and result.get("cleanup", {}).get("status") == "passed"
-                    and not result["cleanup"].get("leftovers"), "Every %s scenario must pass and clean up" % name)
+        require_scenarios(results, "Every %s scenario must pass and clean up" % name)
 
 
 def validate_capture_report(report, architecture):
@@ -516,11 +513,11 @@ def check_artifacts(args):
 
 
 def stage_extension(args):
-    report_bytes = args.report.read_bytes()
-    report = json.loads(report_bytes)
-    validate_extension_report(report, args.extension, args.architecture)
+    parts = {str(path.relative_to(args.reports)): path.read_bytes()
+             for path in sorted(args.reports.rglob("extension-report.json"))}
+    report = validate_extension_reports([json.loads(part) for part in parts.values()], args.extension, args.architecture)
     if args.extension == "capture":
-        require(not raw_captures(args.report.parent), "The report directory holds raw captures")
+        require(not raw_captures(args.reports), "The report directory holds raw captures")
     require(re.fullmatch(r"[0-9a-f]{40}", args.revision) is not None, "Revision must be a full commit SHA")
     run_identity(args.run_id)
     checked = report["image"]
@@ -535,10 +532,11 @@ def stage_extension(args):
              "config_digest": config_digest, "rootfs_diff_ids": local["RootFS"]["Layers"]}
     result = {"schema": 1, "extension": args.extension, "contract": report["contract"],
               "architecture": args.architecture, "revision": args.revision, "run_id": args.run_id,
-              "status": "uploading", "report_sha256": hashlib.sha256(report_bytes).hexdigest(),
-              "targets": sorted(report["targets"]), "environment": report.get("environment")}
+              "status": "uploading", "targets": sorted(report["targets"]), "reports": {
+                  name: {"sha256": hashlib.sha256(part).hexdigest(), "environment": json.loads(part).get("environment")}
+                  for name, part in parts.items()}}
     if args.extension == "netem":
-        result.update(selectors=sorted(report["selectors"]), kernel=report["kernel"].get("kernel"))
+        result["selectors"] = sorted(report["selectors"])
     else:
         result["versions"] = checked.get("versions")
     result["gate"] = extensions().EXTENSIONS[args.extension]["gate"]
@@ -612,22 +610,22 @@ def published_architectures(release):
 def promotion_identities(receipt):
     """The index tags of a passed release promotion receipt and, for each, its
     tested platform digests {(os, architecture): digest}, as the catalogue
-    defines the release's available cohorts and roles."""
+    defines the available cohorts and roles of its release and base."""
     require(receipt.get('status') == 'passed', 'Promotion must have completed')
-    release = receipt.get('release')
+    release, variant = receipt.get('release'), receipt.get('variant')
     require(release in releases.RELEASES, 'Promotion names an uncatalogued release')
-    platforms = published_architectures(release)
-    tags = {release_tag(release, v, r): platforms[v] for v in platforms for r in active_roles(v)}
-    require(set(receipt.get('indexes', {})) == set(tags), 'Promotion indexes differ from the catalogued cohorts')
+    architectures = published_architectures(release).get(variant)
+    require(architectures, 'Promotion names a base that the release does not have')
+    roles = active_roles(variant)
+    require(set(receipt.get('indexes', {})) == {release_tag(release, variant, r) for r in roles},
+            'Promotion indexes differ from the catalogued cohorts')
     images = receipt.get('images', {})
-    require(isinstance(images, dict) and set(images) == set(platforms)
-            and all(isinstance(images[v], dict) and set(images[v]) == set(platforms[v]) for v in platforms),
+    require(isinstance(images, dict) and set(images) == set(architectures),
             'Promotion images differ from the catalogued cohorts')
-    require(all(isinstance(roles, dict) and set(roles) == set(active_roles(v))
-                and all(isinstance(d, str) and DIGEST.fullmatch(d) for d in roles.values())
-                for v in platforms for roles in images[v].values()), 'Promotion image digests are incomplete')
-    return {release_tag(release, v, r): {('linux', a): images[v][a][r] for a in platforms[v]}
-            for v in platforms for r in active_roles(v)}
+    require(all(isinstance(value, dict) and set(value) == set(roles)
+                and all(isinstance(d, str) and DIGEST.fullmatch(d) for d in value.values())
+                for value in images.values()), 'Promotion image digests are incomplete')
+    return {release_tag(release, variant, r): {('linux', a): images[a][r] for a in architectures} for r in roles}
 
 
 def extension_promotion_identities(receipt):
@@ -721,20 +719,19 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     upload = commands.add_parser("stage")
     upload.add_argument("--report", type=Path, required=True)
-    upload.add_argument("--variant", choices=VARIANTS, required=True)
     upload.add_argument("--architecture", choices=ARCHITECTURES, required=True)
-    upload.add_argument("--functional-summary", type=Path,
-                        help="Auxiliary functional-summary.json from image/ci.py; recorded, never a gate")
     promote_parser = commands.add_parser("promote")
     promote_parser.add_argument("--candidates", type=Path, required=True)
     for command in (upload, promote_parser):
-        # One explicit release per staging or promotion; no default release.
+        # One explicit release and base per staging or promotion; no default.
         command.add_argument("--release", type=releases.single, required=True)
+        command.add_argument("--variant", choices=VARIANTS, required=True)
         command.add_argument("--revision", required=True)
         command.add_argument("--run-id", required=True)
         command.add_argument("--output", type=Path, required=True)
     stage_helper = commands.add_parser("stage-extension", help="Upload an extension helper that passed its gate")
-    stage_helper.add_argument("--report", type=Path, required=True)
+    stage_helper.add_argument("--reports", type=Path, required=True,
+                              help="Directory of the extension-report.json files of every check of the helper")
     stage_helper.add_argument("--extension", required=True)
     stage_helper.add_argument("--architecture", choices=ARCHITECTURES, required=True)
     promote_helper = commands.add_parser("promote-extension", help="Promote one extension from both platforms")

@@ -15,8 +15,8 @@ reads back as the accepted index with exactly its tested platform images, and
 available when an anonymous client reads the same. Candidate (ci-*), platform
 and other tags of the canonical repository are never distributed.
 
-One distribution handles one subject, a single release or a single helper,
-selected from a promotion artifact that may hold others. A destination that an
+One distribution handles one subject, a single base of a single release
+(<variant>-<release>) or a single helper, selected from a promotion artifact that may hold others. A destination that an
 earlier distribution of the same accepted generation verified is reused, not
 read again. HTTP 429 is registry throttling: the request waits within a bound
 and the distribution stops as incomplete when the bound is exhausted.
@@ -144,12 +144,16 @@ def extension_destinations(extension):
     return [namespace + "/" + PREFIX + extension + ":v" + contract for namespace in NAMESPACES]
 
 
-def release_mapping(release, published_only=False):
-    """{canonical index tag: {destinations, architectures}} for a release: its
-    available cohorts and either every contract role (what a promotion
-    publishes) or the roles the catalogue records as published."""
+def release_mapping(release, variant=None):
+    """{canonical index tag: {destinations, architectures}} for a release: every
+    contract role of the given variant (what a promotion publishes), or without
+    one the roles of every variant that the catalogue records as published."""
     platforms = publish.published_architectures(release)
-    roles = (lambda variant: releases.published_roles(release, variant)) if published_only else publish.active_roles
+    if variant:
+        platforms, roles = {variant: platforms[variant]}, publish.active_roles
+    else:
+        def roles(name):
+            return releases.published_roles(release, name)
     return {publish.release_tag(release, variant, role): {
                 "destinations": release_destinations(release, variant, role), "architectures": platforms[variant]}
             for variant in platforms for role in roles(variant)}
@@ -164,7 +168,7 @@ def published_mapping():
     """The mapping of every published release role and every published helper."""
     mapping = {}
     for release in releases.published():
-        mapping.update(release_mapping(release, published_only=True))
+        mapping.update(release_mapping(release))
     for extension in publish.extensions().PUBLISHED:
         mapping.update(extension_mapping(extension))
     return mapping
@@ -178,7 +182,7 @@ def plan(receipt):
         mapping = extension_mapping(receipt["extension"])
     else:
         identities = publish.promotion_identities(receipt)
-        mapping = release_mapping(receipt["release"])
+        mapping = release_mapping(receipt["release"], receipt["variant"])
     require(set(identities) == set(mapping), "Promotion indexes differ from the distribution mapping")
     subjects = []
     for tag, children in identities.items():
@@ -317,41 +321,46 @@ def copy(subject, destination, pacer):
     return record
 
 
-def admit(subject, source_run, progress_run=None, release_only=False):
-    """One subject of a distribution: exactly one catalogued release or one
-    published helper, and the runs it is read from, refused before any
-    artifact or registry is read."""
-    require(isinstance(subject, str) and subject, "Select exactly one release or helper to distribute")
-    if release_only or releases.VERSION.fullmatch(subject) or not re.fullmatch(r"[a-z][a-z0-9-]*", subject):
+def admit(subject, source_run, progress_run=None):
+    """One subject of a distribution: exactly one base of one catalogued
+    release or one published helper, and the runs it is read from, refused
+    before any artifact or registry is read."""
+    require(isinstance(subject, str) and subject, "Select exactly one release base or helper to distribute")
+    variant, separator, release = subject.partition("-")
+    if separator and variant in publish.VARIANTS:
         try:
-            releases.single(subject)
+            releases.single(release)
         except ValueError as error:
             raise publish.PublishError(str(error))
+        require(variant in publish.published_architectures(release),
+                "The catalogue has no " + variant + " inputs for " + release)
     else:
-        require(subject in publish.extensions().PUBLISHED, "Not a published helper: " + repr(subject))
+        require(subject in publish.extensions().PUBLISHED,
+                "Neither <base>-<release> nor a published helper: " + repr(subject))
     for name, run in (("promotion", source_run), ("progress", progress_run)):
         require(run is None or (isinstance(run, str) and RUN.fullmatch(run) is not None),
                 "The " + name + " run must be a workflow run ID, not " + repr(run))
     return subject
 
 
+def subject_of(receipt):
+    return receipt["extension"] if "extension" in receipt else "%s-%s" % (receipt.get("variant"), receipt.get("release"))
+
+
 def select(directory, subject, source_run):
     """The one passed promotion of the subject in a promotion artifact of the
     given run, as its exact bytes and receipt. A missing, repeated, foreign or
-    incomplete promotion is refused."""
+    unfinished promotion is refused."""
     found = []
     for path in sorted(Path(directory).rglob("promotion.json")):
         receipt_bytes = path.read_bytes()
         receipt = json.loads(receipt_bytes)
-        if receipt.get("release", receipt.get("extension")) == subject:
+        if subject_of(receipt) == subject:
             found.append((path, receipt_bytes, receipt))
     require(found, "The promotion artifact holds no promotion of " + subject)
     require(len(found) == 1, "The promotion artifact holds %d promotions of %s: %s" % (
         len(found), subject, ", ".join(str(path.relative_to(directory)) for path, _, _ in found)))
     path, receipt_bytes, receipt = found[0]
-    incomplete = Path(directory) / "incomplete.txt"
-    require(not incomplete.is_file() or subject not in incomplete.read_text().split(),
-            "The canonical publication of " + subject + " is incomplete in run " + source_run)
     require(str(receipt.get("run_id", "")).split("-", 1)[0] == source_run,
             "The promotion of " + subject + " was made by run " + str(receipt.get("run_id")) + ", not " + source_run)
     require(receipt.get("status") == "passed", "The promotion of " + subject + " has not passed")
@@ -388,7 +397,7 @@ def distribute(args):
     result = {"schema": 1, "status": "distributing",
               "promotion": {"sha256": sha256, "run_id": receipt.get("run_id"), "revision": receipt.get("revision"),
                             **({"extension": receipt["extension"]} if "extension" in receipt
-                               else {"release": receipt["release"]})},
+                               else {"release": receipt["release"], "variant": receipt["variant"]})},
               "distribution_run": args.run_id, "started_at": datetime.now(timezone.utc).isoformat(),
               "progress": {"reused": [], "ignored": ignored}, "superseded": {}, "unverified": {}, "destinations": {}}
     publish.save(args.output, result)
@@ -474,13 +483,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("admit", help="Refuse anything but one subject and workflow run IDs")
-    check.add_argument("--subject", required=True, help="one catalogued release, or one published helper")
-    check.add_argument("--release-only", action="store_true", help="the subject must be a release")
+    check.add_argument("--subject", required=True, help="<base>-<release>, or one published helper")
     check.add_argument("--source-run", required=True, help="the run whose promotion artifact is distributed")
     check.add_argument("--progress-run", help="the run whose distribution records are reused")
     run = commands.add_parser("distribute", help="Copy the indexes of one passed promotion to its destinations")
     run.add_argument("--promotions", type=Path, required=True, help="a downloaded promotion artifact")
-    run.add_argument("--subject", required=True, help="the one release or helper to distribute")
+    run.add_argument("--subject", required=True, help="the one <base>-<release> or helper to distribute")
     run.add_argument("--source-run", required=True, help="the run that made the promotion artifact")
     run.add_argument("--progress", type=Path, help="earlier distribution records of the subject to reuse")
     run.add_argument("--run-id", help="this distribution's run and attempt, recorded in its result")
@@ -491,7 +499,7 @@ def main(argv=None):
     if args.command == "map":
         print(json.dumps({source: value["destinations"] for source, value in published_mapping().items()}, indent=2))
     elif args.command == "admit":
-        print("Admitted: " + admit(args.subject, args.source_run, args.progress_run or None, args.release_only))
+        print("Admitted: " + admit(args.subject, args.source_run, args.progress_run or None))
     elif args.command == "health":
         health(args)
     else:
