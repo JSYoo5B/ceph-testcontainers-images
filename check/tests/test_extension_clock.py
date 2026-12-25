@@ -482,8 +482,8 @@ class ImageDefinitionTests(unittest.TestCase):
 
     def test_the_build_stage_uses_the_pinned_base_of_the_other_images(self):
         pin = re.search(r"ARG BASE_IMAGE=(\S+)", (DIRECTORY / "Dockerfile").read_text()).group(1)
-        for other in ("distros/debian-12/Dockerfile", "extensions/blockio/Dockerfile"):
-            self.assertIn("ARG BASE_IMAGE=" + pin, (extension_check.HELPERS.parent / other).read_text())
+        for other, line in (("distros/debian-12/Dockerfile", "FROM "), ("extensions/blockio/Dockerfile", "ARG BASE_IMAGE=")):
+            self.assertIn(line + pin, (extension_check.HELPERS.parent / other).read_text())
 
 
 if __name__ == "__main__":

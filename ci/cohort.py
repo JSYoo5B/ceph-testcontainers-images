@@ -35,9 +35,8 @@ def loader_levels():
 
 
 def preflight(release, variant, architecture, probe=loader_levels):
-    values = releases.release(release)[variant]
-    if architecture not in values['architectures']:
-        raise ValueError('The catalogue marks this cohort unavailable: ' + values['unavailable'][architecture])
+    if (variant, architecture) not in releases.cohorts(release):
+        raise ValueError(f'{variant} {release} is unavailable for {architecture}; see bin/list-releases')
     level = releases.cpu_baseline(release, variant, architecture)
     if level:
         try:
@@ -61,7 +60,7 @@ def checked_mgr_modules(output):
 
 def image_tags(release, variant):
     """The local tag of each role image that a build of the cohort loads."""
-    return {role: f'ceph-testcontainers:{variant}-{release}-{role}' for role in releases.roles(variant)}
+    return {role: f'ceph-testcontainers:{releases.tag_name(variant)}-{release}-{role}' for role in releases.roles(variant)}
 
 
 def build_commands(release, variant, architecture, output):
@@ -71,10 +70,9 @@ def build_commands(release, variant, architecture, output):
     if variant == 'official':
         commands, image = [], releases.official(release, architecture)
     else:
-        base = releases.base(release, variant)
-        commands, image = [[str(BIN/'build-source'), base, release, *platform]], source.default_name(base, release)
+        commands, image = [[str(BIN/'build-source'), variant, release, *platform]], source.default_name(variant, release)
     return [*commands, [str(BIN/'extract-roles'), image, *platform, '--output-name',
-                        f'ceph-testcontainers:{variant}-{release}', '--output-dir', str(output/'build')]]
+                        f'ceph-testcontainers:{releases.tag_name(variant)}-{release}', '--output-dir', str(output/'build')]]
 
 
 def check_command(role, image, architecture, output, modules=()):

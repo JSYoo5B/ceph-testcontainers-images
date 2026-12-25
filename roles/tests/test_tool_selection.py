@@ -89,7 +89,7 @@ class CephfsRecoveryToolTests(unittest.TestCase):
     def role_file_lists(self, backend='deb'):
         """Runs the production file-selection step with runtime.configure's path filter."""
         inventory, closure = fixture_inventory()
-        roots = backends.roots(backend)
+        roots = backends.roots(backend, {})
         ceph_bins = {Path(p).name for name, pkg in inventory.items() for p in pkg['files']
                      if str(Path(p).parent) in ('/usr/bin', '/usr/sbin', '/bin', '/sbin')}
         executables = {role: contract.executables(role, contract.OPTIONAL_EXECUTABLES.get(role, ()))
@@ -157,10 +157,13 @@ class BlueStoreToolTests(unittest.TestCase):
             self.assertNotIn('/usr/bin/'+BLUESTORE_TOOL, files[role], role)
 
     def test_alpine_installs_the_package_that_holds_it(self):
-        self.assertIn('ceph19-osd-tools', backends.roots('apk')['essential'])
-        for role, roots in backends.roots('apk').items():
-            if role != 'essential':
-                self.assertNotIn('ceph19-osd-tools', roots, role)
+        for major in ('18', '19'):
+            tools = 'ceph' + major + '-osd-tools'
+            found = backends.roots('apk', {'ceph' + major + '-common': {}})
+            self.assertEqual([role for role, roots in found.items() if tools in roots], ['essential'])
+        for names in ((), ('ceph18-common', 'ceph19-common')):
+            with self.subTest(names=names), self.assertRaisesRegex(RuntimeError, 'one Ceph major version'):
+                backends.roots('apk', dict.fromkeys(names, {}))
 
 
 class OfflineStoreToolTests(unittest.TestCase):
@@ -185,8 +188,9 @@ class OfflineStoreToolTests(unittest.TestCase):
                     self.assertNotIn(path, files[role])
 
     def test_alpine_selects_the_utils_package_only_for_cephfs(self):
-        self.assertIn('ceph19-utils', backends.roots('apk')['cephfs'])
-        for role, packages in backends.roots('apk').items():
+        found = backends.roots('apk', {'ceph19-common': {}})
+        self.assertIn('ceph19-utils', found['cephfs'])
+        for role, packages in found.items():
             if role != 'cephfs':
                 self.assertNotIn('ceph19-utils', packages)
 

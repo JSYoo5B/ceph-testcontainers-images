@@ -66,7 +66,7 @@ keeps them, and `image-manifest.json` names the path (`package_database`):
   triggers) and rebuilt, at the source's database path (`/var/lib/rpm`).
 - Debian and Ubuntu roles: `/var/lib/dpkg/status` with the stanzas of the
   role's installed packages.
-- Experimental Alpine roles: no database.
+- Alpine roles: no database.
 
 The build refuses a database that differs from the role's package list.
 `runtime-packages.txt` and `source-packages.txt` in
@@ -93,10 +93,10 @@ Fixes are applied where the image's source allows them:
 - Official variant: every file is the pinned official image's. A fix arrives
   with a new catalogued Ceph release, never by changing the packages of an
   existing release, which stays a reproduction target.
-- Debian and Ubuntu variants and the Debian-based helpers: the build upgrades
-  the pinned base's packages from the distribution's repositories, and a
-  rebuild under the same tag picks up later updates. Ceph packages stay at
-  their pinned release version.
+- Debian, Ubuntu and Alpine variants and the Debian-based helpers: the build
+  upgrades the pinned base's packages from the distribution's repositories, and
+  a rebuild under the same tag picks up later updates. Ceph stays at the
+  version that the tag names.
 
 ## Runtime controls by operation
 

@@ -763,7 +763,7 @@ from types import SimpleNamespace
 from ci import publish
 indexes = {publish.releases.published_role(r, v, k): arches
            for r in publish.releases.published()
-           for v, arches in publish.published_architectures(r).items()
+           for v, arches in publish.releases.published_architectures(r).items()
            for k in publish.releases.published_roles(r, v)}
 publish.raw_manifest = lambda reference: {"config": {}} if reference not in indexes else {"manifests": [
     {"platform": {"os": "linux", "architecture": a}, "digest": "sha256:" + "1" * 64} for a in indexes[reference]]}

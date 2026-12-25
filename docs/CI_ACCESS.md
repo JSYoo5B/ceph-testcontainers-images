@@ -123,8 +123,8 @@ the pull request:
 | `/ci run <helper>` | The helper's build, its requirement check and every functional test |
 | `/ci run <helper> check` | Only the build and the requirement check |
 | `/ci run netem [delay\|selectors\|rate\|packet-faults]`, `/ci run capture traffic`, `/ci run clock load` | The build, the requirement check and that one functional test |
-| `/ci run roles [official\|debian\|ubuntu]` | The role build and requirement check, of `official` when no base is named |
-| `/ci run scenario <name> [official\|debian\|ubuntu]` | The same, then that scenario |
+| `/ci run roles [official\|<base>]` | The role build and requirement check, of `official` when no base is named. A base is a directory of [distros](../distros/README.md), such as `debian-12` |
+| `/ci run scenario <name> [official\|<base>]` | The same, then that scenario |
 | `/ci list` | Prints every name and the releases it has, in the run's log |
 
 Two columns narrow a command: `on <release>`, `on <codename>` or `on all`, and
@@ -133,8 +133,8 @@ architectures. For example:
 
 ```text
 /ci run netem packet-faults on 18.2.0
-/ci run scenario rbd-snapshot-mirror debian on 18.2.8 amd64
-/ci run roles ubuntu on reef
+/ci run scenario rbd-snapshot-mirror debian-12 on 18.2.8 amd64
+/ci run roles ubuntu-22.04 on reef
 ```
 
 A request runs what it names and the builds that this needs, nothing else. An

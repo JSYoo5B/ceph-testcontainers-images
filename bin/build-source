@@ -19,7 +19,7 @@ from distros import source
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("base", help=", ".join(releases.prepared()))
+    parser.add_argument("base", help=", ".join(releases.BASES))
     parser.add_argument("release", help="a Ceph version that the base has")
     parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"), default="linux/" + releases.native_architecture(),
                         help="default: this machine's, %(default)s")

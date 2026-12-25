@@ -202,7 +202,7 @@ def collect_candidates(directory, revision, run_id, release, variant):
     """One passing candidate for every available architecture of the variant;
     an architecture that the catalogue marks unavailable is not required."""
     result = {}
-    expected = {(variant, a) for a in published_architectures(release).get(variant, ())}
+    expected = {(variant, a) for a in available_architectures(release).get(variant, ())}
     require(expected, "The catalogue has no " + variant + " inputs for " + release)
     for path in sorted(directory.rglob("candidate.json")):
         candidate = json.loads(path.read_text())
@@ -610,11 +610,10 @@ def promote_extension(args):
             output.write("images=" + json.dumps(digests, separators=(",", ":")) + "\n")
 
 
-def published_architectures(release):
-    """The platforms each role index of a release lists: its available cohorts."""
-    expected = releases.cohorts(release)
-    return {variant: [a for a in ARCHITECTURES if (variant, a) in expected]
-            for variant in VARIANTS if any(v == variant for v, _ in expected)}
+def available_architectures(release):
+    """The platforms each role index of a publication lists: its available cohorts."""
+    return {variant: list(releases.architectures(release, variant))
+            for variant in VARIANTS if releases.architectures(release, variant)}
 
 
 def promotion_identities(receipt):
@@ -624,7 +623,7 @@ def promotion_identities(receipt):
     require(receipt.get('status') == 'passed', 'Promotion must have completed')
     release, variant = receipt.get('release'), receipt.get('variant')
     require(release in releases.RELEASES, 'Promotion names an uncatalogued release')
-    architectures = published_architectures(release).get(variant)
+    architectures = available_architectures(release).get(variant)
     require(architectures, 'Promotion names a base that the release does not have')
     roles = active_roles(variant)
     require(set(receipt.get('indexes', {})) == {release_tag(release, variant, r) for r in roles},
@@ -664,8 +663,8 @@ def health(args):
     else:
         # The published role tags of the selected releases; an optional role
         # is checked once a publication of its release has added it.
-        tags = {releases.published_role(release, v, r): architectures
-                for release in args.releases for v, architectures in published_architectures(release).items()
+        tags = {releases.published_role(release, v, r): list(architectures)
+                for release in args.releases for v, architectures in releases.published_architectures(release).items()
                 for r in releases.published_roles(release, v)}
         check_tags(list(tags), tags)
 

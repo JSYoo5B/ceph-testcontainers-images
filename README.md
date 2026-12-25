@@ -86,7 +86,7 @@ The output is `ceph-testcontainers:official-<release>-<role>` for the five roles
 
 ## Images from distribution packages
 
-A distribution [source image](distros/README.md) holds the packages that the same five roles and the aggregate need, from Ceph's own Debian and Ubuntu repositories at download.ceph.com. `bin/list-releases` shows the bases of each release.
+A distribution [source image](distros/README.md) is a base OS version with one Ceph release installed, from which the same five roles and the aggregate are extracted. Debian and Ubuntu take Ceph from its own repositories at download.ceph.com, Alpine from its stable community repository. Each base has one short Dockerfile whose only input is the Ceph version. `bin/list-releases` shows the bases of each release.
 
 ```sh
 bin/build-source ubuntu-24.04 20.2.6
@@ -95,38 +95,14 @@ bin/extract-roles ceph-source:ubuntu24.04-20.2.6
 
 The role images are named `ceph-testcontainers:<base>-<release>-<role>`, here `ubuntu24.04-20.2.6-essential`; `--output-name` changes that. The arm64 Ubuntu images set `TCMALLOC_STACKTRACE_METHOD=generic_fp`, because Ceph's Noble daemons crash with SIGILL in the default tcmalloc stack unwinder on some ARM64 hosts; on amd64 the same setting makes them crash, so it is not set there. Like the extracted images, each one records its packages, licenses and source pointers under `/usr/share/ceph-testcontainers/`.
 
-### Experimental Alpine stable Squid
+### Alpine
 
-[distros/alpine-3.24](distros/alpine-3.24/Dockerfile) installs Ceph from Alpine **3.24.2** and its stable
-`v3.24/main` and `v3.24/community` repositories, for the same five roles. The base digest and Ceph APK
-version **19.2.4-r1** are pinned in its Dockerfile. No edge or testing repository
-is used. This is a separate **19.2.4** experiment: it is not part of
-the release catalogue or the publication workflow.
+`alpine-3.23` has Ceph 19.2.3, and `alpine-3.24` has 18.2.7 and 19.2.4. These are the versions that Alpine's stable branches ship, each on the newest branch that has it. Other Reef and Squid patches, Tentacle and Umbrella are in no stable branch. The edge and testing repositories are not used, because they replace versions in place.
 
-```sh
-bin/build-source alpine-3.24 19.2.4
-bin/extract-roles ceph-source:alpine3.24-19.2.4
-bin/check-role all ceph-testcontainers:alpine3.24-19.2.4-all
-```
-
-Build on a native Docker host of the architecture. Build success
-alone does not establish runtime compatibility; run the checker on that host.
-
-The installed source runtime sets
-`CEPH_ARGS=--mgr-subinterpreter-modules=*` to restore Squid's per-module Python
-interpreters. Alpine's backported shared-interpreter default can otherwise
-dispatch a CephFS mirroring command to the wrong MGR module.
-The cephfs and all images retain an 8 MiB worker stack for `cephfs-mirror` through its ELF
-`PT_GNU_STACK` header: its directory replay allocates more stack than musl's
-default. Only the stack-size field changes; executable code and stack permission
-flags are preserved. `modifications.json` records the original and modified
-hashes and sizes alongside the source manifest.
-The source runtime needs the parent `ceph19` package for the immutable object
-cache and parent-cache plugin. The assembler then selects each role's package
-closure and executable set. Installed package versions,
-SPDX license expressions, source origins and aports commits are recorded under
-`/usr/share/ceph-testcontainers/`, with Ceph's upstream `COPYING` notice under
-`/usr/share/licenses/ceph/`.
+- Alpine 3.24's Squid loads every MGR module into one Python interpreter by default, and a CephFS mirroring command can then reach the wrong module. Its images set `CEPH_ARGS=--mgr-subinterpreter-modules=*`, which restores Squid's interpreter for each module.
+- The directory replay of `cephfs-mirror` needs more stack than musl gives a thread. The build sets an 8 MiB stack in the ELF `PT_GNU_STACK` header of that executable and changes nothing else in it. `modifications.json` records the original and modified hashes and sizes.
+- `alpine-3.23` has no `rbd-aux` and no `all` role. The lease of the immutable object cache needs `renameat2` in libc, which Alpine 3.23's musl 1.2.5 does not have.
+- Role images carry no package database. Their package versions, SPDX license expressions, source origins and aports commits are recorded under `/usr/share/ceph-testcontainers/`.
 
 ## Extension images
 
@@ -161,24 +137,25 @@ role extracted from the official image.
 | Variant | Source |
 | --- | --- |
 | `official` | Runtime extracted from the pinned official image |
-| `debian` | Debian bookworm-slim with pinned Ceph packages |
-| `ubuntu` | Ubuntu noble or jammy, per release, with pinned Ceph packages |
+| `debian12` | Debian 12 (bookworm) with Ceph's own packages |
+| `ubuntu22.04`, `ubuntu24.04` | Ubuntu 22.04 (jammy) or 24.04 (noble) with Ceph's own packages |
+| `alpine3.23`, `alpine3.24` | Alpine with its community repository's Ceph packages |
+| `debian`, `ubuntu` | The tags of the published Debian 12 and Ubuntu images, which do not name the OS version. They stay available and receive no new builds. |
 
-The Alpine 19.2.4 experiment remains separate from the release catalogue and
-its publication matrix. See [Alpine](#experimental-alpine-stable-squid).
-
-See the [release catalogue](catalog/releases.json) for pinned inputs and
-[Releases](docs/RELEASES.md) for unavailable cohorts and known defects.
+See the [catalogue](catalog/README.md) for what can be built and what is
+published, and [Releases](docs/RELEASES.md) for unavailable cohorts and known
+defects.
 A release outside the published set can still have a tag in the registry.
 To check one tag, inspect its manifest with
 `docker buildx imagetools inspect ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential`.
 
 Published tags use
 `ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`
-for `linux/amd64` and `linux/arm64`, except the cohorts that
-[the catalogue](docs/RELEASES.md#unavailable-cohorts) marks unavailable.
+for `linux/amd64` and `linux/arm64`, except the cohorts
+that are [unavailable](docs/RELEASES.md#unavailable-cohorts).
 Roles are `essential`, `client`, `cephfs`, `rbd-aux`, `rgw` and the aggregate
-`all`; the `official` variant also publishes `mgr-modules`. Select only the
+`all`; the `official` variant also publishes `mgr-modules`, and
+`alpine3.23` has no `rbd-aux` and no `all`. Select only the
 roles required by the feature, as documented in
 [Dependency roles](docs/ROLES.md).
 
@@ -202,7 +179,7 @@ not receive the fix.
 
 What a republication under an existing tag may change:
 
-- It may rebuild the same pinned inputs with updated distribution packages,
+- It may rebuild the same Ceph release with updated distribution packages,
   correct packaging and add capabilities. Each republication passes the same
   requirement check as the first publication.
 - It never removes a command, daemon, library, module, plugin or other
@@ -213,9 +190,8 @@ What a republication under an existing tag may change:
   old tag keeps what it had. For a helper, the new tag is the next contract
   version.
 
-The pinned build inputs in [the catalogue](catalog/releases.json) and the
-Dockerfiles (the official source image, its native children and the
-distribution base images) make a build reproducible. They are not a way for
+[The catalogue](catalog/releases.json) pins the official source images and
+their native children, and the Dockerfiles pin the distribution base images. They are not a way for
 consumers to select an image. Digests that one publishing run computes (the
 candidate it checks at promotion, the index it checks against the tested
 platforms and the platform images it pulls to check them again) are evidence of that run
@@ -230,7 +206,7 @@ The repository owner requests any other step with a comment, for example:
 
 ```text
 /ci run netem packet-faults on 18.2.0
-/ci run scenario rbd-snapshot-mirror debian on 18.2.8 amd64
+/ci run scenario rbd-snapshot-mirror debian-12 on 18.2.8 amd64
 /ci list
 ```
 
@@ -242,7 +218,7 @@ the default branch:
 
 - [Publish roles](.github/workflows/publish-roles.yml) takes exactly one
   release. The image requirement check of every role on each platform gates
-  each base (official, Debian, Ubuntu), which is published on its own
+  the official image and each distribution base, which is published on its own
   ([Building, checking and publishing](docs/RELEASES.md#building-checking-and-publishing)).
 - [Publish helper](.github/workflows/publish-helper.yml) takes exactly one
   helper. Its requirement check and its complete functional test gate it
