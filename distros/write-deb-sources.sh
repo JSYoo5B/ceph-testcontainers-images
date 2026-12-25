@@ -10,6 +10,13 @@ case $ID in
     ubuntu) archive='https://archive.ubuntu.com/ubuntu/ (or ports.ubuntu.com for arm64) and https://snapshot.ubuntu.com/' ;;
     *) echo "No source archive is known for $ID" >&2; exit 1 ;;
 esac
+# An image of the user's own packages has no Ceph release.
+if [ -n "${CEPH_RELEASE:-}" ]; then
+    ceph="https://download.ceph.com/debian-${CEPH_RELEASE}/ (${VERSION_CODENAME}, deb-src)
+  and https://github.com/ceph/ceph"
+else
+    ceph="only from whoever built them, see supplied.json"
+fi
 mkdir -p "$directory"
 {
     printf '# package\tversion\tsource-package\tsource-version\n'
@@ -24,8 +31,7 @@ Each package keeps its own license; its copyright file is kept under
 /usr/share/doc/<package>/copyright.
 
 Corresponding source for a package is its source package:
-- Ceph packages: https://download.ceph.com/debian-${CEPH_RELEASE}/ (${VERSION_CODENAME}, deb-src)
-  and https://github.com/ceph/ceph
+- Ceph packages: $ceph
 - $NAME packages: $archive
   (apt-get source <source-package>=<source-version>)
 
