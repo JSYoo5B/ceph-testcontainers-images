@@ -1164,10 +1164,10 @@ def quick(image, report, output):
         image["status"] = "failed"
 
 
-def functional(args, image, report, output):
+def functional(request, image, report, output):
     """The capture scenario in a container of each target. Failures raise."""
-    for reference in args.target:
-        target = role_check.inspect_image(reference, args.platform)
+    for reference in request.targets:
+        target = role_check.inspect_image(reference, request.platform)
         if target["platform"] != image["platform"]:
             raise CheckError("The target and the helper must use one platform: " + reference)
         print("Capturing in the namespace of a container of " + reference, flush=True)

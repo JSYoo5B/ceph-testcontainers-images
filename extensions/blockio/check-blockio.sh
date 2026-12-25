@@ -7,13 +7,15 @@ failed=0
 check() {
     name=$1
     shift
-    if "$@"; then
+    cli_failure=loading_failure
+    if "$@" 2>&1; then
         printf 'CHECK\tpassed\t%s\n' "$name"
     else
         printf 'CHECK\tfailed\t%s\n' "$name"
         case "$name" in
             path:*) kind=missing_executable ;;
-            cli:*|version:*|python-runtime|sleep-infinity) kind=loading_failure ;;
+            cli:*) kind=$cli_failure ;;
+            version:*|python-runtime|sleep-infinity) kind=loading_failure ;;
             *) kind=quick_failure ;;
         esac
         printf 'FAILURE\t%s\t%s\n' "$kind" "$name"
@@ -50,14 +52,20 @@ check sleep-infinity sleep_infinity
 # device-mapper control, allocating a loop device or querying any block device.
 # In particular, dmsetup version and targets are not image-only checks.
 cli_help() {
-    output=$("$1" --help 2>&1) || return 1
+    output=$("$1" --help 2>&1) || { printf '%s\n' "$output"; return 1; }
     shift
+    missing=
     for required in "$@"; do
         case "$output" in
             *"$required"*) ;;
-            *) return 1 ;;
+            *) missing="$missing $required" ;;
         esac
     done
+    test -n "$missing" || return 0
+    # The tool runs but lacks what its consumers use.
+    cli_failure=unsupported_feature
+    printf 'help lacks%s\n' "$missing"
+    return 1
 }
 check cli:dmsetup cli_help dmsetup create remove suspend resume load clear table info --verifyudev --noudevsync --uuid
 # Verify the subcommand in help without asking the kernel for registered targets.
@@ -66,10 +74,10 @@ check cli:losetup cli_help losetup --find --show --detach --associated --list --
 check cli:blockdev cli_help blockdev --getsize64
 
 version() {
-    output=$("$1" --version 2>&1) || return 1
+    output=$("$1" --version 2>&1) || { printf '%s\n' "$output"; return 1; }
     case "$output" in
         *util-linux*) printf 'VERSION\t%s\t%s\n' "$1" "$output" ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check version:losetup version losetup

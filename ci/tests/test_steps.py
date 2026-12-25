@@ -34,7 +34,6 @@ class ChangedTests(unittest.TestCase):
 
     def test_a_helper_change_builds_that_helper_on_both_architectures(self):
         for path, helper in (("extensions/clock/Dockerfile", "clock"), ("check/extension_netem.py", "netem"),
-                             ("extensions/clock-probe/Dockerfile", "clock-probe"),
                              ("check/extension_capture.py", "capture")):
             with self.subTest(path=path):
                 plan = steps.changed([path])
@@ -156,7 +155,7 @@ class PublicationTests(unittest.TestCase):
                     for test in extension_test.TESTS[helper] for release in releases.helper_releases(helper)})
                 # A GitHub job matrix holds at most 256 jobs.
                 self.assertLessEqual(max(len(cell["tests"]) for cell in plan["helpers"]), 256)
-        for helper in ("clock-probe", "all", ""):
+        for helper in ("unknown", "all", ""):
             with self.subTest(helper=helper), self.assertRaises(steps.Refused):
                 steps.helper_publication(helper)
 
@@ -175,11 +174,10 @@ class CheckCommandTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(extension_test.run("netem", "rate", "helper", "linux/arm64", "18.2.0",
                                                 execute=lambda command, check: pulls.append(command),
-                                                checker=lambda options: checks.append(options) or 0), 0)
+                                                checker=lambda *request: checks.append(request) or 0), 0)
         targets = releases.helper_targets("netem", "18.2.0")
         self.assertEqual([call[-1] for call in pulls], targets)
-        self.assertEqual(checks, [["--extension", "netem", "--image", "helper", "--platform", "linux/arm64",
-                                   "--functional", "--rate", "--target", targets[0], "--target", targets[1]]])
+        self.assertEqual(checks, [("netem", "helper", "linux/arm64", "rate", targets, None)])
         with self.assertRaisesRegex(ValueError, "GLIBC_2.34"):
             extension_test.run("clock", "load", "helper", "linux/arm64", "18.2.0", execute=pulls.append)
 

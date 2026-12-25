@@ -22,7 +22,7 @@ from check.extension_runtime import CheckError, LABEL
 # The clock helper (docs/EXTENSIONS.md) is a file source and never runs. Its
 # quick check reads the image's filesystem through the engine, as a module
 # copies the interposer and the manifest out of a created container, and
-# judges the files here. With --target, it then loads the interposer in a
+# judges the files here. The load test then loads the interposer in a
 # container of each Ceph image, where a module places it.
 CLOCK_ROOT = "/opt/ceph-testcontainers/clock"
 CLOCK_MANIFEST = CLOCK_ROOT + "/build.json"
@@ -267,7 +267,7 @@ def clock_checks(members, platform):
     return checks, versions, interposer if passed else None
 
 
-def clock_quick(image, args, output):
+def clock_quick(image, output):
     """The quick check of the clock helper on the files of a created, never
     started container, read through the engine. Returns the interposer's
     bytes when every check passed."""
@@ -280,7 +280,7 @@ def clock_quick(image, args, output):
             runtime.docker("create", "--name", container, "--label", LABEL + "=quick", "--pull=never", "--network=none",
                    "--platform", image["platform"], "--entrypoint=/ceph-extension-check-never-runs",
                    image["image_id"])
-            runtime.docker("export", "--output", str(archive), container, timeout=args.probe_timeout)
+            runtime.docker("export", "--output", str(archive), container, timeout=runtime.PROBE_TIMEOUT)
             members = clock_members(archive)
     finally:
         image["cleanup"] = runtime.remove_container(container)
@@ -387,23 +387,23 @@ def clock_load(image, target, run, interposer, timeout, output):
     return result
 
 
-def clock_contract(args, image, report, output):
+def clock_contract(request, image, report, output):
     """The clock helper's quick check, then the load check in each target.
-    Failures raise; main() records them."""
-    interposer = clock_quick(image, args, output)
+    Failures raise; extension_check records them."""
+    interposer = clock_quick(image, output)
     runtime.save(output, report)
     if image["cleanup"]["status"] != "passed":
         raise CheckError("Could not remove the quick check container: " + "; ".join(image["cleanup"]["errors"]),
                          "checker_failure")
     if interposer is None:
         raise CheckError("The image does not meet the clock contract; see quick.log", "image_unsupported")
-    for reference in args.target:
-        target = role_check.inspect_image(reference, args.platform)
+    for reference in request.targets:
+        target = role_check.inspect_image(reference, request.platform)
         if target["platform"] != image["platform"]:
             raise CheckError("The target and the helper must use one platform: " + reference)
         print("Loading the interposer in a container of " + reference, flush=True)
         run = uuid.uuid4().hex[:12]
-        report["targets"][reference] = clock_load(image, target, run, interposer, args.probe_timeout,
+        report["targets"][reference] = clock_load(image, target, run, interposer, runtime.PROBE_TIMEOUT,
                                                   output / ("load-" + run))
         runtime.save(output, report)
     failed = [reference for reference, result in report["targets"].items() if result["status"] != "passed"]

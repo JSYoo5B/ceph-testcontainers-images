@@ -83,7 +83,7 @@ class PublicationTests(unittest.TestCase):
         text, chain = WORKFLOWS['publish-helper.yml'], jobs('publish-helper.yml')
         options = re.search(r'options: \[(.+)\]', text).group(1).split(', ')
         from check import extension_check
-        self.assertEqual(set(options), set(extension_check.PUBLISHED))
+        self.assertEqual(set(options), set(extension_check.EXTENSIONS))
         self.assertIn('python3 -m ci.steps publication --helper ${{ inputs.helper }}', chain['plan'])
         self.assertIn('      publish: true\n', chain['check'])
         self.assertIn('    needs: [unit, check]\n', chain['stage'])

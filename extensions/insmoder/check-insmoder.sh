@@ -8,13 +8,15 @@ failed=0
 check() {
     name=$1
     shift
-    if "$@"; then
+    cli_failure=loading_failure
+    if "$@" 2>&1; then
         printf 'CHECK\tpassed\t%s\n' "$name"
     else
         printf 'CHECK\tfailed\t%s\n' "$name"
         case "$name" in
             path:*) kind=missing_executable ;;
-            cli:*|version:*|python-runtime) kind=loading_failure ;;
+            cli:*) kind=$cli_failure ;;
+            version:*|python-runtime) kind=loading_failure ;;
             *) kind=quick_failure ;;
         esac
         printf 'FAILURE\t%s\t%s\n' "$kind" "$name"
@@ -37,24 +39,30 @@ for utility in sh python3 insmod modinfo insmoder; do
 done
 
 version() {
-    output=$(insmod --version 2>&1) || return 1
+    output=$(insmod --version 2>&1) || { printf '%s\n' "$output"; return 1; }
     output=$(printf '%s\n' "$output" | sed -n 1p)
     case "$output" in
         *kmod*) printf 'VERSION\tkmod\t%s\n' "$output" ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check version:kmod version
 
 cli_help() {
-    output=$("$1" --help 2>&1) || return 1
+    output=$("$1" --help 2>&1) || { printf '%s\n' "$output"; return 1; }
     shift
+    missing=
     for required in "$@"; do
         case "$output" in
             *"$required"*) ;;
-            *) return 1 ;;
+            *) missing="$missing $required" ;;
         esac
     done
+    test -n "$missing" || return 0
+    # The tool runs but lacks what its consumers use.
+    cli_failure=unsupported_feature
+    printf 'help lacks%s\n' "$missing"
+    return 1
 }
 check cli:modinfo cli_help modinfo --field
 check cli:insmoder cli_help insmoder check load status verify-restart retire --confirm-engine-kernel
@@ -63,10 +71,10 @@ check cli:insmoder cli_help insmoder check load status verify-restart retire --c
 # the contract's exit status and a machine-readable result.
 refuses_missing_input() {
     output=$(insmoder check 2>&1)
-    test $? -eq 2 || return 1
+    test $? -eq 2 || { printf '%s\n' "$output"; return 1; }
     case "$output" in
         *'"result": "refused"'*'"kind": "invalid_input"'*|*'"kind": "invalid_input"'*'"result": "refused"'*) ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check contract:refuses-missing-input refuses_missing_input

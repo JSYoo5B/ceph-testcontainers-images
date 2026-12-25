@@ -1,18 +1,32 @@
 """Docker execution, cleanup and report services shared by the extension checks.
 
 The extension-specific checks (extension_netem, extension_capture and
-extension_clock) and the command line in extension_check use these; this
+extension_clock) and extension_check use these; this
 module imports none of them. Every container and network of a check carries
 LABEL, and every removal is verified by an inventory afterwards.
 """
 import json
 import subprocess
+from typing import NamedTuple, Optional, Tuple
 
 from check import role_check
 
 # The label of every container and network that a check owns; cleanup finds
 # them by it.
 LABEL = "io.ceph-testcontainers.extension-check"
+
+# The longest that one probe of a helper may run, in seconds.
+PROBE_TIMEOUT = 120
+
+
+class Request(NamedTuple):
+    """What one run checks: the requirements alone, or also one functional
+    test in a container of each target image."""
+
+    platform: Optional[str] = None
+    test: Optional[str] = None
+    targets: Tuple[str, ...] = ()
+
 
 # A helper-side read of the network namespace it runs in, with the contract's python3.
 NAMESPACE = 'import os; print(os.readlink("/proc/self/ns/net"))'

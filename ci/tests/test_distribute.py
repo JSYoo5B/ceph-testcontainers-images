@@ -186,8 +186,7 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual([value["architectures"] for value in unavailable.values()], [architectures] * len(unavailable))
         published = distribute.published_mapping()
         helpers = {source for source in published if ":extension-" in source}
-        self.assertEqual(helpers, {publish.extension_tag(e) for e in publish.extensions().PUBLISHED})
-        self.assertNotIn(REGISTRY + ":extension-clock-probe-v1", published)
+        self.assertEqual(helpers, {publish.extension_tag(e) for e in publish.extensions().EXTENSIONS})
         # Only release role and helper indexes: no candidate or platform tag.
         self.assertFalse([source for source in published if ":ci-" in source or "-linux-" in source])
         self.assertEqual(published, distribute.published_mapping())
@@ -350,7 +349,7 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaises(publish.PublishError):
             distribute.plan(helper)
         helper = extension_receipt(registries)
-        helper["extension"] = "clock-probe"
+        helper["extension"] = "unknown"
         with self.assertRaises(publish.PublishError):
             distribute.plan(helper)
 
@@ -370,7 +369,7 @@ class DistributionTests(unittest.TestCase):
                      if publish.releases.published_roles(release, variant)]
         for n, (release, variant) in enumerate(published):
             release_receipt(registries, release, start=100000 + 100 * n, variant=variant)
-        for n, extension in enumerate(publish.extensions().PUBLISHED):
+        for n, extension in enumerate(publish.extensions().EXTENSIONS):
             extension_receipt(registries, extension, start=50000 + 100 * n)
         for source, value in distribute.published_mapping().items():
             for destination in value["destinations"]:
@@ -515,7 +514,7 @@ class SingleVersionTests(unittest.TestCase):
     def test_bulk_empty_or_unknown_subjects_are_refused_before_any_artifact_or_registry_read(self):
         registries = Registries()
         for bad in ("", "all", "ALL", "19.2.7,20.2.5", "19.2.7 20.2.5", "19.2.*", "*", "19.2", "19.2.99",
-                    " 19.2.7", "19.2.7\n", "latest", "netem,capture", "clock-probe",
+                    " 19.2.7", "19.2.7\n", "latest", "netem,capture", "unknown",
                     RELEASE, "official", "official-", "official-all", "official-19.2.99", "alpine-" + RELEASE,
                     "debian-18.2.0", "official-20.2.5,20.2.6"):
             with self.subTest(subject=bad), tempfile.TemporaryDirectory() as temporary:

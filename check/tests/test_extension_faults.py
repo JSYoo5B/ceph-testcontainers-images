@@ -482,16 +482,12 @@ class FaultTests(unittest.TestCase):
         with self.assertRaises(extension_runtime.CheckError):
             extension_netem.counter_delta(after, before)
 
-    # The command line and the report.
+    # The report.
 
-    def test_packet_fault_arguments(self):
-        self.assertTrue(extension_check.arguments(["--extension", "netem", "--image", "x", "--packet-faults"]).packet_faults)
-        self.assertFalse(extension_check.arguments(["--extension", "netem", "--image", "x"]).packet_faults)
-
-    def run_main(self, engine, *extra):
+    def run_check(self, engine, test=None):
         image = dict(HELPER, labels={})
 
-        def probe(extension, checked, args, output):
+        def probe(extension, checked, output):
             checked.update(status="passed", checks=[], cleanup={"status": "passed", "errors": []})
 
         output = self.output / ("main-" + str(len(list(self.output.iterdir()))))
@@ -510,49 +506,45 @@ class FaultTests(unittest.TestCase):
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
                 mock.patch.object(extension_netem, "delay_scenario", return_value={"status": "passed"}), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-            code = extension_check.main(["--extension", "netem", "--image", "helper", "--output-dir", str(output),
-                                         *extra])
+            code = extension_check.check("netem", "helper", None, test, ["t"] if test else [], output)
         return code, json.loads((output / "extension-report.json").read_text())
 
     def test_without_packet_faults_the_report_has_no_packet_fault_profile(self):
-        code, report = self.run_main(self.engine(tc_faults=False), "--functional", "--target", "t", "--rate")
+        code, report = self.run_check(self.engine(tc_faults=False), "rate")
         self.assertEqual((code, report["status"]), (0, "passed"))
         self.assertNotIn("packet_faults", report)
 
-    def test_a_missing_parser_is_its_own_outcome_and_the_rate_and_baseline_still_run(self):
-        code, report = self.run_main(self.engine(tc_faults=False), "--functional", "--target", "t", "--delay", "--rate",
-                                     "--packet-faults")
+    def test_a_missing_parser_is_its_own_outcome_and_the_rate_is_still_checked(self):
+        code, report = self.run_check(self.engine(tc_faults=False))
         self.assertEqual((code, report["failure_kind"]), (1, "image_unsupported"))
         faults = report["packet_faults"]
         self.assertEqual((faults["status"], faults["stage"], faults["failure_kind"]),
                          ("failed", "parser", "image_unsupported"))
         self.assertNotIn("kernel", faults)
-        self.assertEqual((report["kernel"]["status"], report["targets"]["t"]["status"]), ("passed", "passed"))
         self.assertEqual(report["rate"]["status"], "passed")
 
     def test_a_kernel_that_drops_correlations_stops_before_the_targets(self):
-        code, report = self.run_main(self.engine(keeps_faults=False), "--functional", "--target", "t",
-                                     "--packet-faults")
+        code, report = self.run_check(self.engine(keeps_faults=False), "packet-faults")
         self.assertEqual((code, report["failure_kind"]), (1, "kernel_unsupported"))
         self.assertEqual((report["packet_faults"]["stage"], report["packet_faults"]["parser"]["status"]),
                          ("kernel", "passed"))
         self.assertNotIn("targets", report["packet_faults"])
 
     def test_a_failed_target_scenario_fails_the_profile_with_its_kind(self):
-        code, report = self.run_main(self.engine(effects=False), "--functional", "--target", "t", "--packet-faults")
+        code, report = self.run_check(self.engine(effects=False), "packet-faults")
         self.assertEqual((code, report["failure_kind"]), (1, "runtime_failure"))
         self.assertEqual((report["packet_faults"]["stage"], report["packet_faults"]["targets"]["t"]["status"]),
                          ("targets", "failed"))
 
     def test_the_quick_packet_fault_profile_is_the_parser_alone(self):
         engine = self.engine()
-        code, report = self.run_main(engine, "--packet-faults")
+        code, report = self.run_check(engine)
         self.assertEqual((code, report["packet_faults"]["status"], report["packet_faults"]["scope"]),
                          (0, "passed", "parser"))
         self.assertTrue(all("--cap-add=NET_ADMIN" not in run for run in engine.runs))
 
     def test_the_functional_packet_fault_profile_passes_every_stage(self):
-        code, report = self.run_main(self.engine(), "--functional", "--target", "t", "--packet-faults")
+        code, report = self.run_check(self.engine(), "packet-faults")
         self.assertEqual(code, 0, report.get("error"))
         faults = report["packet_faults"]
         self.assertEqual((faults["status"], faults["scope"]), ("passed", "functional"))

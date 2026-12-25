@@ -366,7 +366,7 @@ def validate_extension_reports(reports, extension, architecture):
     """The publication gate of a helper: its reports pass, and together cover
     its complete check on every release that lists it. Returns them merged."""
     extension_check = extensions()
-    require(extension in extension_check.PUBLISHED, "Unknown or unpublished extension " + repr(extension))
+    require(extension in extension_check.EXTENSIONS, "Unknown extension " + repr(extension))
     require(reports, "Publishing the " + extension + " helper requires its check reports")
     for report in reports:
         validate_extension_check(report, extension, architecture)
@@ -503,7 +503,7 @@ def published_reference(extension, architecture, images):
     """The digest reference of one published helper platform, from a digest
     map (extension -> architecture -> sha256 digest) as promotion writes it."""
     images = json.loads(images)
-    names = extensions().PUBLISHED
+    names = extensions().EXTENSIONS
     require(isinstance(images, dict) and extension in names and extension in images,
             "Provide a digest map for the published extension " + repr(extension))
     require(set(images) <= set(names), "The digest map names an unpublished extension")
@@ -585,7 +585,7 @@ def collect_extension_candidates(directory, revision, run_id, extension):
 
 
 def promote_extension(args):
-    require(args.extension in extensions().PUBLISHED, "Unknown or unpublished extension " + repr(args.extension))
+    require(args.extension in extensions().EXTENSIONS, "Unknown extension " + repr(args.extension))
     candidates = collect_extension_candidates(args.candidates, args.revision, args.run_id, args.extension)
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(verify_image, [candidate["image"] for candidate in candidates.values()]))
@@ -643,7 +643,7 @@ def extension_promotion_identities(receipt):
     tag and the digests of both platforms."""
     require(receipt.get('status') == 'passed', 'Promotion must have completed')
     extension = receipt.get('extension')
-    require(extension in extensions().PUBLISHED, 'Promotion names an unpublished extension')
+    require(extension in extensions().EXTENSIONS, 'Promotion names an unpublished extension')
     tag = extension_tag(extension)
     require(set(receipt.get('indexes', {})) == {tag}, 'Promotion indexes differ from the helper contract')
     images = receipt.get('images', {})
@@ -672,7 +672,7 @@ def health(args):
 
 def extension_health(args):
     """The same for every extension helper tag."""
-    check_tags([extension_tag(extension) for extension in extensions().PUBLISHED])
+    check_tags([extension_tag(extension) for extension in extensions().EXTENSIONS])
 
 
 def health_children(index, architectures):

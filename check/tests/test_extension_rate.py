@@ -430,20 +430,12 @@ class RateTests(unittest.TestCase):
             with self.subTest(paths=key):
                 self.assertTrue(extension_netem.rate_problems(result, RATE_BIT))
 
-    # The command line and the report.
+    # The report.
 
-    def test_rate_arguments(self):
-        args = extension_check.arguments(["--extension", "netem", "--image", "x", "--rate"])
-        self.assertEqual((args.rate, args.rate_kbit), (True, 16000))
-        self.assertFalse(extension_check.arguments(["--extension", "netem", "--image", "x"]).rate)
-        for value in ("63", "10000001", "1.5", "fast"):
-            with self.subTest(value), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-                extension_check.arguments(["--extension", "netem", "--image", "x", "--rate", "--rate-kbit", value])
-
-    def run_main(self, engine, *extra):
+    def run_check(self, engine, test=None):
         image = dict(HELPER, labels={})
 
-        def probe(extension, checked, args, output):
+        def probe(extension, checked, output):
             checked.update(status="passed", checks=[], cleanup={"status": "passed", "errors": []})
 
         output = self.output / ("main-" + str(len(list(self.output.iterdir()))))
@@ -462,39 +454,36 @@ class RateTests(unittest.TestCase):
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
                 mock.patch.object(extension_netem, "delay_scenario", return_value={"status": "passed"}), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-            code = extension_check.main(["--extension", "netem", "--image", "helper", "--output-dir", str(output),
-                                         *extra])
+            code = extension_check.check("netem", "helper", None, test, ["t"] if test else [], output)
         return code, json.loads((output / "extension-report.json").read_text())
 
     def test_without_rate_the_report_has_no_rate_profile(self):
-        code, report = self.run_main(self.engine(tc_rate=False), "--functional", "--target", "t")
+        code, report = self.run_check(self.engine(tc_rate=False), "delay")
         self.assertEqual((code, report["status"]), (0, "passed"))
         self.assertNotIn("rate", report)
 
-    def test_a_missing_parser_is_its_own_outcome_and_the_baseline_still_runs(self):
-        code, report = self.run_main(self.engine(tc_rate=False), "--functional", "--target", "t", "--delay",
-                                     "--rate")
+    def test_a_missing_parser_is_its_own_outcome_and_the_kernel_check_still_runs(self):
+        code, report = self.run_check(self.engine(tc_rate=False), "rate")
         self.assertEqual((code, report["failure_kind"]), (1, "image_unsupported"))
         rate = report["rate"]
         self.assertEqual((rate["status"], rate["stage"], rate["failure_kind"]), ("failed", "parser", "image_unsupported"))
         self.assertNotIn("kernel", rate)
         self.assertEqual(report["kernel"]["status"], "passed")
-        self.assertEqual(report["targets"]["t"]["status"], "passed")
 
     def test_a_kernel_that_drops_the_rate_stops_before_the_targets(self):
-        code, report = self.run_main(self.engine(keeps_rate=False), "--functional", "--target", "t", "--rate")
+        code, report = self.run_check(self.engine(keeps_rate=False), "rate")
         self.assertEqual((code, report["failure_kind"]), (1, "kernel_unsupported"))
         self.assertEqual((report["rate"]["stage"], report["rate"]["parser"]["status"]), ("kernel", "passed"))
         self.assertNotIn("targets", report["rate"])
 
     def test_the_quick_rate_profile_is_the_parser_alone(self):
         engine = self.engine()
-        code, report = self.run_main(engine, "--rate")
+        code, report = self.run_check(engine)
         self.assertEqual((code, report["rate"]["status"], report["rate"]["scope"]), (0, "passed", "parser"))
         self.assertTrue(all("--cap-add=NET_ADMIN" not in run for run in engine.runs))
 
     def test_the_functional_rate_profile_passes_every_stage(self):
-        code, report = self.run_main(self.engine(), "--functional", "--target", "t", "--rate", "--rate-kbit", "16000")
+        code, report = self.run_check(self.engine(), "rate")
         self.assertEqual(code, 0, report.get("error"))
         rate = report["rate"]
         self.assertEqual((rate["status"], rate["scope"], rate["rate_bit"], rate["queue_limit"]),

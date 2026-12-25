@@ -97,19 +97,12 @@ def failed(members, platform="linux/amd64"):
 class ClockContractTests(unittest.TestCase):
 
     def test_the_helper_is_published_and_gated_by_its_quick_check(self):
-        self.assertIn("clock", extension_check.PUBLISHED)
         self.assertEqual(extension_check.EXTENSIONS["clock"]["gate"], "quick")
         self.assertEqual(extension_check.EXTENSIONS["clock"]["contract"], "1")
-        args = extension_check.arguments(["--extension", "clock", "--image", "x", "--target", "t"])
-        self.assertEqual((args.extension, args.target, args.functional), ("clock", ["t"], False))
-        self.assertEqual(extension_check.arguments(["--extension", "clock", "--image", "x"]).target, [])
-        for extra in (["--functional", "--target", "t"], ["--rate"], ["--packet-faults"],
-                      ["--selector", "ipv4-tcp-u32", "--functional", "--target", "t"]):
-            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                extension_check.arguments(["--extension", "clock", "--image", "x", *extra])
-        # The other quick-only helpers still refuse a target.
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            extension_check.arguments(["--extension", "blockio", "--image", "x", "--target", "t"])
+        self.assertEqual(extension_check.EXTENSIONS["clock"]["tests"], ("load",))
+        for test, targets in (("load", ()), (None, ("ceph",))):
+            with self.subTest(test=test), self.assertRaisesRegex(extension_runtime.CheckError, "target images"):
+                extension_check.check("clock", "helper", test=test, targets=targets)
 
     def test_the_checks_are_exactly_the_contract_checks(self):
         checks, versions, interposer = extension_clock.clock_checks(filesystem(), "linux/amd64")
@@ -146,7 +139,7 @@ class ClockContractTests(unittest.TestCase):
             with self.subTest(path=path):
                 extra = ((path, {"type": "file", "mode": 0o644}),)
                 self.assertEqual(failed(filesystem(extra=extra))[0], ["interposer:single"])
-        # A manifest of the clock-probe kind, with two variants.
+        # A manifest with two variants.
         value = manifest(elf())
         value["variants"] = {"default": value["interposer"], "intercept-syscall": value["interposer"]}
         self.assertEqual(failed(filesystem(value=value))[0], ["hash", "manifest", "manifest:default-build"])
@@ -340,7 +333,7 @@ class OrchestrationTests(unittest.TestCase):
                 mock.patch.object(extension_clock, "clock_members", return_value=filesystem()), \
                 mock.patch.object(extension_runtime, "remove_container",
                                   return_value={"status": "passed", "errors": []}) as remove:
-            interposer = extension_clock.clock_quick(image, mock.Mock(probe_timeout=10), Path(directory))
+            interposer = extension_clock.clock_quick(image, Path(directory))
             log = (Path(directory) / "quick.log").read_text()
         self.assertEqual(interposer, elf())
         self.assertEqual([command[0] for command in commands], ["create", "export"])
@@ -356,7 +349,7 @@ class OrchestrationTests(unittest.TestCase):
                                   return_value=filesystem(elf(symbols=(("syscall", True),)))), \
                 mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed", "errors": []}):
             image = dict(HELPER)
-            self.assertIsNone(extension_clock.clock_quick(image, mock.Mock(probe_timeout=10), Path(directory)))
+            self.assertIsNone(extension_clock.clock_quick(image, Path(directory)))
             self.assertEqual(image["status"], "failed")
             self.assertIn("CHECK\tfailed\tsymbol:syscall\texports syscall\n", (Path(directory) / "quick.log").read_text())
 
@@ -450,25 +443,20 @@ class OrchestrationTests(unittest.TestCase):
 
     def test_a_failed_quick_check_loads_nothing(self):
         report = {"targets": {}}
-        args = mock.Mock(target=[TARGET["reference"]], platform="linux/amd64", probe_timeout=10)
+        request = extension_runtime.Request("linux/amd64", "load", (TARGET["reference"],))
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(extension_clock, "clock_quick", return_value=None), \
                 mock.patch.object(extension_clock, "clock_load") as load, self.assertRaises(extension_runtime.CheckError):
             image = dict(HELPER, cleanup={"status": "passed", "errors": []})
-            extension_clock.clock_contract(args, image, report, Path(directory))
+            extension_clock.clock_contract(request, image, report, Path(directory))
         load.assert_not_called()
 
 
 class ImageDefinitionTests(unittest.TestCase):
     """Static properties of the reference helper's build."""
 
-    def test_the_helper_pins_the_libfaketime_commit_of_the_clock_probe_helper(self):
-        pins = []
-        for helper in ("clock", "clock-probe"):
-            dockerfile = (DIRECTORY.parent / helper / "Dockerfile").read_text()
-            pins.append((re.search(r"ARG LIBFAKETIME_TAG=(\S+)\n", dockerfile).group(1),
-                         re.search(r"ARG LIBFAKETIME_COMMIT=([0-9a-f]{40})\n", dockerfile).group(1)))
-        self.assertEqual(pins[0], pins[1])
+    def test_the_build_verifies_the_pinned_libfaketime_commit(self):
+        self.assertRegex((DIRECTORY / "Dockerfile").read_text(), r"ARG LIBFAKETIME_COMMIT=[0-9a-f]{40}\n")
         build = (DIRECTORY / "build-interposer.sh").read_text()
         self.assertIn('test "$(git rev-parse HEAD)" = "$LIBFAKETIME_COMMIT"', build)
 
@@ -494,7 +482,7 @@ class ImageDefinitionTests(unittest.TestCase):
 
     def test_the_build_stage_uses_the_pinned_base_of_the_other_images(self):
         pin = re.search(r"ARG BASE_IMAGE=(\S+)", (DIRECTORY / "Dockerfile").read_text()).group(1)
-        for other in ("distros/debian-12/Dockerfile", "extensions/clock-probe/Dockerfile", "extensions/blockio/Dockerfile"):
+        for other in ("distros/debian-12/Dockerfile", "extensions/blockio/Dockerfile"):
             self.assertIn("ARG BASE_IMAGE=" + pin, (extension_check.HELPERS.parent / other).read_text())
 
 

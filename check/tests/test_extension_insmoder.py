@@ -429,11 +429,9 @@ class CheckerTests(unittest.TestCase):
             self.assertIn(str(private), log.getvalue())
 
     def test_published_quick_only_contract(self):
-        self.assertIn("insmoder", extension_check.PUBLISHED)
         self.assertEqual(extension_check.EXTENSIONS["insmoder"]["gate"], "quick")
-        for extra in (["--functional", "--target", "ceph"], ["--rate"]):
-            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                extension_check.arguments(["--extension", "insmoder", "--image", "helper", *extra])
+        with self.assertRaisesRegex(extension_runtime.CheckError, "has no test"):
+            extension_check.check("insmoder", "helper", test="delay", targets=["ceph"])
 
     def test_probe_runs_without_privilege_input_or_state(self):
         commands = []
@@ -450,7 +448,7 @@ class CheckerTests(unittest.TestCase):
                 mock.patch.object(subprocess, "run",
                                   return_value=mock.Mock(returncode=0, stdout=output, stderr="")), \
                 mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed"}):
-            extension_check.probe("insmoder", image, mock.Mock(probe_timeout=10), Path(directory))
+            extension_check.probe("insmoder", image, Path(directory))
         create = commands[0]
         self.assertIn("--network=none", create)
         self.assertIn("--cap-drop=ALL", create)

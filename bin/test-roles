@@ -24,10 +24,7 @@ def main():
     parser.add_argument("--output-dir", type=Path, help="empty directory for the report and logs (default: below artifacts/)")
     args = parser.parse_args()
     images = [image if "=" in image else "all=" + image for image in args.images]
-    return role_check.main(["--full", "--scenario", args.scenario,
-                            *(word for image in images for word in ("--image", image)),
-                            *(["--platform", args.platform] if args.platform else []),
-                            *(["--output-dir", str(args.output_dir)] if args.output_dir else [])])
+    return role_check.test(args.scenario, images, args.platform, args.output_dir)
 
 
 if __name__ == "__main__":

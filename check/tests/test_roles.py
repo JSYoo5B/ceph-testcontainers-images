@@ -34,22 +34,22 @@ class RoleSelectionTests(unittest.TestCase):
 
     def test_ordinary_rbd_has_no_auxiliary_or_rgw_requirement(self):
         images = {'essential':'core', 'client':'toolkit'}
-        self.assertEqual(role_check.runtime_sets(images,['rbd']), {'mixed':images})
+        self.assertEqual(role_check.runtime_sets(images,'rbd'), {'mixed':images})
         with self.assertRaises(role_check.CheckError):
-            role_check.runtime_sets({'essential':'core'},['rbd'])
+            role_check.runtime_sets({'essential':'core'},'rbd')
 
     def test_rgw_does_not_inherit_generic_client(self):
         images = {'essential':'core', 'rgw':'gateway-and-admin'}
-        self.assertEqual(role_check.runtime_sets(images,['rgw-multisite']), {'mixed':images})
+        self.assertEqual(role_check.runtime_sets(images,'rgw-multisite'), {'mixed':images})
 
     def test_all_and_mixed_are_independent(self):
         images = {r:r for r in contract.ROLES}
         images['all'] = 'complete'
-        sets = role_check.runtime_sets(images,None)
+        sets = role_check.runtime_sets(images,'rbd')
         self.assertEqual(sets['mixed'],{r:r for r in contract.ROLES})
         self.assertEqual(sets['all'],{r:'complete' for r in contract.ROLES})
         with self.assertRaises(role_check.CheckError):
-            role_check.runtime_sets({'essential':'core','control':'old'},['rbd'])
+            role_check.runtime_sets({'essential':'core','control':'old'},'rbd')
 
     def test_every_existing_scenario_has_an_explicit_requirement_set(self):
         self.assertEqual(set(contract.SCENARIOS),set(role_check.suite.SCENARIOS))

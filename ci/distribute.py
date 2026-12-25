@@ -168,7 +168,7 @@ def published_mapping():
     mapping = {}
     for release in releases.published():
         mapping.update(release_mapping(release))
-    for extension in publish.extensions().PUBLISHED:
+    for extension in publish.extensions().EXTENSIONS:
         mapping.update(extension_mapping(extension))
     return mapping
 
@@ -334,7 +334,7 @@ def admit(subject, source_run, progress_run=None):
         require(variant in publish.published_architectures(release),
                 "The catalogue has no " + variant + " inputs for " + release)
     else:
-        require(subject in publish.extensions().PUBLISHED,
+        require(subject in publish.extensions().EXTENSIONS,
                 "Neither <base>-<release> nor a published helper: " + repr(subject))
     for name, run in (("promotion", source_run), ("progress", progress_run)):
         require(run is None or (isinstance(run, str) and RUN.fullmatch(run) is not None),

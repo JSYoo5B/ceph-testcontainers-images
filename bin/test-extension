@@ -26,7 +26,6 @@ def main():
                         help="default: this machine's, %(default)s")
     parser.add_argument("--output-dir", type=Path, help="empty directory for the report and logs (default: below artifacts/)")
     args = parser.parse_args()
-    extension_test.admit(args.extension, args.test, args.release)
     return extension_test.run(args.extension, args.test, args.image, args.platform, args.release, args.output_dir)
 
 

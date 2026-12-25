@@ -22,10 +22,7 @@ def main():
                         help="for mgr-modules: also require this MGR module; repeat")
     parser.add_argument("--output-dir", type=Path, help="empty directory for the report and logs (default: below artifacts/)")
     args = parser.parse_args()
-    return role_check.main(["--image", args.role + "=" + args.image,
-                            *(["--platform", args.platform] if args.platform else []),
-                            *(word for name in args.mgr_module for word in ("--mgr-module", name)),
-                            *(["--output-dir", str(args.output_dir)] if args.output_dir else [])])
+    return role_check.check(args.role, args.image, args.platform, args.mgr_module, args.output_dir)
 
 
 if __name__ == "__main__":

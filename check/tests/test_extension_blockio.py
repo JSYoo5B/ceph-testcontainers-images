@@ -1,6 +1,4 @@
 """Blockio image admission and help parsing; Docker is substituted explicitly."""
-import contextlib
-import io
 from pathlib import Path
 import re
 import subprocess
@@ -18,15 +16,10 @@ OUTPUT = "".join("CHECK\tpassed\t%s\n" % name for name in extension_check.QUICK_
 class BlockioCheckTests(unittest.TestCase):
     def test_published_quick_only_contract_cannot_enter_functional_checks(self):
         # The quick check is the whole publication gate of contract 1.
-        self.assertIn("blockio", extension_check.PUBLISHED)
         self.assertEqual(extension_check.EXTENSIONS["blockio"]["gate"], "quick")
         self.assertEqual(extension_check.EXTENSIONS["blockio"]["contract"], "1")
-        self.assertEqual(extension_check.arguments(["--extension", "blockio", "--image", "helper"]).extension,
-                         "blockio")
-        for extra in (["--functional", "--target", "ceph"], ["--rate"], ["--packet-faults"],
-                      ["--selector", "ipv4-tcp-u32", "--functional", "--target", "ceph"]):
-            with self.subTest(extra=extra), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                extension_check.arguments(["--extension", "blockio", "--image", "helper", *extra])
+        with self.assertRaisesRegex(extension_runtime.CheckError, "has no test"):
+            extension_check.check("blockio", "helper", test="delay", targets=["ceph"])
 
     def test_probe_cannot_access_host_devices_or_add_capabilities(self):
         commands = []
@@ -43,7 +36,7 @@ class BlockioCheckTests(unittest.TestCase):
                 mock.patch.object(subprocess, "run",
                                   return_value=mock.Mock(returncode=0, stdout=OUTPUT, stderr="")), \
                 mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed"}):
-            extension_check.probe("blockio", image, mock.Mock(probe_timeout=10), Path(directory))
+            extension_check.probe("blockio", image, Path(directory))
         create = commands[0]
         self.assertIn("--network=none", create)
         self.assertIn("--cap-drop=ALL", create)
@@ -60,7 +53,7 @@ class BlockioCheckTests(unittest.TestCase):
                                       return_value=mock.Mock(returncode=code, stdout=output, stderr="")), \
                     mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed"}):
                 image = {"image_id": "sha256:" + "1" * 64, "platform": "linux/amd64"}
-                extension_check.probe("blockio", image, mock.Mock(probe_timeout=10), Path(directory))
+                extension_check.probe("blockio", image, Path(directory))
                 self.assertEqual(image["status"], "failed")
 
     def test_help_parser_rejects_a_missing_option_and_a_loader_failure(self):

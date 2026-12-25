@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from catalog import releases
-from check import extension_check, extension_test, role_check
+from check import extension_check, role_check
 
 
 def main():
@@ -21,7 +21,7 @@ def main():
                         help="default: this machine's, %(default)s")
     parser.add_argument("--output-dir", type=Path, help="empty directory for the report and logs (default: below artifacts/)")
     args = parser.parse_args()
-    return extension_test.run(args.extension, extension_test.CHECK, args.image, args.platform, output=args.output_dir)
+    return extension_check.check(args.extension, args.image, args.platform, output=args.output_dir)
 
 
 if __name__ == "__main__":
