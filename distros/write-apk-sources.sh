@@ -1,9 +1,12 @@
 #!/bin/sh
-# Keep Alpine's installed-package identities, SPDX expressions and exact aports
-# recipe commits. The Dockerfile records any ELF stack-header adjustment.
+# Record the installed packages of an Alpine source image with their SPDX
+# license expressions and exact aports recipe commits. grow-mirror-stack.py
+# records the ELF stack-header adjustment.
 set -eu
 directory=${SOURCE_NOTICE_DIR:-/usr/share/ceph-testcontainers}
 database=${APK_INSTALLED_DB:-/lib/apk/db/installed}
+. "${OS_RELEASE:-/etc/os-release}"
+branch=${VERSION_ID%.*}
 mkdir -p "$directory"
 {
     printf '# package\tversion\tsource-package\tlicense\taports-commit\tproject-url\n'
@@ -25,14 +28,14 @@ mkdir -p "$directory"
 cat > "$directory/SOURCES.txt" <<NOTICE
 Ceph testcontainers Alpine image: licenses and corresponding source
 
-This image contains Alpine ${ALPINE_BRANCH} packages listed in
+This image contains Alpine v$branch packages listed in
 source-packages.txt. Each row records its version, source package (origin),
 SPDX license expression, aports commit and upstream project URL. Package
 notices supplied by those packages are retained.
-Ceph's upstream license notice is /usr/share/licenses/ceph/COPYING.
-When present, modifications.json records the cephfs-mirror ELF GNU_STACK
+The packages omit Ceph's license notice; the role images carry it as
+/usr/share/doc/ceph/COPYING. When present, modifications.json records the cephfs-mirror ELF GNU_STACK
 size adjustment, with original and modified hashes. Executable code and
-stack permission flags are unchanged; distros/alpine-3.24/Dockerfile contains the
+stack permission flags are unchanged; distros/grow-mirror-stack.py is the
 complete adjustment procedure.
 
 Corresponding source, patches and build instructions are identified by each
@@ -44,5 +47,5 @@ package's aports commit and origin:
 - Alpine source archives: https://distfiles.alpinelinux.org/distfiles/
 - Ceph ${CEPH_RELEASE}: https://github.com/ceph/ceph/tree/v${CEPH_RELEASE}
 
-Built with https://github.com/JSYoo5B/ceph-testcontainers-images (distros/alpine-3.24).
+Built with https://github.com/JSYoo5B/ceph-testcontainers-images (distros/alpine-$branch).
 NOTICE

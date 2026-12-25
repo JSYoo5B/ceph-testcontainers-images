@@ -32,7 +32,6 @@ SCENARIOS = tuple(suite.SCENARIOS)
 # module checker runs under the interpreter of the image it checks.
 UNITS = {"catalog": ("3.9",), "check": ("3.9", "3.12"), "ci": ("3.9",), "distros": ("3.9",), "roles": ("3.9",)}
 ALL = "*"
-BASES = ("official", *releases.BASES.values())
 # What a changed path starts, first match only: unit areas, helpers, and role
 # bases. An unlisted path starts every unit area.
 RULES = (
@@ -40,7 +39,7 @@ RULES = (
     *((area + "/tests/*", (area,), (), ()) for area in UNITS),
     # The commands, which the checks of the images run.
     *(("bin/" + name, ("check",), (), ALL) for name in ("extract-roles", "check-role")),
-    ("bin/build-source", ("check",), (), tuple(releases.BASES.values())),
+    ("bin/build-source", ("check",), (), tuple(releases.BASES)),
     ("bin/*-extension", ("check",), ALL, ()),
     ("bin/*", ("check",), (), ()),
     # Shared inputs of every helper build or check, and of the role checks.
@@ -61,12 +60,11 @@ RULES = (
     *(("check/extension_" + name + ".py", ("check",), (name,), ()) for name in ("netem", "clock", "capture")),
     # The source images, the role extraction and its requirement check.
     ("roles/*", ("check", "roles"), (), ALL),
-    ("distros/source.py", ("distros",), (), tuple(releases.BASES.values())),
-    *(("distros/" + base + "/*", ("distros",), (), (base,)) for base in releases.BASES.values()),
-    ("distros/*", ("distros",), (), ()),
+    *(("distros/" + base + "/*", ("distros",), (), (base,)) for base in releases.BASES),
+    ("distros/*", ("distros",), (), tuple(releases.BASES)),
     ("catalog/releases.py", ALL, (), ALL),
     # The catalogue's data and the publication scripts build nothing.
-    ("catalog/releases.json", ALL, (), ()),
+    ("catalog/*.json", ALL, (), ()),
     ("ci/cohort.py", ("ci",), (), ALL),
     ("ci/publish.py", ("ci",), (), ()),
     ("ci/*", ("ci",), (), ()),
@@ -95,15 +93,13 @@ def steps(units=(), helpers=(), roles=()):
 
 
 def default_bases():
-    return ["official", *(releases.base(releases.DEFAULT, name) for name in releases.DISTRIBUTIONS)]
+    return [variant for variant in releases.VARIANTS if releases.architectures(releases.DEFAULT, variant)]
 
 
 def base_cells(base):
     """The cohorts of one release on a base."""
     release = releases.DEFAULT if base == "official" else releases.representative(base)
-    variant = base if base == "official" else next(
-        name for name in releases.DISTRIBUTIONS if releases.base(release, name) == base)
-    return [role_cell(release, variant, architecture) for architecture in releases.release(release)[variant]["architectures"]]
+    return [role_cell(release, base, architecture) for architecture in releases.architectures(release, base)]
 
 
 def changed(paths):
@@ -119,7 +115,7 @@ def changed(paths):
     return steps(units,
                  [helper_cell(helper, architecture) for helper in HELPERS if helper in helpers
                   for architecture in releases.ARCHITECTURES],
-                 [cell for base in BASES if base in bases for cell in base_cells(base)])
+                 [cell for base in releases.VARIANTS if base in bases for cell in base_cells(base)])
 
 
 def one_of(kind, value, choices):
@@ -240,7 +236,7 @@ def listing():
     for variant in releases.VARIANTS:
         lines.append("  " + variant + " on " + ", ".join(
             name + ("" if len(arches) == len(releases.ARCHITECTURES) else " (" + arches[0] + " only)")
-            for name in releases.names() for arches in [releases.release(name)[variant]["architectures"]] if arches))
+            for name in releases.names() for arches in [releases.architectures(name, variant)] if arches))
     lines.append("codenames: " + ", ".join(codenames()))
     return "\n".join(lines)
 

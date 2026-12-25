@@ -18,7 +18,7 @@ on:
         description: The one base to distribute
         required: true
         type: choice
-        options: [official, debian, ubuntu]
+        options: [official, debian-12, ubuntu-22.04, ubuntu-24.04, alpine-3.23, alpine-3.24]
       run_id:
         description: 'The publish-roles run that made the passed promotion'
         required: true

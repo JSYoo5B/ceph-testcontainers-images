@@ -98,7 +98,7 @@ class CohortBuildTests(unittest.TestCase):
         self.assertEqual(checks[-1][-4:],['--mgr-module','dashboard','--mgr-module','volumes'])
         self.assertFalse(any('--mgr-module' in command for command in checks[:-1]))
         # Distribution variants build their source first and publish no mgr-modules role.
-        source,extract,*checks=self.run_cohort(variant='debian')
+        source,extract,*checks=self.run_cohort(variant='debian-12')
         self.assertEqual(source,['build-source','debian-12','20.2.4','--platform','linux/amd64'])
         self.assertEqual(extract[1],'ceph-source:debian12-20.2.4')
         self.assertFalse(any('mgr-module' in item for command in checks for item in command))
@@ -107,7 +107,7 @@ class CohortBuildTests(unittest.TestCase):
         save=self.run_cohort('--save','images.tar')[-1]
         self.assertEqual(save[:4],['docker','save','--output','images.tar'])
         self.assertEqual(set(save[4:]),set(cohort.image_tags('20.2.4','official').values()))
-        for variant,failed in (('debian','build-source'),('official','extract-roles')):
+        for variant,failed in (('debian-12','build-source'),('official','extract-roles')):
             with self.subTest(failed=failed),self.assertRaises(cohort.subprocess.CalledProcessError):
                 self.run_cohort('--save','images.tar',raising=(failed,),variant=variant)
 
@@ -153,14 +153,14 @@ class CohortPreflightTests(unittest.TestCase):
         code, record, calls = self.run_ci('21.2.0', 'official', 'amd64', v3)
         self.assertEqual((code, record['status'], len(calls)), (0, 'passed', 8))
         # Other cohorts never consult the CPU probe.
-        for release, variant, architecture in (('21.2.0', 'official', 'arm64'), ('21.2.0', 'debian', 'amd64'),
+        for release, variant, architecture in (('21.2.0', 'official', 'arm64'), ('21.2.0', 'debian-12', 'amd64'),
                                                ('20.2.4', 'official', 'amd64')):
             code, record, calls = self.run_ci(release, variant, architecture, OSError('not consulted'))
             self.assertEqual((code, record['status']), (0, 'passed'))
             self.assertTrue(calls)
 
     def test_unavailable_cohorts_are_refused_before_any_build(self):
-        for release, variant in (('19.2.0', 'debian'), ('19.2.6', 'ubuntu')):
+        for release, variant in (('19.2.0', 'debian-12'), ('19.2.6', 'ubuntu-22.04')):
             with self.subTest(release=release):
                 code, record, calls = self.run_ci(release, variant, 'arm64', '')
                 self.assertEqual((code, record['status'], calls), (2, 'unavailable', []))

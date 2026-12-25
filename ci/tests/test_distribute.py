@@ -112,9 +112,13 @@ class Registries:
 
 def release_receipt(registries, release=RELEASE, start=1000, variant="official"):
     """A passed promotion of one base, published in the canonical repository."""
-    architectures = publish.published_architectures(release)[variant]
+    if variant in publish.releases.FORMER_VARIANTS:
+        architectures = publish.releases.published_architectures(release)[variant]
+        roles = publish.releases.published_roles(release, variant)
+    else:
+        architectures, roles = publish.available_architectures(release)[variant], publish.active_roles(variant)
     images, indexes, number = {a: {} for a in architectures}, {}, start
-    for role in publish.active_roles(variant):
+    for role in roles:
         children = {}
         for architecture in architectures:
             number += 1
@@ -173,13 +177,13 @@ class DistributionTests(unittest.TestCase):
                              "destinations": ["ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1",
                                               "docker.io/jsyoo5b/ceph-testcontainers-netem:v1"],
                              "architectures": ["amd64", "arm64"]}})
-        mapping = {tag: value for v in publish.VARIANTS for tag, value in distribute.release_mapping(RELEASE, v).items()}
+        mapping = {tag: value for v in publish.available_architectures(RELEASE) for tag, value in distribute.release_mapping(RELEASE, v).items()}
         # The optional mgr-modules role only where the catalogue publishes it.
         self.assertIn(REGISTRY + ":official-" + RELEASE + "-mgr-modules", mapping)
-        self.assertNotIn(REGISTRY + ":debian-" + RELEASE + "-mgr-modules", mapping)
-        self.assertEqual(len(mapping), sum(len(publish.active_roles(v)) for v in publish.VARIANTS))
+        self.assertNotIn(REGISTRY + ":debian12-" + RELEASE + "-mgr-modules", mapping)
+        self.assertEqual(len(mapping), sum(len(publish.active_roles(v)) for v in publish.available_architectures(RELEASE)))
         # An unavailable architecture is not expected in the destination either.
-        for variant, architectures in (("debian", ["amd64"]), ("ubuntu", ["amd64", "arm64"])):
+        for variant, architectures in (("debian-12", ["amd64"]), ("ubuntu-22.04", ["amd64", "arm64"])):
             unavailable = distribute.release_mapping(UNAVAILABLE_RELEASE, variant)
             self.assertEqual(set(unavailable), {publish.release_tag(UNAVAILABLE_RELEASE, variant, role)
                                                 for role in publish.active_roles(variant)})
@@ -194,10 +198,11 @@ class DistributionTests(unittest.TestCase):
     def test_reef_distribution_omits_unavailable_debian_inputs(self):
         first = distribute.release_mapping("18.2.0")
         self.assertEqual(set(first), {publish.release_tag("18.2.0", variant, role)
-                                     for variant in ("official", "ubuntu") for role in publish.active_roles(variant)})
+                                     for variant in ("official", "ubuntu")
+                                     for role in publish.releases.published_roles("18.2.0", variant)})
         self.assertTrue(all(value["architectures"] == ["amd64", "arm64"] for value in first.values()))
         later = distribute.release_mapping("18.2.8")
-        for role in publish.active_roles("debian"):
+        for role in publish.releases.published_roles("18.2.8", "debian"):
             self.assertEqual(later[publish.release_tag("18.2.8", "debian", role)]["architectures"], ["amd64"])
 
     def test_promotion_copies_each_accepted_index_by_digest_to_both_registries(self):
@@ -293,9 +298,9 @@ class DistributionTests(unittest.TestCase):
 
     def test_destinations_keep_exactly_the_promoted_platforms(self):
         registries = Registries()
-        receipt = release_receipt(registries, UNAVAILABLE_RELEASE, variant="debian")
-        debian = "ghcr.io/jsyoo5b/ceph-testcontainers-all:debian-" + UNAVAILABLE_RELEASE
-        source = publish.release_tag(UNAVAILABLE_RELEASE, "debian", "all")
+        receipt = release_receipt(registries, UNAVAILABLE_RELEASE, variant="debian-12")
+        debian = "ghcr.io/jsyoo5b/ceph-testcontainers-all:debian12-" + UNAVAILABLE_RELEASE
+        source = publish.release_tag(UNAVAILABLE_RELEASE, "debian-12", "all")
         self.assertEqual(len(receipt["indexes"][source]["manifests"]), 1)
         with tempfile.TemporaryDirectory() as temporary:
             error, saved = self.distribute(registries, receipt, Path(temporary))
@@ -303,8 +308,8 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(saved["destinations"][debian]["platforms"], {"amd64": receipt["images"]["amd64"]["all"]})
         # A destination whose platform image did not arrive is not public.
         registries = Registries()
-        receipt = release_receipt(registries, UNAVAILABLE_RELEASE, variant="ubuntu")
-        dropped = "docker.io/jsyoo5b/ceph-testcontainers-all:ubuntu-" + UNAVAILABLE_RELEASE
+        receipt = release_receipt(registries, UNAVAILABLE_RELEASE, variant="ubuntu-22.04")
+        dropped = "docker.io/jsyoo5b/ceph-testcontainers-all:ubuntu22.04-" + UNAVAILABLE_RELEASE
         registries.drop.add((dropped, "arm64"))
         with tempfile.TemporaryDirectory() as temporary:
             error, saved = self.distribute(registries, receipt, Path(temporary))
@@ -314,13 +319,13 @@ class DistributionTests(unittest.TestCase):
         self.assertIn("linux/arm64", saved["destinations"][dropped]["error"])
         # A destination that reads back as another index fails its readback.
         registries = Registries()
-        receipt = release_receipt(registries, variant="ubuntu")
-        rewritten = "ghcr.io/jsyoo5b/ceph-testcontainers-cephfs:ubuntu-" + RELEASE
+        receipt = release_receipt(registries, variant="ubuntu-24.04")
+        rewritten = "ghcr.io/jsyoo5b/ceph-testcontainers-cephfs:ubuntu24.04-" + RELEASE
         original = registries.run
         def rewrite(command):
             original(command)
             if command[5] == rewritten:
-                registries.add_index("ghcr.io/jsyoo5b/ceph-testcontainers-cephfs", "ubuntu-" + RELEASE, digest(7777),
+                registries.add_index("ghcr.io/jsyoo5b/ceph-testcontainers-cephfs", "ubuntu24.04-" + RELEASE, digest(7777),
                                      {"amd64": digest(7778), "arm64": digest(7779), "s390x": digest(7780)})
             return ""
         registries.run = rewrite
@@ -365,8 +370,7 @@ class DistributionTests(unittest.TestCase):
 
     def test_health_compares_every_distributed_tag_with_its_canonical_tag(self):
         registries = Registries()
-        published = [(release, variant) for release in publish.releases.published() for variant in publish.VARIANTS
-                     if publish.releases.published_roles(release, variant)]
+        published = [(release, variant) for release in publish.releases.published() for variant in publish.releases.published_architectures(release)]
         for n, (release, variant) in enumerate(published):
             release_receipt(registries, release, start=100000 + 100 * n, variant=variant)
         for n, extension in enumerate(publish.extensions().EXTENSIONS):
@@ -392,8 +396,7 @@ class DistributionTests(unittest.TestCase):
         problems = stderr.getvalue().splitlines()
         self.assertEqual(len([p for p in problems if "ceph-testcontainers-netem:v1 is publicly read as" in p]), 2)
         self.assertEqual(len([p for p in problems if p.startswith("docker.io/jsyoo5b/ceph-testcontainers-rgw:")]),
-                         sum(len(publish.releases.published_roles(r, v)) > 0 for r in publish.releases.published()
-                             for v in publish.VARIANTS))
+                         sum(len(publish.releases.published_architectures(r)) for r in publish.releases.published()))
         self.assertIn("ghcr.io/jsyoo5b/ceph-testcontainers-all:debian-" + RELEASE
                       + ": the linux/arm64 image is not publicly readable (HTTP 404) (canonical "
                       + publish.release_tag(RELEASE, "debian", "all") + ")", problems)
@@ -515,8 +518,8 @@ class SingleVersionTests(unittest.TestCase):
         registries = Registries()
         for bad in ("", "all", "ALL", "19.2.7,20.2.5", "19.2.7 20.2.5", "19.2.*", "*", "19.2", "19.2.99",
                     " 19.2.7", "19.2.7\n", "latest", "netem,capture", "unknown",
-                    RELEASE, "official", "official-", "official-all", "official-19.2.99", "alpine-" + RELEASE,
-                    "debian-18.2.0", "official-20.2.5,20.2.6"):
+                    RELEASE, "official", "official-", "official-all", "official-19.2.99", "alpine-3.24-" + RELEASE, "debian-" + RELEASE,
+                    "debian-12-18.2.0", "official-20.2.5,20.2.6"):
             with self.subTest(subject=bad), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 # The artifact does not even exist: admission fails first.

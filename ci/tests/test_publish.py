@@ -114,7 +114,7 @@ class PublicationTests(unittest.TestCase):
             run.assert_not_called()
             # A cohort that the catalogue marks unavailable is refused even with a passing report.
             publish.save(root / "check-report.json", report(UNAVAILABLE_RELEASE))
-            args = SimpleNamespace(reports=root, variant="debian", architecture="arm64",
+            args = SimpleNamespace(reports=root, variant="debian-12", architecture="arm64",
                                    release=UNAVAILABLE_RELEASE)
             with mock.patch.object(publish, "run") as run, self.assertRaisesRegex(publish.PublishError, "unavailable"):
                 publish.stage(args)
@@ -184,11 +184,11 @@ class PublicationTests(unittest.TestCase):
                 self.stage(root, value)
 
     def test_distributions_publish_no_mgr_modules_role(self):
-        value = report(variant="debian")
+        value = report(variant="debian-12")
         self.assertNotIn("mgr-modules", value["images"])
-        publish.validate_reports([value], "arm64", RELEASE, "debian")
+        publish.validate_reports([value], "arm64", RELEASE, "debian-12")
         with self.assertRaises(publish.PublishError):
-            publish.validate_reports([report()], "arm64", RELEASE, "debian")
+            publish.validate_reports([report()], "arm64", RELEASE, "debian-12")
         with self.assertRaises(publish.PublishError):
             publish.validate_reports([value], "arm64", RELEASE, "official")
 
@@ -207,7 +207,7 @@ class PublicationTests(unittest.TestCase):
         indexes = [tag for tag in tags if "@" not in tag]
         self.assertIn(publish.REGISTRY + ":official-" + RELEASE + "-mgr-modules", indexes)
         self.assertNotIn(publish.REGISTRY + ":debian-" + RELEASE + "-mgr-modules", indexes)
-        self.assertEqual(len(indexes), sum(len(publish.releases.published_roles(RELEASE, v)) for v in publish.VARIANTS))
+        self.assertEqual(len(indexes), sum(len(publish.releases.published_roles(RELEASE, v)) for v in publish.releases.published_architectures(RELEASE)))
         # A same-tag republication changes the platform digests; the check
         # follows the tag and compares against no recorded digest.
         tags.clear()
@@ -216,7 +216,7 @@ class PublicationTests(unittest.TestCase):
                               for a in publish.ARCHITECTURES]}), mock.patch("sys.stdout"):
             publish.health(SimpleNamespace(releases=[RELEASE]))
         with self.assertRaises(KeyError):
-            publish.releases.published_role(RELEASE, "debian", "mgr-modules")
+            publish.releases.published_role(RELEASE, "debian-12", "mgr-modules")
 
     def test_uploaded_config_platform_and_layers_must_match_tested_image(self):
         entry = {"digest": digest(11), "config_digest": digest(1), "architecture": "arm64",
@@ -273,7 +273,7 @@ class PublicationTests(unittest.TestCase):
             self.assertEqual(len(publish.collect_candidates(root, "a" * 40, "123-1", RELEASE, "official")), 2)
             for revision, run_id, release, variant in (
                     ("b" * 40, "123-1", RELEASE, "official"), ("a" * 40, "124-1", RELEASE, "official"),
-                    ("a" * 40, "123-1", "19.2.5", "official"), ("a" * 40, "123-1", RELEASE, "debian")):
+                    ("a" * 40, "123-1", "19.2.5", "official"), ("a" * 40, "123-1", RELEASE, "debian-12")):
                 with self.assertRaises(publish.PublishError):
                     publish.collect_candidates(root, revision, run_id, release, variant)
             (root / "official-arm64/candidate.json").unlink()
@@ -380,13 +380,13 @@ class PublicationTests(unittest.TestCase):
         with mock.patch.object(publish, "manifest", side_effect=publish.PublishError("unauthorized")), \
                 self.assertRaises(publish.PublishError):
             publish.previous_manifest("ghcr.io/x")
-        self.assertEqual(publish.release_tag("19.2.5", "ubuntu", "essential", "arm64"),
-                         publish.REGISTRY + ":ubuntu-19.2.5-essential-linux-arm64")
+        self.assertEqual(publish.release_tag("19.2.5", "ubuntu-22.04", "essential", "arm64"),
+                         publish.REGISTRY + ":ubuntu22.04-19.2.5-essential-linux-arm64")
 
 
     def test_health_reports_release_tags_whose_platform_images_were_deleted(self):
         present = {publish.REGISTRY + "@" + digest(n) for n in (1, 2)}
-        indexes = {publish.releases.published_role(RELEASE,v,r) for v in publish.VARIANTS
+        indexes = {publish.releases.published_role(RELEASE,v,r) for v in publish.releases.published_architectures(RELEASE)
                    for r in publish.releases.published_roles(RELEASE,v)}
         def raw(reference):
             if reference not in indexes:
@@ -407,25 +407,25 @@ class PublicationTests(unittest.TestCase):
 
     def test_only_available_catalogued_cohorts_are_required_for_promotion(self):
         def collect():
-            return publish.collect_candidates(root, "a" * 40, "123-1", UNAVAILABLE_RELEASE, "debian")
+            return publish.collect_candidates(root, "a" * 40, "123-1", UNAVAILABLE_RELEASE, "debian-12")
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); candidates(root, UNAVAILABLE_RELEASE, "debian")
+            root = Path(temporary); candidates(root, UNAVAILABLE_RELEASE, "debian-12")
             # A candidate for an unavailable cohort is foreign, not an extra child.
             with self.assertRaises(publish.PublishError):
                 collect()
-            (root / "debian-arm64/candidate.json").unlink()
-            self.assertEqual(set(collect()), {("debian", "amd64")})
+            (root / "debian-12-arm64/candidate.json").unlink()
+            self.assertEqual(set(collect()), {("debian-12", "amd64")})
             # A failed available cohort cannot be omitted to make the base publish.
-            (root / "debian-amd64/candidate.json").unlink()
+            (root / "debian-12-amd64/candidate.json").unlink()
             with self.assertRaises(publish.PublishError):
                 collect()
             # A base without any input has nothing to publish.
-            with self.assertRaisesRegex(publish.PublishError, "no debian inputs"):
-                publish.collect_candidates(root, "a" * 40, "123-1", "18.2.0", "debian")
+            with self.assertRaisesRegex(publish.PublishError, "no debian-12 inputs"):
+                publish.collect_candidates(root, "a" * 40, "123-1", "18.2.0", "debian-12")
 
     def test_promotion_without_an_unavailable_child_and_its_health(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); candidates(root / "candidates", UNAVAILABLE_RELEASE, "debian", ("amd64",))
+            root = Path(temporary); candidates(root / "candidates", UNAVAILABLE_RELEASE, "debian-12", ("amd64",))
             observed = {}
             def run(command):
                 tag = command[command.index("--tag") + 1]
@@ -438,14 +438,14 @@ class PublicationTests(unittest.TestCase):
                 return {"manifests": [{"platform": {"os": "linux", "architecture": a}, "digest": ref.split("@", 1)[1]}
                                       for a, ref in zip(("amd64",), observed[tag])]}
             args = SimpleNamespace(candidates=root / "candidates", revision="a" * 40, run_id="123-1",
-                                   release=UNAVAILABLE_RELEASE, variant="debian", output=root / "promotion.json")
+                                   release=UNAVAILABLE_RELEASE, variant="debian-12", output=root / "promotion.json")
             with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                     mock.patch.object(publish, "raw_manifest", side_effect=raw), mock.patch.object(publish, "verify_image") as verify:
                 publish.promote(args)
             self.assertEqual(verify.call_count, 6)
-            debian = publish.release_tag(UNAVAILABLE_RELEASE, "debian", "essential")
+            debian = publish.release_tag(UNAVAILABLE_RELEASE, "debian-12", "essential")
             self.assertEqual(len(observed[debian]), 1)
-            self.assertNotIn(publish.release_tag(UNAVAILABLE_RELEASE, "debian", "essential", "arm64"), observed)
+            self.assertNotIn(publish.release_tag(UNAVAILABLE_RELEASE, "debian-12", "essential", "arm64"), observed)
             saved = json.loads(args.output.read_text())
             self.assertEqual((len(saved["platforms"]), len(saved["indexes"])), (6, 6))
             with mock.patch.object(publish, "check_tags") as checked:
@@ -462,7 +462,7 @@ class PublicationTests(unittest.TestCase):
             checked.assert_not_called()
 
     def test_single_platform_health_still_refuses_extra_missing_or_foreign_children(self):
-        tag = publish.release_tag(UNAVAILABLE_RELEASE, "debian", "all")
+        tag = publish.release_tag(UNAVAILABLE_RELEASE, "debian-12", "all")
         child = publish.REGISTRY + "@" + digest(1)
         index = {"manifests": [{"platform": {"os": "linux", "architecture": "amd64"}, "digest": digest(1)}]}
         def raw(reference):

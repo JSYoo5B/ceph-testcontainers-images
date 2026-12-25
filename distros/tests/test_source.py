@@ -1,4 +1,6 @@
 """The Docker build of each source image, without an engine or registry."""
+from pathlib import Path
+import re
 import subprocess
 import unittest
 
@@ -12,7 +14,7 @@ def words(command, option):
 
 class SourceBuildTests(unittest.TestCase):
     def test_a_build_loads_one_local_image_and_uses_no_registry(self):
-        for base, available in releases.prepared().items():
+        for base, available in releases.BASES.items():
             with self.subTest(base=base):
                 calls = []
                 release = list(available)[0]
@@ -23,23 +25,27 @@ class SourceBuildTests(unittest.TestCase):
                 self.assertIn("--load", command)
                 self.assertFalse([word for word in command if word == "--push" or word.startswith("--cache-")])
                 self.assertEqual((words(command, "-t"), words(command, "--platform")), ([name], ["linux/amd64"]))
-                self.assertTrue(command[-1].endswith("distros/" + base))
+                self.assertEqual(words(command, "--file"), [str(source.HERE / base / "Dockerfile")])
+                self.assertEqual(command[-1], str(source.HERE))
 
-    def test_catalogued_build_arguments_reach_docker_as_whole_words(self):
-        for base, suite in (("debian-12", "bookworm"), ("ubuntu-24.04", "noble")):
-            with self.subTest(base=base):
-                values = words(source.command(base, "21.2.0", "linux/amd64", "name"), "--build-arg")
-                version = "21.2.0-1" + suite
-                self.assertIn("CEPH_MGR_PACKAGES=ceph-mgr-mirroring=%s ceph-mgr-snap-schedule=%s" % (version, version), values)
-                self.assertIn("CEPH_PACKAGE_VERSION=" + version, values)
-        for base, release in (("ubuntu-22.04", "18.2.0"), ("debian-12", "18.2.2")):
-            self.assertIn("CEPH_MGR_PACKAGES=python3-distutils python3-bcrypt",
-                          words(source.command(base, release, "linux/amd64", "name"), "--build-arg"))
+    def test_the_ceph_version_and_the_platform_are_the_only_inputs(self):
+        for base, available in releases.BASES.items():
+            for release in available:
+                with self.subTest(base=base, release=release):
+                    command = source.command(base, release, "linux/amd64", "name")
+                    self.assertEqual(words(command, "--build-arg"), ["CEPH_RELEASE=" + release])
+            dockerfile = Path(words(command, "--file")[0]).read_text()
+            self.assertEqual(set(re.findall(r"^ARG (.+)$", dockerfile, re.M)), {"CEPH_RELEASE"})
+            # The base is pinned, and no Ceph patch version is named.
+            for image in re.findall(r"^FROM (\S+:\S+)", dockerfile, re.M):
+                self.assertRegex(image, r"@sha256:[0-9a-f]{64}$")
+            self.assertEqual(re.findall(r"\b\d\d\.2\.\d+", dockerfile), [])
 
     def test_an_unavailable_combination_is_refused_with_the_choices(self):
         for base, release, platform, choice in (
                 ("ubuntu-26.04", "20.2.6", "linux/amd64", "ubuntu-24.04"), ("official", "20.2.6", "linux/amd64", "already is"),
-                ("ubuntu-24.04", "20.2.3", "linux/amd64", "20.2.6"), ("debian-12", "1.2.3", "linux/amd64", "19.2.5"),
+                ("ubuntu-24.04", "20.2.3", "linux/amd64", "20.2.6"), ("alpine-3.23", "19.2.4", "linux/amd64", "19.2.3"),
+                ("debian-12", "1.2.3", "linux/amd64", "19.2.5"),
                 ("debian-12", "18.2.8", "linux/arm64", "linux/amd64")):
             with self.subTest(base=base, release=release), self.assertRaisesRegex(ValueError, choice):
                 source.build(base, release, platform, execute=lambda *_, **__: self.fail("nothing may be built"))

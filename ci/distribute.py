@@ -135,7 +135,7 @@ def registry_command(function, *args):
 
 
 def release_destinations(release, variant, role):
-    return [namespace + "/" + PREFIX + role + ":" + variant + "-" + release for namespace in NAMESPACES]
+    return [namespace + "/" + PREFIX + role + ":" + releases.tag_name(variant) + "-" + release for namespace in NAMESPACES]
 
 
 def extension_destinations(extension):
@@ -147,10 +147,11 @@ def release_mapping(release, variant=None):
     """{canonical index tag: {destinations, architectures}} for a release: every
     contract role of the given variant (what a promotion publishes), or without
     one the roles of every variant that the catalogue records as published."""
-    platforms = publish.published_architectures(release)
     if variant:
-        platforms, roles = {variant: platforms[variant]}, publish.active_roles
+        platforms, roles = {variant: publish.available_architectures(release)[variant]}, publish.active_roles
     else:
+        platforms = {name: list(arches) for name, arches in releases.published_architectures(release).items()}
+
         def roles(name):
             return releases.published_roles(release, name)
     return {publish.release_tag(release, variant, role): {
@@ -325,13 +326,13 @@ def admit(subject, source_run, progress_run=None):
     release or one published helper, and the runs it is read from, refused
     before any artifact or registry is read."""
     require(isinstance(subject, str) and subject, "Select exactly one release base or helper to distribute")
-    variant, separator, release = subject.partition("-")
+    variant, separator, release = subject.rpartition("-")
     if separator and variant in publish.VARIANTS:
         try:
             releases.single(release)
         except ValueError as error:
             raise publish.PublishError(str(error))
-        require(variant in publish.published_architectures(release),
+        require(variant in publish.available_architectures(release),
                 "The catalogue has no " + variant + " inputs for " + release)
     else:
         require(subject in publish.extensions().EXTENSIONS,

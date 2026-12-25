@@ -1,17 +1,16 @@
-"""Ceph releases this repository builds, checks and publishes, with their exact inputs.
+"""Ceph releases this repository builds, checks and publishes.
 
-Every image input that depends on the Ceph release lives in releases.json: the
-official source index and its native children, and for each distribution its
-pinned base image, the download.ceph.com suite, the exact package versions and
-the APT metadata that establishes them. A variant/architecture cohort that has
-no usable input is listed as unavailable with its reason, and a cohort whose
-source executables need a newer x86-64 level names it (docs/RELEASES.md).
+releases.json holds the official image of every release: the source index and
+its native children, by digest, and the newer x86-64 level that a child's
+executables need, if any. bases.json lists, for each base OS version in
+distros/, the releases that have packages for it and their architectures; a
+combination that is not listed has no usable packages (docs/RELEASES.md).
 
-A published release also names the roles each variant has published. Consumers
-select those images by tag; no digest of a published image is recorded here.
-It also lists the helpers that passed their functional test on it, which is
-what a publication of the helper tests again, and any helper that cannot work
-on it with the reason.
+A variant is official or one of those bases. A published release also names
+the roles each variant has published. Consumers select those images by tag; no
+digest of a published image is recorded here. It also lists the helpers that
+passed their functional test on it, which is what a publication of the helper
+tests again, and any helper that cannot work on it with the reason.
 """
 import json
 from pathlib import Path
@@ -19,12 +18,6 @@ import platform
 import re
 
 DEFAULT = "20.2.4"
-VARIANTS = ("official", "debian", "ubuntu")
-DISTRIBUTIONS = ("debian", "ubuntu")
-# The base OS version of each package suite, which names its directory in distros/.
-BASES = {"bookworm": "debian-12", "jammy": "ubuntu-22.04", "noble": "ubuntu-24.04"}
-# Bases with a source image outside the catalogue, which are never published.
-EXPERIMENTAL = {"alpine-3.24": {"19.2.4": ("amd64", "arm64")}}
 ARCHITECTURES = ("amd64", "arm64")
 ROLES = ("essential", "client", "cephfs", "rbd-aux", "rgw", "all")
 # Optional roles, published only for the listed variants: mgr-modules is
@@ -34,9 +27,30 @@ OPTIONAL_ROLES = {"mgr-modules": ("official",)}
 TARGETED_HELPERS = ("netem", "capture", "clock")
 RUNNERS = {"amd64": "ubuntu-24.04", "arm64": "ubuntu-24.04-arm"}
 CATALOGUE = Path(__file__).with_name("releases.json")
+BASE_CATALOGUE = Path(__file__).with_name("bases.json")
+# Tags published before a tag named its base OS version, with the bases that
+# they were built on. They receive no new release.
+FORMER_VARIANTS = {"debian": ("debian-12",), "ubuntu": ("ubuntu-24.04", "ubuntu-22.04")}
 REGISTRY = "ghcr.io/jsyoo5b/ceph-testcontainers-images"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
+
+
+def load_bases(path=None):
+    """{base: {release: architectures}}, the releases that have packages for each base."""
+    data = json.loads((path or BASE_CATALOGUE).read_text())
+    for base, available in data.items():
+        if not re.fullmatch(r"[a-z]+-[0-9]+(\.[0-9]+)?", base) or not available:
+            raise ValueError("Invalid base OS version: " + repr(base))
+        for name, arches in available.items():
+            if (not VERSION.fullmatch(name) or not isinstance(arches, list) or not arches
+                    or len(arches) != len(set(arches)) or not set(arches) <= set(ARCHITECTURES)):
+                raise ValueError("Invalid packages of " + base + ": " + repr(name))
+    return data
+
+
+BASES = load_bases()
+VARIANTS = ("official", *BASES)
 
 
 def load(path=None):
@@ -44,49 +58,22 @@ def load(path=None):
     if data.get("schema") != 1 or not isinstance(data.get("releases"), dict) or DEFAULT not in data["releases"]:
         raise ValueError("Invalid release catalogue")
     for name, entry in data["releases"].items():
-        if not VERSION.fullmatch(name) or not set(VARIANTS) | {"codename"} <= set(entry) <= set(VARIANTS) | {
-                "codename", "published", "helpers"}:
+        if not VERSION.fullmatch(name) or not {"official", "codename"} <= set(entry) <= {
+                "official", "codename", "published", "helpers"}:
             raise ValueError("Invalid catalogued release: " + name)
-        for variant in VARIANTS:
-            value = entry[variant]
-            arches = value.get("architectures")
-            if (not isinstance(arches, list) or len(arches) != len(set(arches))
-                    or not set(arches) <= set(ARCHITECTURES)):
-                raise ValueError("Invalid catalogued architectures")
-            unavailable = value.get("unavailable", {})
-            if (not isinstance(unavailable, dict) or set(unavailable) != set(ARCHITECTURES) - set(arches)
-                    or any(not isinstance(reason, str) or not reason.strip() for reason in unavailable.values())):
-                raise ValueError("Every unavailable architecture needs an explicit reason")
-            if not arches:
-                if variant == "official" or set(value) != {"architectures", "unavailable"}:
-                    raise ValueError("Only a distribution without inputs can omit all architectures")
-                continue
-            if variant == "official":
-                prefix = "quay.io/ceph/ceph:v" + name + "@"
-                if not value.get("source", "").startswith(prefix) or not DIGEST.fullmatch(value["source"][len(prefix):]):
-                    raise ValueError("Official input must pin its exact release digest")
-                if set(value.get("children", {})) != set(arches) or any(not DIGEST.fullmatch(d) for d in value["children"].values()):
-                    raise ValueError("Official platform digests are incomplete")
-            else:
-                if (not value.get("base", "").startswith(value.get("base_name", "") + "@")
-                        or not DIGEST.fullmatch(value["base"].split("@", 1)[-1])
-                        or not value.get("package", "").startswith(name + "-")
-                        or value.get("suite") not in BASES):
-                    raise ValueError("Distribution input must pin its base and matching Ceph package")
-                extras = value.get("mgr_packages")
-                if not isinstance(extras, str):
-                    raise ValueError("Manager package inputs must be explicit")
-                for extra in extras.split():
-                    package, separator, version = extra.partition("=")
-                    if package.startswith("ceph-") and (not separator or version != value["package"]):
-                        raise ValueError("Extra Ceph packages must pin the matching package version")
-            baseline = value.get("cpu_baseline", {})
-            if (not isinstance(baseline, dict) or not set(baseline) <= set(arches) & {"amd64"}
-                    or any(not re.fullmatch(r"x86-64-v[234]", str(level)) for level in baseline.values())):
-                raise ValueError("A CPU baseline names the x86-64 level of an available amd64 cohort")
+        value = entry["official"]
+        prefix = "quay.io/ceph/ceph:v" + name + "@"
+        if not value.get("source", "").startswith(prefix) or not DIGEST.fullmatch(value["source"][len(prefix):]):
+            raise ValueError("Official input must pin its exact release digest")
+        children = value.get("children")
+        if not children or not set(children) <= set(ARCHITECTURES) or any(not DIGEST.fullmatch(d) for d in children.values()):
+            raise ValueError("Official platform digests are incomplete")
+        baseline = value.get("cpu_baseline", {})
+        if (not isinstance(baseline, dict) or not set(baseline) <= set(children) & {"amd64"}
+                or any(not re.fullmatch(r"x86-64-v[234]", str(level)) for level in baseline.values())):
+            raise ValueError("A CPU baseline names the x86-64 level of an available amd64 image")
         if "published" in entry:
-            available = {v for v in VARIANTS if entry[v]["architectures"]}
-            validate_published(name, entry["published"], available)
+            validate_published(name, entry["published"])
         if "helpers" in entry:
             if "published" not in entry:
                 raise ValueError("Helpers are tested on published releases only: " + name)
@@ -94,11 +81,17 @@ def load(path=None):
     return data["releases"]
 
 
-def validate_published(name, value, available):
-    """The published roles of a release: official and any other available
-    variant that has been published, each with every baseline role and only the
-    optional roles that variant publishes."""
-    if not isinstance(value, dict) or not {"official"} <= set(value) <= available:
+def packaged(name, variant):
+    """The base whose packages a published variant other than official holds, or None."""
+    return next((base for base in FORMER_VARIANTS.get(variant, (variant,)) if name in BASES.get(base, {})), None)
+
+
+def validate_published(name, value):
+    """The published roles of a release: official and any other variant that
+    has been published, each with every baseline role and only the optional
+    roles that variant publishes."""
+    if (not isinstance(value, dict) or "official" not in value
+            or any(variant != "official" and not packaged(name, variant) for variant in value)):
         raise ValueError("A published release names the roles of official and of other available variants: " + name)
     for variant, published_roles in value.items():
         if (not isinstance(published_roles, list) or len(published_roles) != len(set(published_roles))
@@ -120,6 +113,8 @@ def validate_helpers(name, value):
 
 
 RELEASES = load()
+if any(name not in RELEASES for available in BASES.values() for name in available):
+    raise ValueError("A base lists a release that is not catalogued")
 
 
 def release(name):
@@ -138,20 +133,27 @@ def official(name, architecture=None):
     value = release(name)["official"]
     if architecture is None:
         return value["source"]
-    if architecture not in value["architectures"]:
+    if architecture not in value["children"]:
         raise KeyError("Release " + name + " has no official " + str(architecture) + " image")
     return value["source"].split("@", 1)[0] + "@" + value["children"][architecture]
 
 
 def cpu_baseline(name, variant, architecture):
     """The x86-64 level a cohort's source executables require, or None."""
-    return release(name)[variant].get("cpu_baseline", {}).get(architecture)
+    return release(name)["official"].get("cpu_baseline", {}).get(architecture) if variant == "official" else None
+
+
+def architectures(name, variant):
+    """The architectures of a release that a variant can be built for."""
+    if variant not in VARIANTS:
+        raise KeyError("Unknown variant " + repr(variant))
+    available = release(name)["official"]["children"] if variant == "official" else BASES[variant].get(name, ())
+    return tuple(a for a in ARCHITECTURES if a in available)
 
 
 def cohorts(name):
-    """The (variant, architecture) cohorts whose inputs are available."""
-    entry = release(name)
-    return {(variant, architecture) for variant in VARIANTS for architecture in entry[variant]["architectures"]}
+    """The (variant, architecture) cohorts that can be built."""
+    return {(variant, architecture) for variant in VARIANTS for architecture in architectures(name, variant)}
 
 
 def single(value):
@@ -167,18 +169,6 @@ def roles(variant):
     if variant not in VARIANTS:
         raise KeyError("Unknown variant " + repr(variant))
     return ROLES + tuple(role for role, variants in OPTIONAL_ROLES.items() if variant in variants)
-
-
-def build_args(name, distribution):
-    """Docker build arguments for one distribution image of a release."""
-    if distribution not in DISTRIBUTIONS:
-        raise KeyError("Unknown distribution " + repr(distribution))
-    values = release(name)[distribution]
-    if not values["architectures"]:
-        raise KeyError("No " + distribution + " inputs for " + name)
-    return {"BASE_IMAGE": values["base"], "BASE_NAME": values["base_name"], "CEPH_RELEASE": name,
-            "CEPH_SUITE": values["suite"], "CEPH_PACKAGE_VERSION": values["package"],
-            "CEPH_MGR_PACKAGES": values["mgr_packages"]}
 
 
 def published():
@@ -215,14 +205,26 @@ def published_roles(name, variant):
     entry = release(name)
     if "published" not in entry:
         raise KeyError("Release " + name + " has no published role images")
-    if variant not in VARIANTS:
+    if variant not in VARIANTS + tuple(FORMER_VARIANTS):
         raise KeyError("Unknown variant " + repr(variant))
-    return tuple(role for role in roles(variant) if role in entry["published"].get(variant, ()))
+    known = ROLES + tuple(OPTIONAL_ROLES)
+    return tuple(role for role in known if role in entry["published"].get(variant, ()))
+
+
+def published_architectures(name):
+    """{variant: architectures} of the published variants of a release."""
+    return {variant: architectures(name, "official" if variant == "official" else packaged(name, variant))
+            for variant in (*VARIANTS, *FORMER_VARIANTS) if published_roles(name, variant)}
+
+
+def tag_name(variant):
+    """How an image tag names a variant: ubuntu-24.04 is ubuntu24.04."""
+    return variant.replace("-", "")
 
 
 def role_tag(name, variant, role, architecture=None):
     """The tag of a release role index, or with an architecture of its platform image."""
-    return REGISTRY + ":" + variant + "-" + name + "-" + role + ("-linux-" + architecture if architecture else "")
+    return REGISTRY + ":" + tag_name(variant) + "-" + name + "-" + role + ("-linux-" + architecture if architecture else "")
 
 
 def published_role(name, variant, role):
@@ -236,41 +238,20 @@ def native_architecture():
     return "arm64" if platform.machine() in ("aarch64", "arm64") else "amd64"
 
 
-def base(name, distribution):
-    """The base OS version that a distribution builds a release on, or None."""
-    values = release(name)[distribution]
-    return BASES[values["suite"]] if values["architectures"] else None
-
-
-def prepared():
-    """The releases and architectures that a source image can be built for on
-    each base: {base: {release: architectures}}, the default release first."""
-    result = {value: {} for value in BASES.values()}
-    for name in names():
-        for distribution in DISTRIBUTIONS:
-            if base(name, distribution):
-                result[base(name, distribution)][name] = tuple(release(name)[distribution]["architectures"])
-    return {**result, **EXPERIMENTAL}
-
-
-def representative(value):
+def representative(base):
     """The release that stands for a base in the checks of a change: the
-    default release, or the last catalogued one that the base has."""
-    available = list(prepared()[value])
+    default release, or the last one that the base has."""
+    available = list(BASES[base])
     return DEFAULT if DEFAULT in available else available[-1]
 
 
 def listing():
-    """One line for each release, with every base prepared for it. A star
+    """One line for each release, with every variant that can be built. A star
     marks a release whose role images are published."""
     lines = []
     for name in names():
-        bases = [("official", release(name)["official"]["architectures"])]
-        bases += [(value, releases[name]) for value, releases in prepared().items()
-                  if name in releases and value not in EXPERIMENTAL]
+        available = [(variant, architectures(name, variant)) for variant in VARIANTS]
         lines.append("%-8s %-9s %s" % (name + ("*" if "published" in RELEASES[name] else ""), release(name)["codename"], "  ".join(
-            value + ("" if len(arches) == len(ARCHITECTURES) else " (" + arches[0] + " only)") for value, arches in bases)))
-    lines += ["", "* role images are published; " + DEFAULT + " is the default release"]
-    lines += [value + " builds only " + ", ".join(releases) + ", as an experiment that is not published"
-              for value, releases in EXPERIMENTAL.items()]
-    return "\n".join(lines)
+            variant + ("" if len(arches) == len(ARCHITECTURES) else " (" + arches[0] + " only)")
+            for variant, arches in available if arches)))
+    return "\n".join([*lines, "", "* role images are published; " + DEFAULT + " is the default release"])

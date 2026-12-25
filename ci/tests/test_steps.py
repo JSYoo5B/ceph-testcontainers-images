@@ -28,7 +28,7 @@ class ChangedTests(unittest.TestCase):
                          {"units": [], "helpers": [], "roles": []})
 
     def test_a_catalogue_change_builds_nothing(self):
-        plan = steps.changed(["catalog/releases.json", "docs/RELEASES.md"])
+        plan = steps.changed(["catalog/releases.json", "catalog/bases.json", "docs/RELEASES.md"])
         self.assertEqual((plan["helpers"], plan["roles"]), ([], []))
         self.assertEqual({unit["area"] for unit in plan["units"]}, set(steps.UNITS))
 
@@ -52,14 +52,16 @@ class ChangedTests(unittest.TestCase):
         plan = steps.changed(["roles/extract.py"])
         self.assertEqual({release for release, *_ in cohorts(plan)}, {releases.DEFAULT})
         self.assertEqual({(variant, arch) for _, variant, arch in cohorts(plan)}, releases.cohorts(releases.DEFAULT))
-        self.assertEqual({cell[1] for cell in cohorts(steps.changed(["distros/ubuntu-24.04/Dockerfile"]))}, {"ubuntu"})
+        self.assertEqual({cell[1] for cell in cohorts(steps.changed(["distros/ubuntu-24.04/Dockerfile"]))}, {"ubuntu-24.04"})
 
     def test_a_base_is_built_with_a_release_that_uses_it(self):
-        for base, release in (("ubuntu-22.04", releases.representative("ubuntu-22.04")), ("debian-12", releases.DEFAULT)):
+        for base, release in (("ubuntu-22.04", "20.2.3"), ("debian-12", releases.DEFAULT), ("alpine-3.23", "19.2.3")):
             cells = cohorts(steps.changed(["distros/" + base + "/Dockerfile"]))
             self.assertEqual({cell[0] for cell in cells}, {release})
-            self.assertEqual({releases.base(cell[0], cell[1]) for cell in cells}, {base})
-        self.assertEqual(steps.changed(["distros/alpine-3.24/Dockerfile"])["roles"], [])
+            self.assertEqual({cell[1] for cell in cells}, {base})
+        # A file that several bases use builds each of them.
+        for path in ("distros/source.py", "distros/write-deb-sources.sh"):
+            self.assertEqual({cell[1] for cell in cohorts(steps.changed([path]))}, set(releases.BASES))
 
     def test_no_change_starts_a_functional_test(self):
         everything = steps.changed([rule[0].replace("*", "x") for rule in steps.RULES])
@@ -98,9 +100,9 @@ class RequestTests(unittest.TestCase):
     def test_role_and_unit_requests(self):
         for command, expected in (
                 ("/ci run roles official on 20.2.6", [("20.2.6", "official", a) for a in ("amd64", "arm64")]),
-                ("/ci run roles debian on 18.2.8", [("18.2.8", "debian", "amd64")]),
+                ("/ci run roles debian-12 on 18.2.8", [("18.2.8", "debian-12", "amd64")]),
                 ("/ci run scenario rbd-snapshot-mirror on 18.2.8 arm64", [("18.2.8", "official", "arm64", "rbd-snapshot-mirror")]),
-                ("/ci run scenario rbd ubuntu amd64", [(releases.DEFAULT, "ubuntu", "amd64", "rbd")])):
+                ("/ci run scenario rbd ubuntu-24.04 amd64", [(releases.DEFAULT, "ubuntu-24.04", "amd64", "rbd")])):
             with self.subTest(command=command):
                 plan = steps.request(command)
                 self.assertEqual(cohorts(plan), expected)
@@ -115,8 +117,8 @@ class RequestTests(unittest.TestCase):
     def test_unknown_names_and_combinations_are_refused_with_the_choices(self):
         for command, choice in (("/ci run nothing", "netem"), ("/ci run netem jitter", "packet-faults"),
                                 ("/ci run netem on 1.2.3", "18.2.0"), ("/ci run clock on 18.2.0", "18.2.4"),
-                                ("/ci run roles alpine", "debian"), ("/ci run roles debian on 18.2.0", "18.2.1"),
-                                ("/ci run roles debian on 18.2.8 arm64", "19.2.4"), ("/ci run scenario", "rgw-s3"),
+                                ("/ci run roles ubuntu", "ubuntu-24.04"), ("/ci run roles debian-12 on 18.2.0", "18.2.1"),
+                                ("/ci run roles debian-12 on 18.2.8 arm64", "19.2.4"), ("/ci run scenario", "rgw-s3"),
                                 ("/ci run scenario nothing", "rgw-s3"), ("/ci run unit nothing", "distros"),
                                 ("/ci run capture check on 20.2.4", "traffic")):
             with self.subTest(command=command), self.assertRaises(steps.Refused) as refused:
@@ -129,10 +131,10 @@ class RequestTests(unittest.TestCase):
 
     def test_a_refusal_offers_only_the_codenames_that_the_request_can_use(self):
         with self.assertRaises(steps.Refused) as refused:
-            steps.request("/ci run roles debian on reef arm64")
+            steps.request("/ci run roles debian-12 on reef arm64")
         self.assertIn("a codename (squid, tentacle, umbrella)", str(refused.exception))
         with self.assertRaises(steps.Refused) as refused:
-            steps.request("/ci run roles debian on 18.2.0")
+            steps.request("/ci run roles debian-12 on 18.2.0")
         self.assertIn("a codename (reef, squid, tentacle, umbrella)", str(refused.exception))
 
     def test_the_list_names_every_choice(self):
@@ -161,7 +163,9 @@ class PublicationTests(unittest.TestCase):
 
     def test_a_release_has_one_entry_for_each_available_base(self):
         bases = steps.role_publication("18.2.0")["bases"]
-        self.assertEqual([base["variant"] for base in bases], ["official", "ubuntu"])
+        self.assertEqual([base["variant"] for base in bases], ["official", "ubuntu-22.04"])
+        self.assertEqual([base["variant"] for base in steps.role_publication("19.2.4")["bases"]],
+                         ["official", "debian-12", "ubuntu-22.04", "alpine-3.24"])
         self.assertEqual({cell["architecture"] for cell in bases[0]["cohorts"]}, {"amd64", "arm64"})
         for value in ("all", "reef", "20.2.4,20.2.5", "", "1.2.3"):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -184,7 +188,7 @@ class CheckCommandTests(unittest.TestCase):
     def test_a_scenario_runs_with_the_roles_it_needs(self):
         self.assertEqual(set(scenario.images("rgw-multisite", "20.2.4", "official")), {"essential", "rgw", "all"})
         self.assertEqual(set(scenario.images("rbd", "20.2.4", "official")), {"essential", "client", "all", "mgr-modules"})
-        self.assertEqual(set(scenario.images("rbd", "20.2.4", "debian")), {"essential", "client", "all"})
+        self.assertEqual(set(scenario.images("rbd", "20.2.4", "debian-12")), {"essential", "client", "all"})
 
 
 if __name__ == "__main__":
