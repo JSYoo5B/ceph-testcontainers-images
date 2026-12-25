@@ -133,8 +133,10 @@ def chosen_releases(value, available, subject):
     else:
         chosen = [value] if value in available else []
     if not chosen:
+        usable = {releases.release(name)["codename"] for name in available}
+        names = [name for name in codenames() if name in usable]
         raise Refused(subject + " is not available on " + repr(value) + "; choose all, a codename ("
-                      + ", ".join(codenames()) + ") or one of " + ", ".join(available))
+                      + ", ".join(names) + ") or one of " + ", ".join(available))
     return chosen
 
 

@@ -118,6 +118,14 @@ class RequestTests(unittest.TestCase):
             with self.subTest(command=command), self.assertRaises(ci_plan.Refused):
                 ci_plan.request(command)
 
+    def test_a_refusal_offers_only_the_codenames_that_the_request_can_use(self):
+        with self.assertRaises(ci_plan.Refused) as refused:
+            ci_plan.request("/ci run roles debian on reef arm64")
+        self.assertIn("a codename (squid, tentacle, umbrella)", str(refused.exception))
+        with self.assertRaises(ci_plan.Refused) as refused:
+            ci_plan.request("/ci run roles debian on 18.2.0")
+        self.assertIn("a codename (reef, squid, tentacle, umbrella)", str(refused.exception))
+
     def test_the_list_names_every_choice(self):
         output = io.StringIO()
         with redirect_stdout(output):
