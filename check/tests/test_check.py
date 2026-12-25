@@ -271,6 +271,74 @@ class RequirementLineTests(unittest.TestCase):
         self.assertEqual(named, set(role_check.contract.ROLES) | {"every role"})
 
 
+class LibraryDiagnosticTests(unittest.TestCase):
+    """Runs the client library block with a substituted loader and renders it."""
+
+    def lines(self, error):
+        script = (role_check.HERE / "check-runtime.sh").read_text()
+        marker = "python3 - \"$role\" <<'PY' || failed=1\n"
+        block = script[script.index(marker) + len(marker):]
+        loader = ("import ctypes, ctypes.util\nctypes.util.find_library = lambda name: None\n"
+                  "def load(name, mode=None):\n"
+                  "    if name == 'librbd.so.1':\n        raise OSError(%r)\n"
+                  "    return type('Library', (), {'__getattr__': lambda self, symbol: symbol})()\n"
+                  "ctypes.CDLL = load\n" % error)
+        with tempfile.TemporaryDirectory() as temporary:
+            rados = Path(temporary) / "rados"
+            rados.write_text("#!/bin/sh\necho --striper\n")
+            rados.chmod(0o755)
+            result = subprocess.run([sys.executable, "-c", loader + block[:block.index("\nPY\n")], "client"],
+                                    env=dict(os.environ, PATH=temporary + os.pathsep + os.environ["PATH"]),
+                                    capture_output=True, text=True, timeout=60)
+        checks, _ = role_check.parse_checks(result.stdout)
+        return [role_check.result_line(item, "client") for item in checks if item["name"].endswith(":rbd")]
+
+    def test_a_missing_dependency_is_named_by_the_check_that_fails(self):
+        error = "libboost_thread.so.1: cannot open shared object file: No such file or directory"
+        self.assertEqual(self.lines(error), [
+            "PASS  library-present:rbd",
+            "FAIL  library-load:rbd: loading failure, needed by client (" + error + ")"])
+
+    def test_an_absent_library_is_named_directly(self):
+        error = "librbd.so.1: cannot open shared object file: No such file or directory"
+        self.assertEqual(self.lines(error), [
+            "FAIL  library-present:rbd: library rbd is missing, needed by client (" + error + ")"])
+
+
+class ProbeStartTests(unittest.TestCase):
+    NO_SHELL = ('Error response from daemon: failed to create task for container: exec: "/bin/sh": '
+                "stat /bin/sh: no such file or directory\nError: failed to start containers: probe\n")
+
+    def verdict(self, stderr):
+        printed = io.StringIO()
+        with tempfile.TemporaryDirectory() as temporary, \
+                mock.patch.object(role_check.shutil, "which", return_value="docker"), \
+                mock.patch.object(role_check, "run", return_value=""), \
+                mock.patch.object(role_check, "inspect_image", return_value={
+                    "platform": "linux/arm64", "reference": "mine", "image_id": "fixed"}), \
+                mock.patch.object(role_check.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 1, "", stderr)), \
+                contextlib.redirect_stdout(printed):
+            self.assertEqual(role_check.check("rgw", "mine", output=Path(temporary)), 1)
+            report = json.loads((Path(temporary) / "check-report.json").read_text())
+        return printed.getvalue().splitlines()[-1], report["images"]["rgw"]["failure_kind"]
+
+    def test_a_missing_shell_is_named(self):
+        line, kind = self.verdict(self.NO_SHELL)
+        self.assertTrue(line.startswith("FAILED: rgw mine: command sh is missing"), line)
+        self.assertIn("stat /bin/sh: no such file or directory", line)
+        self.assertEqual(kind, "missing_file")
+
+    def test_another_start_error_is_not_a_missing_shell(self):
+        for error in ("Error response from daemon: no space left on device",
+                      "exec /bin/sh: exec format error",
+                      "Error response from daemon: network none not found"):
+            with self.subTest(error=error):
+                line, kind = self.verdict(error + "\n")
+                self.assertEqual(line, "FAILED: rgw mine: The probe did not start (exit 1): " + error)
+                self.assertEqual(kind, "checker_failure")
+
+
 class ControlProbeTests(unittest.TestCase):
     def test_missing_bootstrap_tools_and_control_python_fail(self):
         script = role_check.runtime_script()

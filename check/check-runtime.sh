@@ -389,8 +389,11 @@ import os
 import subprocess
 import sys
 failed = False
-def result(name, passed, kind):
+def result(name, passed, kind, detail=''):
+    # A diagnostic belongs to the next CHECK record, so print it only here.
     global failed
+    if not passed and detail:
+        print(detail)
     print('CHECK\t%s\t%s' % ('passed' if passed else 'failed', name))
     if not passed:
         failed = True
@@ -410,33 +413,32 @@ for name, (fallback, symbols) in libraries.items():
     try:
         library = ctypes.CDLL(soname, mode=os.RTLD_NOW)
     except OSError as error:
-        print(str(error))
         missing = str(error).startswith(soname + ': cannot open shared object file')
-        result('library-present:' + name, not missing, 'missing_file')
+        result('library-present:' + name, not missing, 'missing_file', str(error))
         if not missing:
-            result('library-load:' + name, False, 'loading_failure')
+            result('library-load:' + name, False, 'loading_failure', str(error))
         continue
     result('library-present:' + name, True, 'missing_file')
     try:
         for symbol in symbols:
             getattr(library, symbol)
     except AttributeError as error:
-        print(str(error))
-        result('library-load:' + name, False, 'loading_failure')
+        result('library-load:' + name, False, 'loading_failure', str(error))
     else:
         result('library-load:' + name, True, 'loading_failure')
 # librbd loads a plugin by name from the plugin directory, so the parent
 # cache client needs that file and its dependencies, not only librbd.
 if sys.argv[1] in ('all','rbd-aux'):
     print('ROLES\trbd-aux')
+    lookup_error = ''
     try:
         lookup = subprocess.run(['ceph-conf', '--show-config-value', 'plugin_dir'],
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors='backslashreplace', check=True)
         plugin_dir = lookup.stdout.strip()
     except (OSError, subprocess.CalledProcessError) as error:
-        print(error)
+        lookup_error = str(error)
         plugin_dir = ''
-    result('config:plugin_dir', bool(plugin_dir), 'quick_failure')
+    result('config:plugin_dir', bool(plugin_dir), 'quick_failure', lookup_error)
     if plugin_dir:
         plugin = os.path.join(plugin_dir, 'librbd', 'libceph_librbd_parent_cache.so')
         present = os.path.isfile(plugin)
@@ -447,8 +449,7 @@ if sys.argv[1] in ('all','rbd-aux'):
                 getattr(library, '__ceph_plugin_init')
                 getattr(library, '__ceph_plugin_version')
             except (OSError, AttributeError) as error:
-                print(str(error))
-                result('library-load:rbd-parent-cache', False, 'loading_failure')
+                result('library-load:rbd-parent-cache', False, 'loading_failure', str(error))
             else:
                 result('library-load:rbd-parent-cache', True, 'loading_failure')
 if sys.argv[1] != 'rbd-aux':
@@ -459,8 +460,7 @@ if sys.argv[1] != 'rbd-aux':
         assert callable(rados.WriteOpCtx.execute) and callable(rados.Ioctx.lock_exclusive)
         assert callable(rados.Ioctx.unlock)
     except (ImportError, AttributeError, AssertionError) as error:
-        print(str(error))
-        result('python-client-features', False, 'loading_failure')
+        result('python-client-features', False, 'loading_failure', str(error))
     else:
         result('python-client-features', True, 'loading_failure')
     help_output = subprocess.run(['rados', '--help'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors='backslashreplace')

@@ -112,6 +112,10 @@ def probe(extension, image, output):
         except subprocess.TimeoutExpired as error:
             raise runtime.CheckError("The probe timed out", "timeout") from error
         log.write_text(result.stdout + result.stderr)
+        stopped = role_check.start_failure(result)
+        if stopped:
+            message, kind = stopped
+            raise runtime.CheckError(message, "image_unsupported" if kind == "missing_file" else kind)
         checks, versions, complete = parse_probe(result.stdout, extension)
         passed = result.returncode == 0 and complete and all(c["status"] == "passed" for c in checks)
         image.update(checks=checks, versions=versions, log=log.name, exit_code=result.returncode,

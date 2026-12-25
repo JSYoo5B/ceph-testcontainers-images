@@ -134,6 +134,49 @@ class ExtensionCheckTests(unittest.TestCase):
         self.assertIn("FAIL  python-runtime: loading failure (ModuleNotFoundError: No module named 'json')", lines)
         self.assertEqual(lines[-1], "FAILED: insmoder mine: The image does not meet the insmoder contract")
 
+    def test_a_start_failure_names_the_missing_shell_or_the_engine_error(self):
+        for number, (error, message, kind) in enumerate((
+                ('exec: "sh": executable file not found in $PATH', "command sh is missing", "image_unsupported"),
+                ("no space left on device", "The probe did not start (exit 1)", "checker_failure"))):
+            printed = io.StringIO()
+            output = self.output / ("start-%d" % number)
+            with self.subTest(error=error), \
+                    mock.patch.object(role_check, "inspect_image", return_value=dict(HELPER)), \
+                    mock.patch.object(extension_runtime, "docker", return_value=(0, json.dumps([{"Config": {}}]))), \
+                    mock.patch.object(extension_runtime, "remove_container",
+                                      return_value={"status": "passed", "errors": []}), \
+                    mock.patch.object(extension_check.subprocess, "run", return_value=mock.Mock(
+                        returncode=1, stdout="", stderr="Error response from daemon: " + error + "\n")), \
+                    contextlib.redirect_stdout(printed):
+                self.assertEqual(extension_check.check("netem", "mine", output=output), 1)
+                verdict = printed.getvalue().splitlines()[-1]
+                self.assertTrue(verdict.startswith("FAILED: netem mine: " + message), verdict)
+                self.assertIn(error, verdict)
+                self.assertEqual(json.loads((output / "extension-report.json").read_text())["failure_kind"], kind)
+
+    def test_a_missing_option_is_named_and_is_not_a_loader_error(self):
+        # Runs check() and cli_help() of both probes against a substitute tool.
+        for extension, name, options in (
+                ("blockio", "losetup", "--find --show --detach --associated --list --json --output"),
+                ("insmoder", "insmoder", "check load status verify-restart retire --confirm-engine-kernel")):
+            script = extension_check.EXTENSIONS[extension]["probe"].read_text()
+            functions = "".join(re.search(r"^" + function + r"\(\) \{.*?\n\}\n", script, re.S | re.M).group()
+                                for function in ("check", "cli_help"))
+            command = re.search(r"^check cli:" + name + " .*$", script, re.M).group()
+            self.assertTrue(command.endswith(options))
+            offered, _, absent = options.rpartition(" ")
+            loader = "libmissing.so.1: cannot open shared object file"
+            for text, code, line in (
+                    (options, 0, "PASS  cli:" + name),
+                    (offered, 0, "FAIL  cli:%s: unsupported feature (help lacks %s)" % (name, absent)),
+                    (loader, 127, "FAIL  cli:%s: loading failure (%s)" % (name, loader))):
+                tool = "%s() { printf '%%s\\n' '%s'; return %d; }\n" % (name, text, code)
+                with self.subTest(extension=extension, line=line):
+                    result = role_check.subprocess.run(["sh", "-c", functions + tool + command],
+                                                       capture_output=True, text=True, timeout=10)
+                    checks, _ = role_check.parse_checks(result.stdout)
+                    self.assertEqual([role_check.result_line(item) for item in checks], [line])
+
 
 if __name__ == "__main__":
     unittest.main()

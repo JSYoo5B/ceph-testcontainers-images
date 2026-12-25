@@ -36,6 +36,11 @@ MISSING = {"path": "command", "version": "command", "library-present": "library"
 DIAGNOSIS = re.compile(r"No module named|cannot|not found|No such|undefined symbol|has no|dependency|[Ee]rror|failed|refused")
 
 
+# The engine's report that the image has no shell to run the probe with. Other
+# start errors, such as a foreign architecture, are not about the image's shell.
+NO_SHELL = re.compile(r'exec:? "?(?:\S*/)?sh"?: .*(?:no such file or directory|not found)')
+
+
 class CheckError(Exception):
     pass
 
@@ -171,6 +176,17 @@ def result_line(item, role=None):
             + (" (" + detail + ")" if detail else ""))
 
 
+def start_failure(result):
+    """Why a probe container ended without any check, and the kind of failure,
+    or None. The probe cannot report the absence of the shell that runs it."""
+    if not result.returncode or any(kind == "CHECK" for kind, _, _ in records(result.stdout)):
+        return None
+    reason = " ".join(result.stderr.split())[:500] or "no error output"
+    if NO_SHELL.search(reason):
+        return "command sh is missing, so the probe cannot run: " + reason, "missing_file"
+    return "The probe did not start (exit %d): %s" % (result.returncode, reason), "checker_failure"
+
+
 def parse_probe(output):
     checks, lines = parse_checks(output)
     versions = {}
@@ -202,6 +218,10 @@ def probe_image(role, image, mgr_modules, output):
                                 text=True, errors="backslashreplace", timeout=PROBE_TIMEOUT)
         log = output / (role + ".log")
         log.write_text(result.stdout + result.stderr)
+        stopped = start_failure(result)
+        if stopped:
+            image["failure_kind"] = stopped[1]
+            raise CheckError(stopped[0])
         # Preserve all failed check names even if no binary could report a version.
         checks, versions = parse_probe(result.stdout)
         image.update({"checks": checks, "versions": versions, "log": log.name,
@@ -218,8 +238,8 @@ def probe_image(role, image, mgr_modules, output):
         (output / (role + ".log")).write_bytes((error.stdout or b"") + (error.stderr or b""))
         raise CheckError("Runtime probe timed out: " + role) from error
     except CheckError as error:
-        image.update({"status": "failed", "error": str(error), "log": role + ".log",
-                      "failure_stage": "quick-probe", "failure_kind": "checker_failure"})
+        image.update({"status": "failed", "error": str(error), "log": role + ".log", "failure_stage": "quick-probe",
+                      "failure_kind": image.get("failure_kind", "checker_failure")})
         raise
     finally:
         # No mounts or shared state. Remove even after a killed Docker client.
