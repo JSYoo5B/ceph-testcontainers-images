@@ -9,7 +9,7 @@ ARG BASE_NAME=debian:bookworm-slim
 
 FROM ${BASE_IMAGE} AS build
 ARG BASE_NAME
-# libfaketime v0.9.12, the commit of the clock-probe helper. The build verifies
+# libfaketime v0.9.12. The build verifies
 # that the fetched commit is exactly this one.
 ARG LIBFAKETIME_TAG=v0.9.12
 ARG LIBFAKETIME_COMMIT=3ccdd344aadf1e317156fa5fb7c881f2c4404778
