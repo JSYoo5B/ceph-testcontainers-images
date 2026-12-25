@@ -191,17 +191,26 @@ def mgr_modules(inventory):
 # ceph-mgr-modules-core: mirroring and snap_schedule. volumes and rbd_support
 # stay in modules-core.
 SPLIT_MGR_PACKAGES = ('ceph-mgr-mirroring', 'ceph-mgr-snap-schedule')
+# What the required MGR modules of some Debian and Ubuntu packages import
+# without a dependency on it: volumes needs distutils up to Squid, and
+# mgr_util needs bcrypt up to Reef 18.2.2.
+UNDECLARED_MGR_IMPORTS = ('python3-distutils', 'python3-bcrypt')
 
-def roots(kind, inventory=None):
+def roots(kind, inventory):
     if kind == 'apk':
+        # Alpine names the packages after the major version: ceph18, ceph19.
+        majors = {match[1] for match in (re.fullmatch(r'ceph([0-9]+)-common', name) for name in inventory) if match}
+        if len(majors) != 1:
+            raise RuntimeError('Expected the packages of one Ceph major version, not of ' + (', '.join(sorted(majors)) or 'none'))
+        n, = majors
         return {
             # Alpine splits ceph-bluestore-tool and the other offline OSD tools into
-            # ceph19-osd-tools; the role filter selects the supported store tools.
-            'essential': ('ceph19-mon','ceph19-mgr','ceph19-osd-daemon','ceph19-osd-tools','ceph19-common','py3-setuptools'),
-            'client': ('ceph19-common','ceph19-base','py3-cephfs19','libradosstriper19','cryptsetup'),
-            'cephfs': ('ceph19-mds','cephfs19-mirror','ceph19-common','ceph19-utils','py3-cephfs19'),
-            'rbd-aux': ('ceph19','rbd-mirror19','ceph19-common','py3-rbd19'),
-            'rgw': ('ceph19-radosgw','ceph19-common'),
+            # ceph<n>-osd-tools; the role filter selects the supported store tools.
+            'essential': (f'ceph{n}-mon', f'ceph{n}-mgr', f'ceph{n}-osd-daemon', f'ceph{n}-osd-tools', f'ceph{n}-common', 'py3-setuptools'),
+            'client': (f'ceph{n}-common', f'ceph{n}-base', f'py3-cephfs{n}', f'libradosstriper{n}', 'cryptsetup'),
+            'cephfs': (f'ceph{n}-mds', f'cephfs{n}-mirror', f'ceph{n}-common', f'ceph{n}-utils', f'py3-cephfs{n}'),
+            'rbd-aux': (f'ceph{n}', f'rbd-mirror{n}', f'ceph{n}-common', f'py3-rbd{n}', 'findutils', 'flock'),
+            'rgw': (f'ceph{n}-radosgw', f'ceph{n}-common'),
         }
     common = ('ceph-common','python3-cephfs')
     result = {
@@ -211,24 +220,15 @@ def roots(kind, inventory=None):
         'rbd-aux': ('ceph-common','rbd-mirror','ceph-immutable-object-cache'),
         'rgw': ('ceph-radosgw' if kind=='rpm' else 'radosgw','ceph-common'),
     }
-    if kind == 'deb':
-        # Apt consumes optional exact version pins; the installed inventory
-        # and dependency solver are keyed by package name, not name=version.
-        extra = os.environ.get('CEPH_MGR_PACKAGES', '').split()
-        if any(not re.fullmatch(r'[a-z0-9][a-z0-9+.-]*(?:=[A-Za-z0-9][A-Za-z0-9+.:~_-]*)?', p) for p in extra):
-            raise RuntimeError('Invalid extra MGR package name/version pin')
-        result['essential'] += tuple(p.partition('=')[0] for p in extra)
     # Umbrella split the required mirroring and snap_schedule modules out of
     # modules-core. Select each one's own installed package instead of
     # weakening the module check; older sources keep their original closure
     # and an absent module still fails.
-    if inventory is not None:
-        for package in SPLIT_MGR_PACKAGES:
-            if package in inventory and package not in result['essential']:
-                result['essential'] += (package,)
-        # The project MGR bundle: ceph-mgr, the local CLI and every installed
-        # package that ships a MGR module, each with its dependency closure.
-        _, owners = mgr_modules(inventory) if kind == 'rpm' else (None, {})
-        if owners:
-            result['mgr-modules'] = ('ceph-mgr', 'ceph-common') + tuple(sorted(set(owners.values()) - {'ceph-mgr'}))
+    extra = SPLIT_MGR_PACKAGES + (UNDECLARED_MGR_IMPORTS if kind == 'deb' else ())
+    result['essential'] += tuple(package for package in extra if package in inventory)
+    # The project MGR bundle: ceph-mgr, the local CLI and every installed
+    # package that ships a MGR module, each with its dependency closure.
+    _, owners = mgr_modules(inventory) if kind == 'rpm' else (None, {})
+    if owners:
+        result['mgr-modules'] = ('ceph-mgr', 'ceph-common') + tuple(sorted(set(owners.values()) - {'ceph-mgr'}))
     return result
