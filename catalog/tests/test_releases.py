@@ -136,12 +136,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(set(releases.published()),
                          {name for name, entry in releases.RELEASES.items() if "published" in entry})
         # A catalogued release that has not been published has no role tag.
-        self.assertIn("19.2.0", releases.RELEASES)
-        self.assertNotIn("19.2.0", releases.published())
-        with self.assertRaises(KeyError):
-            releases.published_roles("19.2.0", "official")
-        with self.assertRaises(KeyError):
-            releases.published_role("19.2.0", "official", "essential")
+        entry = {key: value for key, value in releases.release("19.2.0").items() if key != "published"}
+        with mock.patch.dict(releases.RELEASES, {"19.2.0": entry}):
+            self.assertNotIn("19.2.0", releases.published())
+            with self.assertRaises(KeyError):
+                releases.published_roles("19.2.0", "official")
+            with self.assertRaises(KeyError):
+                releases.published_role("19.2.0", "official", "essential")
         self.assertEqual(releases.published_role(releases.DEFAULT, "ubuntu", "rgw"),
                          "ghcr.io/jsyoo5b/ceph-testcontainers-rgw:ubuntu-" + releases.DEFAULT)
 
