@@ -222,8 +222,7 @@ commands, daemons and libraries that ceph-testcontainers-go uses, so an image
 that lacks one cannot serve its role at all and is not published. Whether a
 provided command or daemon works without defects is a separate question: the
 official image can carry a release's own bugs. The functional scenarios answer
-part of it and run in the publication workflow as auxiliary evidence: their
-outcome is recorded with each published cohort and does not block publication
+part of it. They run on request as extra evidence and do not block publication
 (see [Releases](RELEASES.md#building-checking-and-publishing)).
 
 See [Test Scenarios](TEST_SCENARIOS.md) for checker commands, scenario steps,

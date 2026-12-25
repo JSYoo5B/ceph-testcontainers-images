@@ -2,63 +2,76 @@
 
 Only the repository owner starts, authorizes or retries work that builds
 images for this repository or writes to its registries: the canonical
-`ghcr.io/jsyoo5b/ceph-testcontainers-images` repository with its candidate,
-build cache and helper tags, and the role and helper repositories on GHCR and
+`ghcr.io/jsyoo5b/ceph-testcontainers-images` repository with its candidate
+and helper tags, and the role and helper repositories on GHCR and
 Docker Hub ([Distribution](RELEASES.md#distribution)). Everyone else can open
 issues and pull requests; their pull request checks run once the owner approves
 them, with a read-only token.
+
+## Steps
+
+Each step is a job of its own that checks at most one Ceph release, so a slow
+or failed release neither holds back nor cancels another, and GitHub's "Re-run
+failed jobs" repeats only what failed. The jobs run commands of this
+repository, which reproduce them on any Docker host:
+
+| Step | Command | Starts by itself on |
+| --- | --- | --- |
+| Host unit tests of one area | `make checker-test`, `roles-test`, `extension-test` or `publication-test` | A change of that area |
+| Helper build and requirement check, per architecture | `make <helper>-image`, then `python3 image/extension_test.py <helper> check --image <image>` | A change of that helper, or of an input shared by all helpers |
+| One helper functional test on one release | `python3 image/extension_test.py <helper> <test> --release <release> --image <image>` | Never |
+| Role build and requirement check of one release, base and architecture | `python3 image/ci.py --release <release> --variant <base> --architecture <architecture> --output <directory>` | A change of that base's build, or of an input shared by all role builds, on the default release |
+| One role scenario on the images of that build | `python3 image/scenario.py <scenario> --release <release> --variant <base>` | Never |
+
+[pull-request.yml](../.github/workflows/pull-request.yml) runs the steps that
+start by themselves, on every pull request and after a merge.
+[image/ci_plan.py](../image/ci_plan.py) selects them from the changed paths
+with one table of path patterns: documentation starts nothing, and catalogue
+data starts unit tests only. `python3 image/ci_plan.py changed --base
+origin/main` prints the selection for a local change. Everything else runs on
+[request](#requesting-checks-on-a-pull-request) or as part of a publication.
 
 ## Who may run what
 
 | Operation | Workflow and trigger | Who may start or retry it | Registry access |
 | --- | --- | --- | --- |
-| Host unit tests and helper image checks | [checker](../.github/workflows/test.yml), `pull_request` | Opens automatically for a branch of this repository, which only the owner can push. A fork's pull request runs after the owner approves the run. | None. Every job of a pull request run has a read-only token and no publication secret. |
-| The same checks after a merge | [checker](../.github/workflows/test.yml), `push` to `main` | The owner, by merging | The checks are read-only; the separate `netem-build-cache` job writes the netem helper's build cache when the owner started the attempt |
-| Helper publication | [checker](../.github/workflows/test.yml), manual with `publish` | The owner, on `main` only | Read-only checks precede each `publish-<helper>` call to [publish-helper.yml](../.github/workflows/publish-helper.yml), which stages, promotes and distributes that helper |
-| Requested role image checks on a pull request | [CI command](../.github/workflows/ci-command.yml), `/ci` comment | The owner's comment on an open pull request from a branch of this repository | None; the native jobs have a read-only token |
-| Role image build | [images](../.github/workflows/images.yml), manual | The owner, on any branch | None: without `publish`, the `check` job builds and checks with a read-only token |
-| Role image publication | [images](../.github/workflows/images.yml), manual with `publish` | The owner, on `main` only | The `build` job builds, checks and stages; promotion and distribution follow |
-| Redistribution | [redistribute](../.github/workflows/redistribute.yml), manual | The owner, on `main` only | Distributes one release again |
+| Automatic checks of a pull request | [checks](../.github/workflows/pull-request.yml), `pull_request` | Starts automatically for a branch of this repository, which only the owner can push. A fork's pull request runs after the owner approves the run. | None. Every job has a read-only token and no publication secret. |
+| The same checks after a merge | [checks](../.github/workflows/pull-request.yml), `push` to `main` | The owner, by merging | None; read-only token |
+| Requested checks on a pull request | [requested checks](../.github/workflows/ci-command.yml), `/ci` comment | The owner's comment on an open pull request from a branch of this repository | None; the jobs that run the pull request's code have a read-only token |
+| Helper publication | [publish helper](../.github/workflows/publish-helper.yml), manual | The owner, on `main` only | Read-only checks come first; the stage, promote and distribute jobs then write that one helper |
+| Role image publication | [publish roles](../.github/workflows/publish-roles.yml), manual | The owner, on `main` only | Each base of the release builds, checks, stages, promotes and distributes in its own [publish-base.yml](../.github/workflows/publish-base.yml) jobs |
+| Redistribution | [redistribute](../.github/workflows/redistribute.yml), manual | The owner, on `main` only | Distributes one base of one release again |
 | Published image health | [published image health](../.github/workflows/published-health.yml), weekly schedule or manual | Runs unattended | Read only |
-| Published digest checks | [published images](../.github/workflows/published-images.yml), [published extension](../.github/workflows/published-extension.yml), manual or called by a publication | Anyone who can dispatch a workflow, which is the owner; a publication calls the extension check | Read only |
 
-The read-only workflows in the last two rows pull published images and run the
-checkers against them. They hold no registry write permission and no
-publication secret, so they may run unattended.
+The health workflow reads published tags and manifests. It holds no registry
+write permission and no publication secret, so it may run unattended.
 
 ## How the workflows enforce it
 
 GitHub records the user who started a run as `github.actor` and the user who
 started the current attempt, a re-run included, as `github.triggering_actor`.
 [image/authorize.py](../image/authorize.py) requires both to be the repository
-owner. A publication or build cache write also requires the default branch and
-an event other than `pull_request`.
+owner. A publication also requires the default branch and an event other than
+`pull_request`.
 
-- In the checker, each `publish-<helper>` caller requires `publish`, the
-  default branch and both owner checks before it grants `packages: write`
-  to [publish-helper.yml](../.github/workflows/publish-helper.yml). This
-  condition gates the whole chain. There, `stage-extension` repeats the
-  branch and owner checks. Its success gates `promote-extension`, whose
-  success gates `distribute-extension` and the read-only digest check.
-- The checker also gates `netem-build-cache` on the owner and default
-  branch, independently of publication. The images workflow gates its
-  publishing `build`, `promote` and `distribute` jobs and the redistribute
-  workflow gates its `distribute` call on the owner and default branch.
-  Pull request builds and checks use read-only tokens.
+- Both publication workflows and the redistribute workflow first run that
+  check in a read-only job that every other job needs. The jobs and workflow
+  calls that hold `packages: write` also carry the owner and default-branch
+  conditions themselves. Pull request and requested checks use read-only
+  tokens.
 - Every job that writes to a registry runs the authorization check
   as its first step after a checkout that does not keep the token. Each attempt repeats it, so re-running one
   failed job alone is checked as well. A refused attempt fails the job before
   any build, login, stage, promotion or distribution step.
-- The checker's helper jobs build and check with a read-only token. With
-  `publish`, they first refuse a publication that the owner did not start on
-  the default branch, and after the check they keep the tested image and its
-  report as an artifact. The helper's stage job loads that image, and
-  `image/publish.py stage-extension` refuses it unless its identity and
-  platform match the report, before uploading it.
+- A helper's build and test jobs have a read-only token, also in a
+  publication. They keep the tested image and every report as artifacts. The
+  stage job loads that image, and `image/publish.py stage-extension` refuses
+  it unless the reports together pass the helper's gate and its identity and
+  platform match them, before uploading it.
 - [image/ci_command.py](../image/ci_command.py) accepts a `/ci` command only
-  when the owner wrote it and the owner started the attempt. The native jobs of
-  [image checks](../.github/workflows/image-checks.yml) check the attempt again
-  with the trusted revision before they check out the requested head.
+  when the owner wrote it and the owner started the attempt, and freezes the
+  pull request's head commit. Each job checks the attempt again with the
+  trusted revision before it checks out that commit.
 - The Docker Hub credentials are secrets of the `publication` environment. Only
   the [distribute](../.github/workflows/distribute.yml) job uses that
   environment, and only the default branch may deploy to it. Callers forward
@@ -68,12 +81,12 @@ an event other than `pull_request`.
   GHCR writes use the job's `GITHUB_TOKEN`. Only registry writers and
   their workflow callers request `packages: write`.
 
-The unit tests in [image/tests/test_authorize.py](../image/tests/test_authorize.py)
-and [image/tests/test_production_workflows.py](../image/tests/test_production_workflows.py)
+The unit tests in [image/publication/tests/test_authorize.py](../image/publication/tests/test_authorize.py)
+and [image/publication/tests/test_production_workflows.py](../image/publication/tests/test_production_workflows.py)
 run the authorization as a dry run for the owner, a non-owner, retries by
 either and refs other than the default branch. The tests enumerate all jobs and
 workflow calls with `packages: write`. They check owner and default-branch
-conditions on directly triggered workflows, including the helper callers.
+conditions on directly triggered workflows.
 For workflows triggered only by `workflow_call`, the caller caps permissions.
 The tests check that each job executing registry writes authorizes the
 attempt before using the registry, including jobs in reusable workflows.
@@ -100,22 +113,41 @@ The workflows rely on these settings, which the owner keeps:
 
 ## Requesting checks on a pull request
 
-The checker runs on every pull request that changes files outside the
-documentation paths. For a pull request from a fork it starts once the owner
-approves the run.
+The automatic checks run on every pull request; for one from a fork they start
+once the owner approves the run. The owner requests any step with a comment on
+the pull request:
 
-Role image checks are requested by the owner with a comment on the pull
-request:
+| Command | Runs |
+| --- | --- |
+| `/ci run unit [checker\|roles\|extension\|publication]` | The host unit tests, or those of one area |
+| `/ci run <helper>` | The helper's build, its requirement check and every functional test |
+| `/ci run <helper> check` | Only the build and the requirement check |
+| `/ci run netem [delay\|selectors\|rate\|packet-faults]`, `/ci run capture traffic`, `/ci run clock load` | The build, the requirement check and that one functional test |
+| `/ci run roles [official\|debian\|ubuntu]` | The role build and requirement check, of `official` when no base is named |
+| `/ci run scenario <name> [official\|debian\|ubuntu]` | The same, then that scenario |
+| `/ci list` | Prints every name and the releases it has, in the run's log |
+
+Two columns narrow a command: `on <release>`, `on <codename>` or `on all`, and
+`amd64` or `arm64`. Without them a check uses the default release and both
+architectures. For example:
 
 ```text
-/ci run image-quick
-/ci run image-full on 19.2.5
-/ci run image-full on all
+/ci run netem packet-faults on 18.2.0
+/ci run scenario rbd-snapshot-mirror debian on 18.2.8 amd64
+/ci run roles ubuntu on reef
 ```
 
-A contributor who needs them asks in the pull request. The command accepts
-only pull requests from a branch of this repository, so for a fork's change
-the owner pushes the reviewed commits to a branch here and runs the checks on
-that pull request. Quick selects official/amd64 of the default release; full
-selects every available variant and architecture of the requested releases
-([Building, checking and publishing](RELEASES.md#building-checking-and-publishing)).
+A request runs what it names and the builds that this needs, nothing else. An
+unknown name, or a release that the named check does not have, is refused and
+the run's log lists the valid choices. `python3 image/ci_plan.py request "/ci
+run ..."` prints the same plan or refusal locally.
+
+The commit status, named after the request, links the run. It covers the pull
+request's head commit at the time of the comment; a later push needs a new
+request. Requested checks are extra evidence: none is a required status, so a
+check that nobody requested never blocks a merge.
+
+A contributor who needs a check asks in the pull request. The command accepts
+only open pull requests from a branch of this repository, so for a fork's
+change the owner pushes the reviewed commits to a branch here and requests the
+checks on that pull request.

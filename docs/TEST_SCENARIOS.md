@@ -468,5 +468,6 @@ hashes, hello return bytes, striper shard names/hashes and fixture cleanup.
 
 The validation matrix checks Debian and Ubuntu on ARM64 and AMD64, with
 mixed roles and `all` independently. The unchanged pinned Quay image is the
-comparison baseline. [CI](../.github/workflows/images.yml) uses native runners
-and retains per-image-set reports.
+comparison baseline. [Role checks](../.github/workflows/role-checks.yml) run one
+[requested](CI_ACCESS.md#requesting-checks-on-a-pull-request) scenario in each
+job, on native runners, and retain its reports.

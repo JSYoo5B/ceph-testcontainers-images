@@ -308,13 +308,13 @@ package inventory and documented Alpine modifications remain in the outputs.
 Identical membership-group tar layers are reused, including in all. Source
 runtime CEPH_ARGS and architecture-specific tcmalloc settings are retained.
 
-The images workflow builds every available catalogued release/variant/platform
-cohort that it is asked for ([Releases](RELEASES.md)). The image requirement
-check gates optional publication; the functional scenarios, which validate
-split roles and all separately, run in the same workflow and are recorded as
-auxiliary evidence without blocking it. Publisher stage/promote/health use the
-default role contract; tags are `<variant>-<release>-<role>`. Promotion
-requires every available cohort of a release and publishes only the exact
+The [publish roles workflow](../.github/workflows/publish-roles.yml) builds
+every available variant/platform cohort of one catalogued release
+([Releases](RELEASES.md)). The image requirement check gates publication; the
+functional scenarios, which validate split roles and all separately, are
+requested apart from it and never block it. Publisher stage/promote/health use
+the default role contract; tags are `<variant>-<release>-<role>`. Promotion
+requires every available cohort of the variant and publishes only the exact
 images that passed the requirement check.
 
 ## Requirements and validation
@@ -343,9 +343,9 @@ Components follow the [runtime requirements](IMAGE_REQUIREMENTS.md) by name.
 
 With `--full`, a supplied mgr-modules image adds the `mgr-modules` topology:
 the mixed roles with every MGR started from mgr-modules. `--topology` selects
-topologies. The images workflow runs cluster-lifecycle, rbd and cephfs in
-that topology as auxiliary evidence; cluster-lifecycle records the MGR's
-always-on, enabled and non-runnable modules.
+topologies. `image/scenario.py` adds that topology to cluster-lifecycle, rbd and
+cephfs; cluster-lifecycle records the MGR's always-on, enabled and
+non-runnable modules.
 
 The scenario-to-role manifest in image/roles/contract.py covers all eleven
 existing image scenarios. Selected runs resolve only that scenario union;
