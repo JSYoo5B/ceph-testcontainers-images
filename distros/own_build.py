@@ -6,6 +6,7 @@ directory are mounted copy-on-write, so whatever the step writes there goes to
 a volume that is removed afterwards.
 """
 from contextlib import contextmanager
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -37,36 +38,41 @@ def cache(build):
 
 
 def installed_paths(variables):
-    """The full paths that the build was configured with. CMake places etc and
-    var of the prefix /usr at the root."""
-    prefix = variables.get("CMAKE_INSTALL_PREFIX", "")
-
+    """The full paths that the build was configured with, for the directories
+    that Ceph compiles into its programs. A relative one is below the prefix,
+    except that CMake places etc and var of the prefix /usr at the root."""
     def full(name, default):
-        value = variables.get(name) or default
-        if value.startswith("/"):
-            return value
-        return ("" if prefix == "/usr" and value.split("/")[0] in ("etc", "var") else prefix.rstrip("/")) + "/" + value
-    return {"CMAKE_INSTALL_PREFIX": prefix, "CMAKE_INSTALL_LIBDIR": full("CMAKE_INSTALL_LIBDIR", "lib"),
-            "CMAKE_INSTALL_SYSCONFDIR": full("CMAKE_INSTALL_SYSCONFDIR", "etc"),
-            "CMAKE_INSTALL_LOCALSTATEDIR": full("CMAKE_INSTALL_LOCALSTATEDIR", "var")}
+        value = os.path.normpath(variables.get("CMAKE_INSTALL_" + name) or default)
+        return os.path.join("/" if value.split("/")[0] in ("etc", "var") else "/usr", value)
+    # CMake leaves DATADIR empty when it follows DATAROOTDIR.
+    data = variables.get("CMAKE_INSTALL_DATAROOTDIR") or "share"
+    return {"CMAKE_INSTALL_PREFIX": os.path.normpath(variables.get("CMAKE_INSTALL_PREFIX", "")),
+            **{"CMAKE_INSTALL_" + name: full(name, default) for name, default in (
+                ("LIBDIR", "lib"), ("SYSCONFDIR", "etc"), ("LOCALSTATEDIR", "var"), ("DATADIR", data),
+                ("BINDIR", "bin"), ("SBINDIR", "sbin"), ("LIBEXECDIR", "libexec"))}}
 
 
 def check_paths(variables, libdir):
-    expected = {"CMAKE_INSTALL_PREFIX": "/usr", "CMAKE_INSTALL_LIBDIR": libdir,
-                "CMAKE_INSTALL_SYSCONFDIR": "/etc", "CMAKE_INSTALL_LOCALSTATEDIR": "/var"}
+    """Refuse a build for other paths. The options to configure with are the
+    ones that every build needs and those that this build has wrong."""
+    needed = {"CMAKE_INSTALL_PREFIX": "/usr", "CMAKE_INSTALL_LIBDIR": libdir,
+              "CMAKE_INSTALL_SYSCONFDIR": "/etc", "CMAKE_INSTALL_LOCALSTATEDIR": "/var"}
+    expected = {**needed, "CMAKE_INSTALL_DATADIR": "/usr/share", "CMAKE_INSTALL_BINDIR": "/usr/bin",
+                "CMAKE_INSTALL_SBINDIR": "/usr/sbin", "CMAKE_INSTALL_LIBEXECDIR": "/usr/libexec"}
     configured = installed_paths(variables)
-    wrong = [name + " is " + configured[name] + ", not " + expected[name] for name in expected
-             if configured[name] != expected[name]]
+    wrong = [name for name in expected if configured[name] != expected[name]]
     if wrong:
-        raise own.Refused("The build is configured for other paths than the source image: " + "; ".join(wrong)
+        raise own.Refused("The build is configured for other paths than the source image: "
+                          + "; ".join(name + " is " + configured[name] + ", not " + expected[name] for name in wrong)
                           + ". They are compiled into the programs. Configure and build again with\n  "
-                          + " ".join("-D" + name + "=" + value for name, value in expected.items()))
+                          + " ".join("-D" + name + "=" + expected[name] for name in expected if name in needed or name in wrong))
 
 
 def target_script(build, targets, known_build):
     """An install script with only the parts of the build's own scripts that
-    install the named targets. A target is found by the name of its file in
-    the build directory: ceph-osd, or rados for librados.so.2."""
+    install the named targets. A target is named by its file in the build
+    directory without .so and what follows: rados is the program and librados
+    the library."""
     scripts = sorted(build.rglob("cmake_install.cmake"), key=lambda path: (len(path.parts), str(path)))
     if not scripts:
         raise own.Refused(str(build) + " has no install step: cmake_install.cmake is missing")
@@ -80,13 +86,27 @@ def target_script(build, targets, known_build):
             names = {Path(path).name for files in INSTALLED.findall(block)
                      for path in re.findall(r'"([^"]+)"', files) if path.startswith(str(known_build) + "/")}
             wanted = {target for target in targets for name in names
-                      if re.fullmatch(r"(lib)?" + re.escape(target) + r"(\.so[.\d]*)?", name)}
+                      if re.fullmatch(re.escape(target) + r"(\.so[.\d]*)?", name)}
             if wanted:
                 parts.append(block)
                 found |= wanted
     if set(targets) - found:
-        raise own.Refused("The build installs no file of the target " + ", ".join(sorted(set(targets) - found)))
+        raise own.Refused("The build installs no file of the target " + ", ".join(sorted(set(targets) - found))
+                          + ". A library is named by its file, such as librados or libcls_rbd.")
     return header + "\n".join(parts)
+
+
+def links_to(directory, tree):
+    """The installed links whose target, seen from their installed place, is
+    in a directory of this machine or of the build image."""
+    found = []
+    for path in sorted(tree.rglob("*")):
+        if path.is_symlink():
+            installed = "/" + str(path.relative_to(tree))
+            target = os.path.normpath(os.path.join(os.path.dirname(installed), os.readlink(path)))
+            if directory in (Path(target), *Path(target).parents):
+                found.append(installed)
+    return found
 
 
 def docker(*words, capture=True):
@@ -184,10 +204,10 @@ def install(build, variables, targets, build_image, image, strip, output):
                 raise own.Refused("The install step failed. A build of some targets only, such as ceph-osd, "
                                   "needs --target for each of them.")
             docker("cp", files + ":/work/references", str(Path(scratch) / "references"))
-            references = (Path(scratch) / "references").read_text().split("\n")[:-1]
+            docker("cp", files + ":/work/out/.", str(output))
+            references = (Path(scratch) / "references").read_text().split("\n")[:-1] + links_to(known_build, output)
             if references:
                 raise own.Refused("Installed files refer to the build directory: " + ", ".join(references))
-            docker("cp", files + ":/work/out/.", str(output))
         finally:
             subprocess.run(["docker", "rm", "--force", container, files], capture_output=True)
 

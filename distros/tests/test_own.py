@@ -1,6 +1,7 @@
 """The source images of a user's own Ceph, without an engine."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -128,6 +129,14 @@ class PlaceTests(unittest.TestCase):
         with mock.patch.object(place.subprocess, "run", return_value=mock.Mock(stdout=output)):
             self.assertEqual(place.missing_libraries("/usr/bin/x"), {"libfoo.so.1", "libbar.so.2", "GLIBC_2.38 of libc.so.6"})
 
+    def test_a_link_to_nothing_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, target in (("good", "."), ("bad", "../nothing/x")):
+                os.symlink(target, os.path.join(directory, name))
+            entries = [{"path": os.path.join(directory, name), "link": target} for name, target in (("good", "."), ("bad", "../nothing/x"))]
+            problem, = place.check(entries)
+        self.assertRegex(problem, "/bad is a link to ../nothing/x")
+
     def test_only_the_supplied_ceph_packages_of_one_version_are_accepted(self):
         supplied = {("ceph-common", "2"), ("ceph-osd", "2"), ("ceph-mon", "1")}
         self.assertIsNone(packages.problems({"ceph-common": "2", "ceph-osd": "2"}, supplied))
@@ -163,6 +172,10 @@ LIBRARY = '''if(CMAKE_INSTALL_COMPONENT STREQUAL "Unspecified" OR NOT CMAKE_INST
 endif()
 
 if(CMAKE_INSTALL_COMPONENT STREQUAL "Unspecified" OR NOT CMAKE_INSTALL_COMPONENT)
+  file(INSTALL DESTINATION "/usr/bin" TYPE EXECUTABLE FILES "/b/bin/rados")
+endif()
+
+if(CMAKE_INSTALL_COMPONENT STREQUAL "Unspecified" OR NOT CMAKE_INSTALL_COMPONENT)
   file(INSTALL DESTINATION "/etc/completion" TYPE FILE FILES "/src/completion/rados")
 endif()
 '''
@@ -187,11 +200,16 @@ class BuildDirectoryTests(OwnTests):
         first = 'if(NOT CMAKE_INSTALL_LOCAL_ONLY)\n  include("/b/first.cmake")\nendif()\n\n'
         self.file("b/cmake_install.cmake", prefix + "\n\n" + first + rules)
         self.assertEqual(own_build.target_script(build, ["ceph-osd"], "/b"), text)
-        for target in ("rados", "librados"):
-            self.assertIn("librados.so.2.0.0", own_build.target_script(build, [target], "/b"))
-        # A source file of the same name is no target.
-        self.assertNotIn("completion", own_build.target_script(build, ["rados"], "/b"))
-        with self.assertRaisesRegex(own.Refused, "target ceph$"):
+        # A program and a library of the same name are two targets, and a source
+        # file of that name is none.
+        program, library = (own_build.target_script(build, [target], "/b") for target in ("rados", "librados"))
+        self.assertIn('"/b/bin/rados"', program)
+        self.assertNotIn("librados", program)
+        self.assertIn("librados.so.2.0.0", library)
+        for text in (program, library):
+            self.assertNotIn("completion", text)
+        self.assertNotIn('"/b/bin/rados"', library)
+        with self.assertRaisesRegex(own.Refused, "target ceph\\. "):
             own_build.target_script(build, ["ceph-osd", "ceph"], "/b")
 
     def test_the_paths_of_the_packages_are_required(self):
@@ -201,8 +219,27 @@ class BuildDirectoryTests(OwnTests):
                        {"CMAKE_INSTALL_SYSCONFDIR": "/opt/etc"}):
             with self.subTest(values=values), self.assertRaisesRegex(own.Refused, "-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=/usr/lib "):
                 own_build.check_paths(self.cache(**values), "/usr/lib")
+        # CMake leaves DATADIR empty when it follows DATAROOTDIR.
+        own_build.check_paths(self.cache(CMAKE_INSTALL_DATADIR="", CMAKE_INSTALL_DATAROOTDIR="share"), "/usr/lib")
+        for values, option in (({"CMAKE_INSTALL_DATADIR": "/opt/data"}, "DATADIR=/usr/share"),
+                               ({"CMAKE_INSTALL_DATADIR": "", "CMAKE_INSTALL_DATAROOTDIR": "data"}, "DATADIR=/usr/share"),
+                               ({"CMAKE_INSTALL_BINDIR": "/opt/bin"}, "BINDIR=/usr/bin"),
+                               ({"CMAKE_INSTALL_SBINDIR": "bin"}, "SBINDIR=/usr/sbin"),
+                               ({"CMAKE_INSTALL_LIBEXECDIR": "lib"}, "LIBEXECDIR=/usr/libexec")):
+            with self.subTest(values=values), self.assertRaisesRegex(own.Refused, "-DCMAKE_INSTALL_" + option):
+                own_build.check_paths(self.cache(**values), "/usr/lib")
         with self.assertRaisesRegex(own.Refused, "CMakeCache"):
             own_build.cache(self.root)
+
+    def test_links_into_the_build_directory_are_found(self):
+        for name, target in (("absolute", "/home/me/ceph/build/bin/x"), ("relative", "../../home/me/ceph/build/bin/x"),
+                             ("directory", "/home/me/ceph/build"), ("sibling", "/home/me/ceph/build-2/x"),
+                             ("library", "librados.so.2"), ("inside", "../lib/x")):
+            path = self.root / "out/usr/bin" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(target)
+        self.assertEqual(own_build.links_to(Path("/home/me/ceph/build"), self.root / "out"),
+                         ["/usr/bin/absolute", "/usr/bin/directory", "/usr/bin/relative"])
 
     def test_a_build_of_another_place_needs_its_image(self):
         source = self.root / "ceph"

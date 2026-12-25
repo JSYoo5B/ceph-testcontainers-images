@@ -152,16 +152,18 @@ def program_version(path):
 
 def check(entries):
     """Why the placed files cannot work in this image."""
-    missing = {}
+    missing, problems = {}, []
     for entry in entries:
         path = entry["path"]
+        if "link" in entry and not os.path.exists(path):
+            problems.append(path + " is a link to " + entry["link"] + ", which the image does not have")
         if "link" in entry or machine(path) is None:
             continue
         for name in missing_libraries(path):
             missing.setdefault(name, []).append(path)
         if os.path.dirname(path) in PROGRAMS:
             entry["version"] = program_version(path)
-    return ["Missing shared library " + name + ", needed by " + ", ".join(paths) for name, paths in sorted(missing.items())]
+    return problems + ["Missing shared library " + name + ", needed by " + ", ".join(paths) for name, paths in sorted(missing.items())]
 
 
 def main():

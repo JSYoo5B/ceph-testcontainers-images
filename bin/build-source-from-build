@@ -24,7 +24,8 @@ def main():
     parser.add_argument("source", metavar="source-image")
     parser.add_argument("directory", type=Path, metavar="build-directory")
     parser.add_argument("--target", action="append", default=[],
-                        help="install only this target, for a build that is not complete; can be repeated")
+                        help="install only this target, for a build that is not complete: the name of its file, such as "
+                             "ceph-osd or librados; can be repeated")
     parser.add_argument("--build-image", metavar="IMAGE", help="the image that Ceph was built in (default: this machine)")
     parser.add_argument("--assign", action="append", default=[], metavar="ROLE[,ROLE]=PATH",
                         help="the roles that receive a new file; PATH is a file, a directory or a pattern")

@@ -26,8 +26,8 @@ bin/check-role essential ceph-testcontainers:ubuntu24.04-20.2.6-own-essential
 ```
 
 `--target` installs only the files of that target and can be repeated. Use it
-after building one daemon. The name is that of the built file, such as `ceph-osd`,
-or `rados` for `librados.so.2`.
+after building one daemon. A target is named by its built file, without `.so` and
+what follows: `rados` is the program and `librados` the library `librados.so.2`.
 
 Without `--target` the whole build is installed, which needs a complete build:
 
@@ -60,8 +60,10 @@ the paths are compiled into the programs. For Debian and Ubuntu:
 cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=/usr/lib -DCMAKE_INSTALL_SYSCONFDIR=/etc -DCMAKE_INSTALL_LOCALSTATEDIR=/var
 ```
 
-An official image needs `/usr/lib64`. A build for other paths, or made on another
-base OS or architecture than the source image, is refused with the reason.
+An official image needs `/usr/lib64`. Leave the other installation directories,
+such as `CMAKE_INSTALL_DATADIR`, at their defaults. A build for other paths, or
+made on another base OS or architecture than the source image, is refused with the
+reason.
 
 ## Files or an install tree
 
@@ -77,9 +79,9 @@ bin/check-role all ceph-testcontainers:ubuntu24.04-20.2.6-own-all
 
 `--leave-out '/*'` leaves out [what the source image never had](#new-files).
 
-Files for another architecture are refused. So are files that need a shared
-library, or a version of one, that the source image lacks; the message names each.
-Plain files do not declare what they depend on, so nothing is installed for them.
+Files for another architecture are refused. So are links to nothing and files that
+need a shared library, or a version of one, that the source image lacks; the message
+names each. Plain files do not declare what they depend on, so nothing is installed for them.
 Add such a library to the directory.
 
 ## Packages
