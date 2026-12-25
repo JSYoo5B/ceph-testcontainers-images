@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Run one functional scenario on a real cluster of local role images.
+
+  bin/test-roles rbd essential=my-company/essential:dev client=my-company/client:dev
+  bin/test-roles rbd my-company/ceph:dev
+
+An image without a role is the all image. A scenario is extra evidence:
+bin/check-role alone decides whether an image is acceptable.
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from check import role_check
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("scenario", choices=role_check.suite.SCENARIOS)
+    parser.add_argument("images", nargs="+", metavar="[role=]image", help="roles: " + ", ".join(role_check.ROLES))
+    parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"), help="default: that of the local image")
+    parser.add_argument("--output-dir", type=Path, help="empty directory for the report and logs (default: below artifacts/)")
+    args = parser.parse_args()
+    images = [image if "=" in image else "all=" + image for image in args.images]
+    return role_check.main(["--full", "--scenario", args.scenario,
+                            *(word for image in images for word in ("--image", image)),
+                            *(["--platform", args.platform] if args.platform else []),
+                            *(["--output-dir", str(args.output_dir)] if args.output_dir else [])])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (role_check.CheckError, OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(2)

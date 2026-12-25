@@ -7,7 +7,7 @@ Every baseline module feature works with the unmodified official Ceph image, and
 - Normal cluster use never needs an extension image. Selecting one does not change the role requirements or the role images.
 - The caller names the image to use for the extension. The module then checks that the image meets the extension's contract below, and separately that the runtime grants what the feature needs, before it changes anything. A tag name or a label alone is not accepted as proof.
 - A missing tool, a denied permission and an unsupported kernel are distinct errors. Nothing is installed at run time, and there is no fallback to another mechanism.
-- How an extension image is built is up to its owner. The contract names executables and behavior, not packages, labels or file paths. [image/extension_check.py](../image/extension_check.py) checks any local image against it.
+- How an extension image is built is up to its owner. The contract names executables and behavior, not packages, labels or file paths. [check/extension_check.py](../check/extension_check.py) checks any local image against it.
 
 This repository defines the contracts, checks images against them and publishes a reference helper for each extension that a module feature selects: the netem, packet-capture, blockio, clock and insmoder helpers (see [Published helpers](#published-helpers)). The clock-probe helper is a retained research helper and is not published, because no module feature selects it. The modules decide when an extension is used and own everything the feature does with it.
 
@@ -59,7 +59,7 @@ The functional check below verifies these on every engine it runs on.
 
 The packet-capture helper records packets in the network namespace of a target container, below Ceph. A module starts the helper in that namespace (Docker network mode `container:<target>`), runs `tcpdump` there and retrieves the capture file. The target keeps its own image and capabilities. The helper contains no Ceph component, and nothing in it decodes, decrypts or judges Ceph Messenger traffic: that belongs to the consumers ([ceph-testcontainers-go#52](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/52) collects and structurally validates the files).
 
-This section defines contract 1, its quick check and its functional check, which [image/extension_check.py](../image/extension_check.py) runs. The reference helper is published as `extension-capture-v1` (see [Published helpers](#packet-capture-helper)). The functional check's results are evidence for the engines it ran on, not a support claim for others.
+This section defines contract 1, its quick check and its functional check, which [check/extension_check.py](../check/extension_check.py) runs. The reference helper is published as `extension-capture-v1` (see [Published helpers](#packet-capture-helper)). The functional check's results are evidence for the engines it ran on, not a support claim for others.
 
 ### Image contract
 
@@ -86,24 +86,21 @@ The reference helper also carries the labels `io.ceph-testcontainers.extension=c
 ### Quick check
 
 ```sh
-make capture-image                        # build ceph-testcontainers:extension-capture
-make capture-check                        # its quick check
-python3 image/extension_check.py --extension capture --image my-registry/capture-helper:dev
+bin/build-extension capture               # build ceph-testcontainers:extension-capture
+bin/check-extension capture my-registry/capture-helper:dev
 ```
 
-The quick probe ([check-capture.sh](../image/extensions/capture/check-capture.sh)) runs as the image's own user in a container with no network and `NET_RAW` alone. Besides the executables, version, user, file capability, filter and supervisor checks, it captures on the loopback with the options above: it waits for the readiness line, sends one UDP datagram to port 7000 and one to port 7001, each with its own payload, stops tcpdump with `SIGTERM`, and requires exit status 0, `1 packet captured`, the statistics, and a classic pcap header (version 2.4, snaplen 128, Ethernet link type). It then decodes every record's Ethernet, IPv4 and UDP headers: the file must hold exactly the datagram to port 7000 with its payload, and not the one to port 7001. The probe uses only the contract's executables and shell builtins. A separate container without any capability must then fail to start `tcpdump --version` in exactly the way the runtime refuses an executable whose file capability the bounding set lacks: the container started, exited with status 255 and printed only `exec .../tcpdump: operation not permitted`. A permission error of tcpdump itself does not pass and fails the image. A container whose process Docker or the runtime never ran (not started, a runtime state error, or a `docker start` status that differs from the container's) fails the check as `checker_failure`, which says nothing about the image. `extension-report.json` keeps every check, the tcpdump version and the cleanup.
+The quick probe ([check-capture.sh](../extensions/capture/check-capture.sh)) runs as the image's own user in a container with no network and `NET_RAW` alone. Besides the executables, version, user, file capability, filter and supervisor checks, it captures on the loopback with the options above: it waits for the readiness line, sends one UDP datagram to port 7000 and one to port 7001, each with its own payload, stops tcpdump with `SIGTERM`, and requires exit status 0, `1 packet captured`, the statistics, and a classic pcap header (version 2.4, snaplen 128, Ethernet link type). It then decodes every record's Ethernet, IPv4 and UDP headers: the file must hold exactly the datagram to port 7000 with its payload, and not the one to port 7001. The probe uses only the contract's executables and shell builtins. A separate container without any capability must then fail to start `tcpdump --version` in exactly the way the runtime refuses an executable whose file capability the bounding set lacks: the container started, exited with status 255 and printed only `exec .../tcpdump: operation not permitted`. A permission error of tcpdump itself does not pass and fails the image. A container whose process Docker or the runtime never ran (not started, a runtime state error, or a `docker start` status that differs from the container's) fails the check as `checker_failure`, which says nothing about the image. `extension-report.json` keeps every check, the tcpdump version and the cleanup.
 
 These are checks of the image on one engine without a network. They do not show capture in another container's namespace, filter exclusion of real peer traffic or behavior on other engines; the functional check below covers the first two.
 
 ### Functional check
 
 ```sh
-make capture-functional-check            # in a container of the official image
-python3 image/extension_check.py --extension capture --image my-registry/capture-helper:dev \
-  --functional --target quay.io/ceph/ceph:v20.2.4
+bin/test-extension capture traffic my-registry/capture-helper:dev --release 20.2.4
 ```
 
-After the quick check, each `--target` gets its own scenario on a private bridge (`docker network create --internal`) that the checker owns:
+After the quick check, each target, here the official image of the release, gets its own scenario on a private bridge (`docker network create --internal`) that the checker owns:
 
 1. A container of the target image idles in `sleep infinity` with its own image and capabilities. A server from the helper image joins its namespace without any capability and answers on TCP ports 7000 (selected) and 7001 (excluded). A peer from the helper image on the bridge sends the requests.
 2. The capturing helper joins the target's namespace (`--network container:<target>`) as the image's own user with `--cap-drop=ALL --cap-add=NET_RAW`, and no other option. The checker requires a non-root UID, the target's namespace, and the interface that carries the target's MAC address, found through sysfs.
@@ -150,7 +147,7 @@ The functional check does not yet cover byte limits other than the packet bound,
 
 ### Reference helper
 
-[image/extensions/capture](../image/extensions/capture) builds on the pinned `debian:bookworm-slim` base of the Debian role images with Debian's `tcpdump` and `python3`. `setcap` gives `tcpdump` its file capability during the build and is removed again; the image runs as Debian's `tcpdump` user. Because that user runs without `no-new-privileges`, the build clears every set-user-ID and set-group-ID bit, so the file capability is the helper's only raised privilege. `/usr/share/ceph-testcontainers/SOURCES.txt` and `source-packages.txt` list every package with its source package and version. CI builds it and runs the quick and the functional check, with the official image of every supported release as targets, on native runners of both architectures, and publishes exactly the image that passed (see [Published helpers](#packet-capture-helper)).
+[extensions/capture](../extensions/capture) builds on the pinned `debian:bookworm-slim` base of the Debian role images with Debian's `tcpdump` and `python3`. `setcap` gives `tcpdump` its file capability during the build and is removed again; the image runs as Debian's `tcpdump` user. Because that user runs without `no-new-privileges`, the build clears every set-user-ID and set-group-ID bit, so the file capability is the helper's only raised privilege. `/usr/share/ceph-testcontainers/SOURCES.txt` and `source-packages.txt` list every package with its source package and version. CI builds it and runs the quick and the functional check, with the official image of every supported release as targets, on native runners of both architectures, and publishes exactly the image that passed (see [Published helpers](#packet-capture-helper)).
 
 Debian's `tcpdump` drops root privileges to its `tcpdump` user and changes the ownership of its output file when it starts as root. With `NET_RAW` alone it then fails (`Couldn't change ownership of savefile`), and `-Z root` fails as well. Running it unprivileged with the file capability avoids both, so contract 1 asks for `NET_RAW` only, not `CHOWN`, `SETUID` or `SETGID`.
 
@@ -158,42 +155,7 @@ Debian's `tcpdump` drops root privileges to its `tcpdump` user and changes the o
 
 A capture can hold payloads, addresses and identifiers. Text and JSON redaction do not sanitize a pcap. A module keeps capture files only where its caller selected them, and publishing checker artifacts that contain packets needs a deliberate artifact policy.
 
-This repository has no such policy, so CI never uploads a raw capture. The checker keeps capture files out of its report directory. Before CI uploads a capture report directory, `python3 image/publish.py check-artifacts --directory <dir>` fails when any file below it is named `*.pcap*` or starts with a classic pcap or pcapng magic number, and staging a capture helper for publication refuses a report directory that holds one. The report upload runs only when that check succeeded (`steps.raw-captures.outcome == 'success'`), so a failed check leaves the directory unuploaded, while a safe report is still uploaded after an earlier checker failure.
-
-### Capture end-state experiments
-
-`--capture-experiments` (with `--functional` for capture) adds observations of two end states that the checker accepts but that the ordinary captures do not produce: a cut final record and a tcpdump that keeps running after its target's loss. They are recorded under `experiments` in each target's result with `gating: false`, never fail the scenario and are not part of what publication requires. Each branch is its own outcome: no result of one stands in for another, nor for the abrupt, target-loss or restart captures. The "does not cover" list changes only for a branch observed natively on both architectures: CI run 41175609859 (GitHub-hosted Ubuntu 24.04 runners, the published-candidate helper build) observed `header`, `body` and `kept_running_loopback` against the official 20.2.4 and 19.2.5 images on both `amd64` and `arm64`.
-
-#### File-size limit
-
-[image/capture_experiment_supervisor.py](../image/capture_experiment_supervisor.py) runs one tcpdump under a process-local `RLIMIT_FSIZE` that is set only after a verified complete-record prefix exists, and [image/capture_experiment.py](../image/capture_experiment.py) judges its receipt with the file. The checker drives it on the first bridge, after the ordinary captures and before the negative controls, once for each cut:
-
-| Experiment | Extra bytes past the prefix | Child's `SIGXFSZ` |
-| --- | --- | --- |
-| `header` | 8, inside the next 16-byte record header | `default` |
-| `body` | 36, inside the next record's data | `ignore` |
-
-The host side (`SupervisorChannel`) is one `docker exec -i` into the capturer: commands go to its standard input as JSON lines, and each event comes back as one JSON line. A line counts only once its newline arrived, every read is bounded in time and length, and a disconnect, a malformed line or a line that is not an object is never acted on. The order is fixed: the supervisor reports tcpdump's readiness; the peer's seed exchange on port 7000 fills the file; the checker reads the file back once it stopped growing for a second and requires a whole number of complete records; only then is the limit sent, once, for exactly that prefix. Later traffic (two more exchanges) is released only by an acknowledgement that `limit_problems` accepts: the limit applied, read back on the child, the supervisor's own limit unchanged, the file stable at the prefix and the requested `SIGXFSZ` disposition. The acknowledgement must also answer this command: its prefix, extra bytes, limit and prefix SHA-256 must be the ones requested and those of the bytes the host read back, so a self-consistent acknowledgement of another limit releases nothing. A refused, mismatched, missing or ambiguous acknowledgement ends the experiment as `inconclusive` without later traffic and without a second limit command. The supervisor then waits for tcpdump to end, sends `SIGTERM` when it still runs, and its receipt and the file go to the oracle. The `docker exec` is ended on every path.
-
-On an arm64 Docker Desktop engine with the published `extension-capture-v1` helper and the official 20.2.4 image, both were `observed`. With `header`, a prefix of 943 bytes (ten records) and a limit of 951, tcpdump was killed by `SIGXFSZ` and the file ended in a cut record header of 8 bytes. With `body`, the limit of 979 bytes made the write fail with `EFBIG` while tcpdump kept running; `SIGTERM` ended it with status 0, and the file ended inside a record's data.
-
-The functional check's capture wrapper redirects tcpdump's standard error to a regular file. Linux applies the writing task's `RLIMIT_FSIZE` to every regular file it writes, so a small limit set on tcpdump would also cut its diagnostic stream. The supervisor therefore owns the stream:
-
-- tcpdump's standard error is a pipe read by the supervisor, whose own limit is never changed (it is read before and after the child's limit is lowered). Retention is bounded to a head and a tail; anything dropped is counted, and an overflow makes the result inconclusive, with statistics reported as unknown rather than missing.
-- The child's `SIGXFSZ` disposition is always named by the launcher (`default` or `ignore`), recorded with the actual disposition read from `/proc/<pid>/status` after the limit is set, and the two must agree. CPython ignores `SIGXFSZ` at initialization and `subprocess` restores it only with `restore_signals`, so leaving it implicit would silently choose between a child killed by the signal and a write that fails with `EFBIG`.
-- The limit is lowered with `resource.prlimit` on the child alone, only while the pcap is exactly the prefix length, then read back. The module is not promised by contract 1, so its absence, a refusal or an error is a recorded result and never a pass.
-
-The oracle reports how tcpdump ended (`termination`) and the file's end (`cut_record`: `header`, `body` or `none`) as separate outcomes. A `SIGKILL`, whether sent by the supervisor or not, is never relabelled as the `SIGXFSZ` branch or as the abrupt capture's success, a child that outlives the window is reaped and reported as `still_running`, and a missing, null or wrong-typed field, an unstable or altered prefix, a prefix that is not a whole number of records, a file over its limit or a limit that was not read back stays inconclusive.
-
-#### Kept running after the target's loss
-
-`kept_running_loopback` is a diagnostic cohort of the loopback, on a bridge of its own, never a result for the target's own interface. Linux creates one loopback per network namespace and frees the namespace only at its last reference, and libpcap reports the disappearance of its own selected device. So a helper that keeps the target's namespace may keep `lo` after Docker removed the target's veth. tcpdump captures on `lo` in the target's namespace with the filter `tcp port 7000 and host 127.0.0.1`, the capturer exchanges with the server over `127.0.0.1`, and the target container is killed. Over three samples one second apart, tcpdump must still run and not be stopped (its `State` in `/proc` is running or sleeping, so a `SIGSTOP` never passes), the namespace must be the one from before, the target's interface must be gone and `lo` must be up. `SIGTERM` must then end tcpdump with status 0, its statistics and a file of the whole loopback flow. The outcome is `kept_running`, `exited` (tcpdump ended by itself) or `inconclusive` with the reasons.
-
-On the same arm64 Docker Desktop run, the outcome was `kept_running`: in every sample tcpdump was sleeping, `lo` was up, the namespace was unchanged and the veth was gone, and `SIGTERM` ended it with status 0 and the whole flow.
-
-#### Design references
-
-The reference sources behind the design (research references, not the identity of any helper): [Linux `generic_write_check_limits`](https://github.com/torvalds/linux/blob/e8f897f4afef0031fe618a8e94127a0934896aba/fs/read_write.c#L1646-L1658) shortens a write that crosses the limit and, once the position is at or past it, sends `SIGXFSZ` and returns `EFBIG`; [libpcap `pcap_dump`](https://github.com/the-tcpdump-group/libpcap/blob/95691ebe7564afa3faa5c6ba0dbd17e351be455a/sf-pcap.c#L749-L797) writes the record header and then the data and stops writing once the stream is in an error state; tcpdump's [`-U` path](https://github.com/the-tcpdump-group/tcpdump/blob/032e4923e5202ea4d5a6d1cead83ed1927135874/tcpdump.c#L3076-L3091) counts the packet before it dumps and flushes it, so a packet lost to the limit still counts as captured; CPython 3.11.2 [ignores `SIGXFSZ` at initialization](https://github.com/python/cpython/blob/878ead1ac1651965126322c1b3d124faf5484dc6/Modules/signalmodule.c#L1936-L1947) and [`subprocess` restores it when `restore_signals` is set](https://github.com/python/cpython/blob/878ead1ac1651965126322c1b3d124faf5484dc6/Lib/subprocess.py#L1709-L1717).
+This repository has no such policy, so CI never uploads a raw capture. The checker keeps capture files out of its report directory. Before CI uploads a capture report directory, `python3 -m ci.publish check-artifacts --directory <dir>` fails when any file below it is named `*.pcap*` or starts with a classic pcap or pcapng magic number, and staging a capture helper for publication refuses a report directory that holds one. The report upload runs only when that check succeeded (`steps.raw-captures.outcome == 'success'`), so a failed check leaves the directory unuploaded, while a safe report is still uploaded after an earlier checker failure.
 
 ## blockio helper (contract 1)
 
@@ -226,22 +188,21 @@ that passes the executable and behavior checks above.
 ### Quick check
 
 ```sh
-make blockio-image
-make blockio-check
-python3 image/extension_check.py --extension blockio --image my-registry/blockio-helper:dev
+bin/build-extension blockio
+bin/check-extension blockio my-registry/blockio-helper:dev
 ```
 
-The [probe](../image/extensions/blockio/check-blockio.sh) runs as root with
+The [probe](../extensions/blockio/check-blockio.sh) runs as root with
 `--network=none` and `--cap-drop=ALL`. It uses only help for `dmsetup`, and help
 and version for `losetup` and `blockdev`. It neither opens host devices nor
 queries targets, allocates devices, loads kernel modules or creates mappings.
 The help commands exercise the executables' loader closure. `extension-report.json`
 records the checks and util-linux versions, and `quick.log` records their output.
-`--functional`, `--target` and netem-specific options are rejected.
+There is no functional check.
 
 ### Reference helper and runtime admission
 
-[image/extensions/blockio](../image/extensions/blockio) uses the pinned
+[extensions/blockio](../extensions/blockio) uses the pinned
 `debian:bookworm-slim` base and installs Debian's `python3`, `dmsetup`, `mount`
 and `util-linux` packages. In bookworm, `mount` supplies `losetup`, and
 `util-linux` supplies `blockdev`. Package licenses and corresponding-source
@@ -264,7 +225,7 @@ tests and is not part of this helper's publication.
 
 The clock helper is the file source of per-daemon wall-clock offsets. It carries one libfaketime interposer, the upstream `default` build, and its build manifest. A module copies the interposer into a Ceph daemon container and preloads it into the long-running daemon only; the helper itself never runs, so nothing of it runs next to a daemon. It contains no Ceph component, no package, no compiler and no executable. Its check, with the interposer loaded in the images of each supported release, is its publication gate: the reference helper is published as `extension-clock-v1` (see [Published helpers](#clock-helper)).
 
-The clock helper does not support the official and essential images of Reef 18.2.0, 18.2.1 or 18.2.2. Their libc lacks `GLIBC_2.34`, which the reference interposer requires on both architectures. [The catalogue](../image/releases.json) lists clock as unsupported on those three patches and as supported on every other published release (`python3 image/releases.py helper-releases clock`). The checks and the publication gate read that list, and every load must pass.
+The clock helper does not support the official and essential images of Reef 18.2.0, 18.2.1 or 18.2.2. Their libc lacks `GLIBC_2.34`, which the reference interposer requires on both architectures. [The catalogue](../catalog/releases.json) lists clock as unsupported on those three patches and as supported on every other published release. The checks and the publication gate read that list, and every load must pass.
 
 The helper carries only the `default` build. The `intercept-syscall` build of the [clock-probe helper](#clock-probe-helper-contract-1-retained-research-helper) hangs every process that loads tcmalloc, and the Ceph daemons of the role images load tcmalloc, so that build cannot instrument a daemon. The `default` build is the one with which the clock-fault research raised and cleared `MON_CLOCK_SKEW` in a long-running `ceph-mon`.
 
@@ -285,21 +246,22 @@ The manifest exists so that a module records the interposer's identity (source c
 ### Quick check
 
 ```sh
-make clock-image                          # build ceph-testcontainers:extension-clock
-make clock-check                          # its quick check, loading the interposer in the default release's official image
-python3 image/extension_check.py --extension clock --image my-registry/clock-helper:dev \
-  --target quay.io/ceph/ceph:v20.2.4 --target my-registry/ceph-essential:dev
+bin/build-extension clock                 # build ceph-testcontainers:extension-clock
+bin/check-extension clock my-registry/clock-helper:dev
+
+# The quick check, with the interposer loaded in the release's official and essential images.
+bin/test-extension clock load my-registry/clock-helper:dev --release 20.2.4
 ```
 
 The quick check never starts a helper container. It creates one, never started and without a network, exports its filesystem through the engine and checks the files on the checker's side: the two files at their paths, the single interposer, no executable, the manifest, the declared `default` build, the manifest's hash against the file, the ELF header and machine, the dynamic symbol table (no `syscall`), and the version needs against the glibc bound. A helper that carries the `intercept-syscall` build fails, whether its manifest declares it, the interposer exports `syscall`, or the build lies next to the default build.
 
-Each `--target` is a Ceph image that the interposer is loaded in, as a module places it: the checker creates a container of the target as root with `--network=none` and `--cap-drop=ALL`, copies the checked interposer into it at `/tmp/libfaketime.so.1` through the engine, and runs [check-clock-load.py](../image/extensions/clock/check-clock-load.py) on the target's `python3`. That script is the uninstrumented reference: it starts a child `python3` once without the interposer and then with it and a `+0` and a `+3600` timestamp file that it owns, and reads both clocks before and after each child. The checker requires the interposer to be mapped in exactly the preloaded children, their realtime clock to show the file's offset, and their `CLOCK_MONOTONIC` to lie between the reference reads around them. A target needs `python3` on `PATH`; the official images and the essential role images have it. Without `--target`, only the files are checked; publication requires every clock target.
+Each target of the `load` test is a Ceph image that the interposer is loaded in, as a module places it: the checker creates a container of the target as root with `--network=none` and `--cap-drop=ALL`, copies the checked interposer into it at `/tmp/libfaketime.so.1` through the engine, and runs [check-clock-load.py](../extensions/clock/check-clock-load.py) on the target's `python3`. That script is the uninstrumented reference: it starts a child `python3` once without the interposer and then with it and a `+0` and a `+3600` timestamp file that it owns, and reads both clocks before and after each child. The checker requires the interposer to be mapped in exactly the preloaded children, their realtime clock to show the file's offset, and their `CLOCK_MONOTONIC` to lie between the reference reads around them. A target needs `python3` on `PATH`; the official images and the essential role images have it. Without `--target`, only the files are checked; publication requires every clock target.
 
 `extension-report.json` records every check, the libfaketime tag and commit, the interposer's `sha256` and the newest glibc version it needs, and for each target the samples, the target's Python version and the cleanup; `quick.log` records each check with the reason of a failure, and each target's `load.log` the script's output. `--functional` and the netem options are rejected. A failure carries a kind: `missing_file`, `quick_failure` or `image_unsupported` for the helper, `load_failure` for a target, `timeout` or `checker_failure`.
 
 ### Reference helper
 
-[image/extensions/clock](../image/extensions/clock) builds in a stage on the pinned `debian:bookworm-slim` base of the Debian role images with Debian's `build-essential`, `python3` and `git`. [build-interposer.sh](../image/extensions/clock/build-interposer.sh) fetches libfaketime `v0.9.12` once as the single pinned commit `3ccdd344aadf1e317156fa5fb7c881f2c4404778`, fails the build when the fetched commit differs, builds `libfaketime.so.1` with the upstream default flags, and writes the manifest. The published stage is `scratch` with the interposer, the manifest, libfaketime's license (GPL-2.0) at `/usr/share/doc/libfaketime/copyright` and `/usr/share/ceph-testcontainers/SOURCES.txt`, which points to the commit; none of the build stage's packages is in it. The `linux/amd64` image is 189 kB unpacked.
+[extensions/clock](../extensions/clock) builds in a stage on the pinned `debian:bookworm-slim` base of the Debian role images with Debian's `build-essential`, `python3` and `git`. [build-interposer.sh](../extensions/clock/build-interposer.sh) fetches libfaketime `v0.9.12` once as the single pinned commit `3ccdd344aadf1e317156fa5fb7c881f2c4404778`, fails the build when the fetched commit differs, builds `libfaketime.so.1` with the upstream default flags, and writes the manifest. The published stage is `scratch` with the interposer, the manifest, libfaketime's license (GPL-2.0) at `/usr/share/doc/libfaketime/copyright` and `/usr/share/ceph-testcontainers/SOURCES.txt`, which points to the commit; none of the build stage's packages is in it. The `linux/amd64` image is 189 kB unpacked.
 
 The clock and clock-probe helpers pin the same libfaketime commit, which a unit test enforces. A change of the commit in either is qualified with both.
 
@@ -315,7 +277,7 @@ The clock and clock-probe helpers pin the same libfaketime commit, which a unit 
 
 The clock-probe helper is the reproducible environment of the clock-fault research in ceph-testcontainers-go: per-process wall-clock offsets of Ceph daemons through a libfaketime interposer. It carries a C compiler and two pinned libfaketime builds (`default` and `intercept-syscall`) with a build manifest, which the essential role images do not, so a research fixture needs no toolchain on the runner, no matching of the image's libc and no network at test time. The helper contains no Ceph component, and nothing in it decides what a clock fault means or qualifies a clock-fault backend: a fixture starts the helper as a scratch container of its own and runs its own probe in it.
 
-This section defines contract 1 and its quick check, which [image/extension_check.py](../image/extension_check.py) runs. Contract 1 has no functional check, and no engine support is claimed.
+This section defines contract 1 and its quick check, which [check/extension_check.py](../check/extension_check.py) runs. Contract 1 has no functional check, and no engine support is claimed.
 
 ### What the research has established with it
 
@@ -352,18 +314,17 @@ No module feature selects the helper, so no consumer needs a published tag; CI b
 ### Quick check
 
 ```sh
-make clock-probe-image                    # build ceph-testcontainers:extension-clock-probe
-make clock-probe-check                    # its quick check
-python3 image/extension_check.py --extension clock-probe --image my-registry/clock-probe:dev
+bin/build-extension clock-probe           # build ceph-testcontainers:extension-clock-probe
+bin/check-extension clock-probe my-registry/clock-probe:dev
 ```
 
-The quick probe ([check-clock-probe.sh](../image/extensions/clock-probe/check-clock-probe.sh)) runs as root in a container with no network and no capability. Besides the executables, compiler and manifest checks, it compiles a small program, preloads each variant with a timestamp file that the probe owns, and requires the public `clock_gettime(CLOCK_REALTIME)` of that one process to follow the `+0` and `+3600` files. `extension-report.json` keeps every check and the gcc version, and `quick.log` keeps the manifest summary and the measured offset intervals.
+The quick probe ([check-clock-probe.sh](../extensions/clock-probe/check-clock-probe.sh)) runs as root in a container with no network and no capability. Besides the executables, compiler and manifest checks, it compiles a small program, preloads each variant with a timestamp file that the probe owns, and requires the public `clock_gettime(CLOCK_REALTIME)` of that one process to follow the `+0` and `+3600` files. `extension-report.json` keeps every check and the gcc version, and `quick.log` keeps the manifest summary and the measured offset intervals.
 
 The load check uses a static file. It does not update a file while a process runs, so it says nothing about update latency or about restoring a running process.
 
 ### Reference helper
 
-[image/extensions/clock-probe](../image/extensions/clock-probe) builds on the pinned `debian:bookworm-slim` base of the Debian role images with Debian's `build-essential`, `binutils` and `python3`. [build-libfaketime.sh](../image/extensions/clock-probe/build-libfaketime.sh) fetches libfaketime `v0.9.12` once during the image build as the single pinned commit `3ccdd344aadf1e317156fa5fb7c881f2c4404778`, fails the build when the fetched commit differs, builds `libfaketime.so.1` without and with `-DINTERCEPT_SYSCALL`, writes the manifest, and removes the source tree and its fetch tools. The image carries libfaketime's license (GPL-2.0) at `/usr/share/doc/libfaketime/copyright`, and `/usr/share/ceph-testcontainers/SOURCES.txt` points to the commit and, for the Debian packages, to their source packages. CI builds it and runs the quick check on native runners of both architectures; it is not published.
+[extensions/clock-probe](../extensions/clock-probe) builds on the pinned `debian:bookworm-slim` base of the Debian role images with Debian's `build-essential`, `binutils` and `python3`. [build-libfaketime.sh](../extensions/clock-probe/build-libfaketime.sh) fetches libfaketime `v0.9.12` once during the image build as the single pinned commit `3ccdd344aadf1e317156fa5fb7c881f2c4404778`, fails the build when the fetched commit differs, builds `libfaketime.so.1` without and with `-DINTERCEPT_SYSCALL`, writes the manifest, and removes the source tree and its fetch tools. The image carries libfaketime's license (GPL-2.0) at `/usr/share/doc/libfaketime/copyright`, and `/usr/share/ceph-testcontainers/SOURCES.txt` points to the commit and, for the Debian packages, to their source packages. CI builds it and runs the quick check on native runners of both architectures; it is not published.
 
 ### What the quick check does not cover
 
@@ -559,27 +520,26 @@ the replacement and qualify its use again.
 ### Quick check
 
 ```sh
-make insmoder-image
-make insmoder-check
-python3 image/extension_check.py --extension insmoder --image my-registry/insmoder-helper:dev
+bin/build-extension insmoder
+bin/check-extension insmoder my-registry/insmoder-helper:dev
 ```
 
-The [probe](../image/extensions/insmoder/check-insmoder.sh) runs as root with
+The [probe](../extensions/insmoder/check-insmoder.sh) runs as root with
 `--network=none` and `--cap-drop=ALL`, without the input or state volume. It
 checks the executables, their help and the kmod version, the refusal without a
 plan, the Python modules the helper imports, and that the image holds no
 module and no compiler. It never queries the kernel or inserts a module.
-`--functional`, `--target` and netem-specific options are rejected. The
-[unit tests](../image/extensions/tests/test_extension_insmoder.py) cover the
+There is no functional check. The
+[unit tests](../check/tests/test_extension_insmoder.py) cover the
 plan checks, ordered loading, pre-existing modules, denied and failed
 insertions, partial success, interruption and restart verification with a
 substituted kernel; they are not native insertion evidence.
 
 ### Reference helper
 
-[image/extensions/insmoder](../image/extensions/insmoder) uses the pinned
+[extensions/insmoder](../extensions/insmoder) uses the pinned
 `debian:bookworm-slim` base with Debian's `python3` and `kmod`, and the
-[helper](../image/extensions/insmoder/insmoder.py) as its entrypoint. Package
+[helper](../extensions/insmoder/insmoder.py) as its entrypoint. Package
 licenses and corresponding-source pointers remain in the image with
 `/usr/share/ceph-testcontainers/SOURCES.txt`. CI builds and checks the image on
 native amd64 and arm64 runners independently of the other helpers, and
@@ -592,16 +552,20 @@ own engine.
 Requires Python 3.9 or later and a Docker engine with API 1.49 or later. The checker never builds or pulls images.
 
 ```sh
-make netem-image                     # build ceph-testcontainers:extension-netem
-make netem-check                      # every functional test on the default release's official and essential images
+bin/build-extension netem             # build ceph-testcontainers:extension-netem
 
 # The requirement check, or one functional test on one published release.
-python3 image/extension_test.py netem check --image my-registry/netem-helper:dev
-python3 image/extension_test.py netem packet-faults --release 18.2.0 --image my-registry/netem-helper:dev
+bin/check-extension netem my-registry/netem-helper:dev
+bin/test-extension netem packet-faults my-registry/netem-helper:dev --release 18.2.0
+```
 
-# The checker itself, for other targets.
-python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev
-python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev \
+`bin/test-extension` pulls the release's official and essential images and uses
+them as targets. Both commands run
+[check/extension_check.py](../check/extension_check.py), whose options select
+other targets and profiles. From the repository root:
+
+```sh
+python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev \
   --functional --target quay.io/ceph/ceph:v20.2.4 --target my-registry/ceph-essential:dev
 ```
 
@@ -650,7 +614,7 @@ IPv6 leaves: the next preference and table (11 and 801: after IPv4 leaves, else 
 ```
 
 ```sh
-python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev \
+python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev \
   --functional --target quay.io/ceph/ceph:v20.2.4 \
   --selector ipv4-tcp-u32 --selector ipv6-tcp-u32 --selector multi-peer-u32
 ```
@@ -683,8 +647,8 @@ The bandwidth profile limits the packets that a selector hierarchy selects to a 
 - Like every selector profile, the rate shapes only what the target sends. A module limits the other direction of a path at the peer's egress.
 
 ```sh
-python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev --rate
-python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev \
+python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev --rate
+python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev \
   --functional --target quay.io/ceph/ceph:v20.2.4 --rate --rate-kbit 16000
 ```
 
@@ -730,8 +694,8 @@ These compositions are not offered. The checker records them under `unsupported`
 | Reorder with a rate | netem sends the reordered packets past the rate limit. |
 
 ```sh
-python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev --packet-faults
-python3 image/extension_check.py --extension netem --image my-registry/netem-helper:dev \
+python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev --packet-faults
+python3 -m check.extension_check --extension netem --image my-registry/netem-helper:dev \
   --functional --target quay.io/ceph/ceph:v20.2.4 --packet-faults
 ```
 
@@ -775,17 +739,17 @@ Each helper tag lists `linux/amd64` and `linux/arm64`; `<tag>-linux-<architectur
 | clock | `extension-clock-v1` | Requirement check of contract 1, and the `load` test on every [supported release](#clock-helper-contract-1) |
 | insmoder | `extension-insmoder-v1` | Requirement check of contract 1 |
 
-The releases a helper supports are those that list it in [the catalogue](../image/releases.json) (`python3 image/releases.py helper-releases <helper>`). A new release is added to that list once the helper's functional test passed on it ([Building, checking and publishing](RELEASES.md#building-checking-and-publishing)).
+The releases a helper supports are those that list it in [the catalogue](../catalog/releases.json). A new release is added to that list once the helper's functional test passed on it ([Building, checking and publishing](RELEASES.md#building-checking-and-publishing)).
 
 The [publish helper workflow](../.github/workflows/publish-helper.yml) publishes exactly one helper, in a manual run that the repository owner starts on the default branch ([CI and publication access](CI_ACCESS.md)):
 
 1. For each architecture, one job builds the helper and runs its requirement check, and one job for each functional test and release runs it on that image. All have a read-only token and keep their reports as artifacts. A failed test can be run again alone.
-2. The stage job loads the built image and reads all the reports. Together they must hold the requirement check and every test on every supported release, from the current checker and on that image and platform; a partial set is refused before any upload. Each check that the helper's contract names (`QUICK_CHECKS` in [image/extension_check.py](../image/extension_check.py)) must be recorded exactly once and pass. The image is uploaded under a `ci-<run>-<attempt>-` candidate tag.
+2. The stage job loads the built image and reads all the reports. Together they must hold the requirement check and every test on every supported release, from the current checker and on that image and platform; a partial set is refused before any upload. Each check that the helper's contract names (`QUICK_CHECKS` in [check/extension_check.py](../check/extension_check.py)) must be recorded exactly once and pass. The image is uploaded under a `ci-<run>-<attempt>-` candidate tag.
 3. Promotion requires the candidates of both architectures from the same run and revision, verifies their configuration, platform, layers and extension label, points the platform tags and then the index at those digests, and checks that the index lists exactly the two tested digests. A platform whose check failed uploads no candidate, so nothing is promoted.
 4. Each platform is pulled by the promoted digest and passes the requirement check again. The digest names the image that passed the functional tests, so these are not repeated.
 5. The helper index is distributed, by its promoted digest, to `ceph-testcontainers-<helper>:v<contract>` on GHCR and Docker Hub ([Distribution](RELEASES.md#distribution)).
 
-The weekly published image health workflow runs `python3 image/publish.py extension-health`, which fails when a helper tag no longer lists both platform images.
+The weekly published image health workflow runs `python3 -m ci.publish extension-health`, which fails when a helper tag no longer lists both platform images.
 
 A failed-job retry can retain a passed architecture candidate from an earlier
 attempt of the same workflow run and revision. Candidates from another run,
@@ -808,7 +772,7 @@ The contract version is part of the tag. A republication under an existing tag m
 ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1
 ```
 
-- Built from [image/extensions/netem](../image/extensions/netem) on the pinned `debian:bookworm-slim` base of the Debian role images, with Debian's `iproute2` and `python3` (iproute2 6.1.0 and Python 3.11.2 when this was written). The `linux/arm64` image is 45 MB compressed and 155 MB unpacked.
+- Built from [extensions/netem](../extensions/netem) on the pinned `debian:bookworm-slim` base of the Debian role images, with Debian's `iproute2` and `python3` (iproute2 6.1.0 and Python 3.11.2 when this was written). The `linux/arm64` image is 45 MB compressed and 155 MB unpacked.
 - `/usr/share/ceph-testcontainers/SOURCES.txt` and `source-packages.txt` list every package with its source package and version.
 - Publication requires the delay, every selector profile, the bandwidth profile and the packet-fault profile to pass and clean up on native runners of both architectures, with the official image and the published `essential` role image, selected by its tag, of every supported release as targets.
 
@@ -839,7 +803,7 @@ ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-capture-v1
 
 The tag exists once a run of the publish helper workflow has passed.
 
-- Built from [image/extensions/capture](../image/extensions/capture) as described under [Reference helper](#reference-helper), with Debian's `tcpdump` and `python3`. `/usr/share/ceph-testcontainers/SOURCES.txt` and `source-packages.txt` list every package with its source package and version, and the candidate records the tcpdump and libpcap version that the quick check read.
+- Built from [extensions/capture](../extensions/capture) as described under [Reference helper](#reference-helper), with Debian's `tcpdump` and `python3`. `/usr/share/ceph-testcontainers/SOURCES.txt` and `source-packages.txt` list every package with its source package and version, and the candidate records the tcpdump and libpcap version that the quick check read.
 - Publication requires, on each architecture, a passing functional report from the current checker and probe: the quick check including the refusal without `NET_RAW`, the reference labels, and for the official image of every supported release, a scenario with the checked helper image on that platform in which the traffic, empty, bound, abrupt, target-loss, IPv6 and restart captures pass, the invalid-filter, missing-interface and missing-`NET_RAW` controls fail with their own kinds, and cleanup leaves nothing behind.
 - No raw capture is uploaded at any stage (see [Raw captures](#raw-captures)).
 
@@ -849,7 +813,7 @@ What it does not claim:
 
 - Any other engine: rootless Docker, Podman, Docker Desktop and its Enhanced Container Isolation, or a Linux host with a different kernel or security profile. Run the functional check there before relying on the helper.
 - Targets other than the official images: the role images and custom Ceph images are not checked targets.
-- What the functional check does not cover: byte limits other than the packet bound, and IPv6 extension headers other than the one Destination Options header of the `ipv6_ext` capture. A cut final record, in its header and in its data, has been observed natively on both architectures only through the file-size-limit experiments (see [Capture end-state experiments](#capture-end-state-experiments)); an ordinary capture has not produced one. A tcpdump that keeps running after its target's loss has been observed natively on both architectures only on the loopback of the target's namespace; on the target's own interface, after a target loss or a restart, the hosted runs so far ended with tcpdump exiting, so that branch stays covered by synthetic fixtures only.
+- What the functional check does not cover: byte limits other than the packet bound, and IPv6 extension headers other than the one Destination Options header of the `ipv6_ext` capture. An ordinary capture has not produced a cut final record, nor a tcpdump that keeps running on the target's own interface after the target's loss or restart. Both are accepted, and synthetic fixtures cover them.
 - Targets the helper cannot safely join: host-network targets, stopped targets and targets that share another container's namespace are unsupported. The helper never falls back to a host-wide capture, and a module refuses such a target instead of capturing on the host.
 - Following a restarted or replaced target: a restart gives the target a new network namespace, and the helper stays in the old one. The restart capture records that the helper did not follow, so a module that wants the traffic after a restart starts a new helper; automatic following is not part of contract 1.
 - Exact byte or duration limits: the helper enforces only the packet count (`-c`) and the module's stop. The byte bound is derived from the packet count and snaplen, and the time bound is the module's own stop deadline. Rotation, several files and pcapng are not part of contract 1, so there is no ordering or overwritten interval to report.
@@ -870,7 +834,7 @@ ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1
 
 The tag exists once a run of the publish helper workflow has passed.
 
-- Built from [image/extensions/blockio](../image/extensions/blockio) as described under [Reference helper and runtime admission](#reference-helper-and-runtime-admission), with Debian's `python3`, `dmsetup`, `mount` and `util-linux`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the util-linux versions that the quick check read.
+- Built from [extensions/blockio](../extensions/blockio) as described under [Reference helper and runtime admission](#reference-helper-and-runtime-admission), with Debian's `python3`, `dmsetup`, `mount` and `util-linux`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the util-linux versions that the quick check read.
 - Publication requires, on each architecture, a passing quick report from the current checker and probe in which every check that contract 1 names is recorded exactly once and passed, and the reference labels.
 
 What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image carried every executable and option of contract 1 (`sh`, `sleep`, `python3` with its supervision modules, `dmsetup`, `losetup` and `blockdev` with the options listed in the [image contract](#image-contract-2)), each loading with its libraries, as root without a capability or a network.
@@ -889,7 +853,7 @@ ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-clock-v1
 
 The tag exists once a run of the publish helper workflow has passed.
 
-- Built from [image/extensions/clock](../image/extensions/clock) as described under [Reference helper](#reference-helper-1): the libfaketime `default` build of the pinned commit, its manifest, its license and the source notice, on `scratch`. The candidate records the libfaketime tag and commit, the interposer's `sha256` and the newest glibc version it needs.
+- Built from [extensions/clock](../extensions/clock) as described under [Reference helper](#reference-helper-1): the libfaketime `default` build of the pinned commit, its manifest, its license and the source notice, on `scratch`. The candidate records the libfaketime tag and commit, the interposer's `sha256` and the newest glibc version it needs.
 - Publication requires, on each architecture, a passing quick report from the current checker and load script in which every check that contract 1 names is recorded exactly once and passed, with the reference labels, and for the official image and the published `essential` role image, selected by its tag, of every [supported release](#clock-helper-contract-1), a load of exactly the checked interposer by the checked helper on that platform, with every sample recorded, no problem and cleanup that leaves nothing behind.
 
 What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image met contract 1. It carried exactly one interposer, the `default` build, at its fixed path, with a manifest whose hash matched the file, no executable, no exported `syscall` and no glibc symbol version newer than `GLIBC_2.34`. In a container of each target, as root without a capability or a network, that interposer loaded into `python3` and moved its public realtime clock by a `+0` and a `+3600` timestamp file while `CLOCK_MONOTONIC` stayed unchanged.
@@ -908,7 +872,7 @@ ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1
 
 The tag exists once a run of the publish helper workflow has passed.
 
-- Built from [image/extensions/insmoder](../image/extensions/insmoder) as described under [Reference helper](#reference-helper-3), with Debian's `python3` and `kmod`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the kmod version that the quick check read.
+- Built from [extensions/insmoder](../extensions/insmoder) as described under [Reference helper](#reference-helper-3), with Debian's `python3` and `kmod`. `/usr/share/ceph-testcontainers/SOURCES.txt` lists every package with its source package and version, and the candidate records the kmod version that the quick check read.
 - Publication requires, on each architecture, a passing quick report from the current checker and probe in which every check that contract 1 names is recorded exactly once and passed, and the reference labels.
 
 What the publication claims: on Docker Engine on GitHub-hosted Ubuntu 24.04 runners, natively on `amd64` and `arm64`, this exact image carried the executables and commands of contract 1, refused a request without a plan before any kernel query, and held no kernel module and no compiler, as root without a capability or a network.

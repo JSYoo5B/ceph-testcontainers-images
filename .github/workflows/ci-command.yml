@@ -36,7 +36,7 @@ jobs:
       - name: Authorize the command and freeze the head
         id: select
         run: >-
-          python3 image/ci_command.py --event "$GITHUB_EVENT_PATH" --pull "$RUNNER_TEMP/pull.json"
+          python3 -m ci.request --event "$GITHUB_EVENT_PATH" --pull "$RUNNER_TEMP/pull.json"
           --triggering-actor "$GITHUB_TRIGGERING_ACTOR" --github-output "$GITHUB_OUTPUT"
 
   pending:
@@ -71,7 +71,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Require the repository owner
-        run: python3 image/authorize.py require --scope build
+        run: python3 -m ci.authorize require --scope build
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.command.outputs.sha }}
@@ -84,7 +84,7 @@ jobs:
         shell: bash
         env:
           COMMAND: ${{ needs.command.outputs.command }}
-        run: python3 image/ci_plan.py request "$COMMAND" --github-output "$GITHUB_OUTPUT" 2>&1 | sed 's/^/    /' | tee "$GITHUB_STEP_SUMMARY"
+        run: python3 -m ci.steps request "$COMMAND" --github-output "$GITHUB_OUTPUT" 2>&1 | sed 's/^/    /' | tee "$GITHUB_STEP_SUMMARY"
 
   unit:
     needs: [command, plan]

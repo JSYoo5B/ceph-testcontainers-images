@@ -13,9 +13,9 @@
 ## Verification
 
 <!-- Keep each kind separate, and name the commit it ran on.
-- Host checks: make check, and actionlint for a workflow change. A documentation-only change: the diff review and the affected links.
-- Requirement check (the publication gate of a role image): python3 image/ci.py, or /ci run roles (requested by the repository owner), with release, base and platform. For a helper: python3 image/extension_test.py <helper> check.
-- Functional evidence: python3 image/scenario.py or /ci run scenario for role images (never required), python3 image/extension_test.py or /ci run <helper> for a helper, with the release of each. -->
+- Host checks: python3 -m unittest discover, and actionlint for a workflow change. A documentation-only change: the diff review and the affected links.
+- Requirement check (the publication gate of a role image): python3 -m ci.cohort, or /ci run roles (requested by the repository owner), with release, base and platform. For a helper: bin/check-extension <helper> <image>.
+- Functional evidence: bin/test-roles or /ci run scenario for role images (never required), bin/test-extension or /ci run <helper> for a helper, with the release of each. -->
 
 ## Not verified
 

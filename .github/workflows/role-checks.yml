@@ -23,7 +23,7 @@ on:
         type: string
         required: true
       scenarios:
-        description: JSON list of functional scenarios from image/ci_plan.py
+        description: JSON list of functional scenarios from ci/steps.py
         type: string
         required: true
 
@@ -44,14 +44,14 @@ jobs:
           persist-credentials: false
       - name: Require the repository owner
         if: github.event_name == 'issue_comment'
-        run: python3 image/authorize.py require --scope build
+        run: python3 -m ci.authorize require --scope build
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Build the role images and check their requirements
         run: >-
-          python3 image/ci.py --release ${{ inputs.release }} --variant ${{ inputs.variant }}
+          python3 -m ci.cohort --release ${{ inputs.release }} --variant ${{ inputs.variant }}
           --architecture ${{ inputs.architecture }} --output "$RUNNER_TEMP/images"
           ${{ inputs.scenarios != '[]' && '--save "$RUNNER_TEMP/images.tar"' || '' }}
       - uses: actions/upload-artifact@v4
@@ -87,7 +87,7 @@ jobs:
           persist-credentials: false
       - name: Require the repository owner
         if: github.event_name == 'issue_comment'
-        run: python3 image/authorize.py require --scope build
+        run: python3 -m ci.authorize require --scope build
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
@@ -100,7 +100,7 @@ jobs:
         run: docker load --input "$RUNNER_TEMP/images.tar"
       - name: Run the functional scenario
         run: >-
-          python3 image/scenario.py ${{ matrix.scenario }} --release ${{ inputs.release }} --variant ${{ inputs.variant }}
+          python3 -m ci.scenario ${{ matrix.scenario }} --release ${{ inputs.release }} --variant ${{ inputs.variant }}
           --architecture ${{ inputs.architecture }} --output-dir "$RUNNER_TEMP/report"
       - uses: actions/upload-artifact@v4
         if: always()

@@ -165,8 +165,7 @@ and license files are recorded as for every role. The inventory is
 build-specific evidence of what is installed; it is not a claim that every
 module is operational.
 
-The module payload dominates its size. Measured with
-`image/roles/measure.py` for Tentacle 20.2.4 on linux/amd64, mgr-modules is
+The module payload dominates its size. For Tentacle 20.2.4 on linux/amd64, mgr-modules is
 280.8 MiB of gzip layers and 838.9 MiB unpacked, against 517.7 MiB and
 1447.8 MiB for the official image and 160.3 MiB and 423.4 MiB for essential.
 A cluster with MON and OSD on essential and MGR on mgr-modules pulls
@@ -182,7 +181,7 @@ defined by the official release.
 A custom mgr-modules image, such as the official image itself or a consumer
 build with extra modules, needs the baseline and only the modules its tests
 request. It need not carry Dashboard or the project bundle's module list.
-`image/check.py --image mgr-modules=REF --mgr-module NAME` requires each
+`bin/check-role mgr-modules REF --mgr-module NAME` requires each
 named module in addition to the baseline. Any valid module name is accepted,
 including modules unknown to this repository; there is no allowlist. A
 requested module that is absent, whose dependency closure cannot import, that
@@ -275,29 +274,24 @@ needs one supplies an image with its dependency.
 ## Building and checking
 
 ```sh
-make role-images VARIANT=official CEPH_RELEASE=19.2.5
-make role-images VARIANT=debian CEPH_RELEASE=19.2.5
-make role-images VARIANT=ubuntu CEPH_RELEASE=19.2.5
-make role-images VARIANT=alpine  # independent 19.2.4 experiment
+bin/extract-roles quay.io/ceph/ceph:v19.2.5
+bin/check-role essential ceph-testcontainers:official-19.2.5-essential
+bin/test-roles rbd essential=ceph-testcontainers:official-19.2.5-essential \
+  client=ceph-testcontainers:official-19.2.5-client
 
-python3 image/check.py --full \
-  --image essential=ceph-testcontainers:official-19.2.5-essential \
-  --image client=ceph-testcontainers:official-19.2.5-client \
-  --image cephfs=ceph-testcontainers:official-19.2.5-cephfs \
-  --image rbd-aux=ceph-testcontainers:official-19.2.5-rbd-aux \
-  --image rgw=ceph-testcontainers:official-19.2.5-rgw \
-  --image all=ceph-testcontainers:official-19.2.5-all
+# From distribution packages; bin/list-releases shows the bases.
+bin/build-source debian-12 19.2.5
+bin/extract-roles ceph-source:debian12-19.2.5
 ```
 
-The official build also produces `official-<release>-mgr-modules` and checks
-it with `--mgr-module` for every module of its recorded inventory that runs in
-the source image:
+An official source also gives `official-<release>-mgr-modules`. Its
+`plan.json` records the packaged modules (`mgr_modules`) and those that cannot
+run in the source image (`mgr_modules_source_cannot_run`). CI checks the image
+with `--mgr-module` for every module that runs in the source:
 
 ```sh
-python3 image/check.py \
-  --image essential=ceph-testcontainers:official-19.2.5-essential \
-  --image mgr-modules=ceph-testcontainers:official-19.2.5-mgr-modules \
-  $(python3 -c 'import json; r = json.load(open("artifacts/official-19.2.5-linux-amd64/plan.json"))["roles"]["mgr-modules"]; print(" ".join("--mgr-module " + m for m in r["mgr_modules"] if m not in r["mgr_modules_source_cannot_run"]))')
+bin/check-role mgr-modules ceph-testcontainers:official-19.2.5-mgr-modules \
+  --mgr-module dashboard --mgr-module telemetry
 ```
 
 Installed RPM/deb/APK closures are resolved offline from the complete pinned
@@ -341,13 +335,13 @@ Components follow the [runtime requirements](IMAGE_REQUIREMENTS.md) by name.
 | RGW/admin/listeners | rgw | rgw-s3; consumer TLS/Swift/STS/admin/host-listener tests |
 | MDS, journal, data scan and table tools | cephfs | cephfs; consumer standby/replacement/failover tests |
 
-With `--full`, a supplied mgr-modules image adds the `mgr-modules` topology:
-the mixed roles with every MGR started from mgr-modules. `--topology` selects
-topologies. `image/scenario.py` adds that topology to cluster-lifecycle, rbd and
+A supplied mgr-modules image adds the `mgr-modules` topology:
+the mixed roles with every MGR started from mgr-modules. `python3 -m
+ci.scenario` adds that topology to cluster-lifecycle, rbd and
 cephfs; cluster-lifecycle records the MGR's always-on, enabled and
 non-runnable modules.
 
-The scenario-to-role manifest in image/roles/contract.py covers all eleven
+The scenario-to-role manifest in [roles/contract.py](../roles/contract.py) covers all eleven
 existing image scenarios. Selected runs resolve only that scenario union;
 missing roles fail before Docker allocation. Full split and all runs are
 independent. Missing optional roles are errors; all is selected explicitly.
@@ -362,17 +356,7 @@ failover or every protocol. Those retain explicit downstream Go coverage.
 Build, quick, selected functional, full functional and consumer results remain
 separate evidence. Measure size using the final manifests and layers. Image size does not establish startup/CPU/RAM savings.
 
-
-## Measuring final images
-
-`image/roles/measure.py --image essential=REF --image client=REF ...
---baseline OLD_ALL_REF --output artifacts/layers.json` freezes local image
-identities and counts each exported layer blob once per deployment. It verifies
-unpacked DiffIDs against Docker metadata and records each blob's encoding.
-Only an all-gzip result is a compressed-layer comparison. It does not measure
-registry/config/protocol overhead, physical snapshot storage or CPU/RAM.
-
-The existing assembler's doc/man/info/bytecode exclusions also apply to the
+The assembler's doc/man/info/bytecode exclusions also apply to the
 distribution runtime, with license-file exceptions. Executable pruning,
-metadata removal and layer reuse contribute alongside role selection; savings
-must not be attributed to role labels alone.
+metadata removal and layer reuse contribute to the size alongside role
+selection.
