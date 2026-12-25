@@ -59,7 +59,7 @@ The functional check below verifies these on every engine it runs on.
 
 The packet-capture helper records packets in the network namespace of a target container, below Ceph. A module starts the helper in that namespace (Docker network mode `container:<target>`), runs `tcpdump` there and retrieves the capture file. The target keeps its own image and capabilities. The helper contains no Ceph component, and nothing in it decodes, decrypts or judges Ceph Messenger traffic: that belongs to the consumers ([ceph-testcontainers-go#52](https://github.com/JSYoo5B/ceph-testcontainers-go/issues/52) collects and structurally validates the files).
 
-This section defines contract 1, its quick check and its functional check, which [check/extension_check.py](../check/extension_check.py) runs. The reference helper is published as `extension-capture-v1` (see [Published helpers](#packet-capture-helper)). The functional check's results are evidence for the engines it ran on, not a support claim for others.
+This section defines contract 1, its quick check and its functional check, which [check/extension_check.py](../check/extension_check.py) runs. The reference helper is published as `ceph-testcontainers-capture:v1` (see [Published helpers](#packet-capture-helper)). The functional check's results are evidence for the engines it ran on, not a support claim for others.
 
 ### Image contract
 
@@ -137,7 +137,7 @@ The extension-header capture (`ipv6_ext`), right after the probe, is required li
 ip6 and host <generator> and (tcp port 7000 or (ip6[6] = 60 and ip6[40] = 6 and ip6[41] = 0 and ip6[4:2] >= 28 and (ip6[48:2] = 7000 or ip6[50:2] = 7000)))
 ```
 
-libpcap's `tcp port` reads a TCP header only directly after the IPv6 base header (`gen_portop6` checks the base next header), so the second branch reads this one layout at fixed offsets: next header 60 (Destination Options), then TCP with a header length of 0 (eight bytes), and a payload length that covers that header and a TCP header. The generator exchanges a request and its answer on port 7000 and on port 7001, both with the header, and the capability-free peer exchanges plainly on port 7000 from another address. The decoder accepts exactly one Destination Options header before TCP whose declared length the frame holds; a cut or overlong options header, or anything but TCP after it, is not TCP. The file must hold the whole selected flow (SYN, SYN-ACK, request and answer) and nothing else, the generator's SYN and request must carry the header, every header must be exactly the requested `0600010400000000`, and no reply may carry one. Plain traffic alone never passes, and the plain IPv6 capture does not accept a header-bearing frame. On an arm64 Docker Desktop engine with the published `extension-capture-v1` helper and the official 20.2.4 image, all five of the generator's packets carried the header, the five replies did not, and neither the excluded port nor the peer was captured.
+libpcap's `tcp port` reads a TCP header only directly after the IPv6 base header (`gen_portop6` checks the base next header), so the second branch reads this one layout at fixed offsets: next header 60 (Destination Options), then TCP with a header length of 0 (eight bytes), and a payload length that covers that header and a TCP header. The generator exchanges a request and its answer on port 7000 and on port 7001, both with the header, and the capability-free peer exchanges plainly on port 7000 from another address. The decoder accepts exactly one Destination Options header before TCP whose declared length the frame holds; a cut or overlong options header, or anything but TCP after it, is not TCP. The file must hold the whole selected flow (SYN, SYN-ACK, request and answer) and nothing else, the generator's SYN and request must carry the header, every header must be exactly the requested `0600010400000000`, and no reply may carry one. Plain traffic alone never passes, and the plain IPv6 capture does not accept a header-bearing frame. On an arm64 Docker Desktop engine with the published `ceph-testcontainers-capture:v1` helper and the official 20.2.4 image, all five of the generator's packets carried the header, the five replies did not, and neither the excluded port nor the peer was captured.
 
 A failure records its stage (`setup`, `capture:traffic`, `capture:empty`, `capture:bound`, `capture:abrupt`, `refusals`, `capture:target_loss`, `setup:dual_stack`, `capture:ipv6`, `probe:ipv6_extension_generator`, `capture:ipv6_ext`, `capture:restart` or `cleanup`) and kind. A dual-stack bridge that gives the target or the peer no IPv6 address, and a restarted target without a new network sandbox, are a `checker_failure`. A Docker command that fails, or a peer exchange that fails, is a `checker_failure`, which says nothing about the image. A root helper is `image_unsupported`. A tcpdump that fails to start is `invalid_filter`, `unavailable_interface`, `permission_denied`, `loading_failure` or `capture_failure`. A capture that starts but misses its evidence, and a negative control that does not fail as required, are `capture_failure`. A statistic that tcpdump did not print is `null` in the report, never zero. The readiness and stop waits bound every Docker call by the time left in their budget and accept readiness or an exit only when it was observed before the deadline; a Docker call that outlasts the time left is a `timeout`.
 
@@ -164,7 +164,7 @@ It contains no Ceph component. The module creates and owns its scratch storage,
 loop devices and device-mapper mappings; the image never installs packages or
 configures the engine at run time. Contract 1 has a quick check only, and that
 check is its publication gate: the reference helper is published as
-`extension-blockio-v1` (see [Published helpers](#blockio-helper)). No kernel or
+`ceph-testcontainers-blockio:v1` (see [Published helpers](#blockio-helper)). No kernel or
 privileged-runtime support is implied by passing that check.
 
 ### Image contract
@@ -223,7 +223,7 @@ tests and is not part of this helper's publication.
 
 ## clock helper (contract 1)
 
-The clock helper is the file source of per-daemon wall-clock offsets. It carries one libfaketime interposer, the upstream `default` build, and its build manifest. A module copies the interposer into a Ceph daemon container and preloads it into the long-running daemon only; the helper itself never runs, so nothing of it runs next to a daemon. It contains no Ceph component, no package, no compiler and no executable. Its check, with the interposer loaded in the images of each supported release, is its publication gate: the reference helper is published as `extension-clock-v1` (see [Published helpers](#clock-helper)).
+The clock helper is the file source of per-daemon wall-clock offsets. It carries one libfaketime interposer, the upstream `default` build, and its build manifest. A module copies the interposer into a Ceph daemon container and preloads it into the long-running daemon only; the helper itself never runs, so nothing of it runs next to a daemon. It contains no Ceph component, no package, no compiler and no executable. Its check, with the interposer loaded in the images of each supported release, is its publication gate: the reference helper is published as `ceph-testcontainers-clock:v1` (see [Published helpers](#clock-helper)).
 
 The clock helper does not support the official and essential images of Reef 18.2.0, 18.2.1 or 18.2.2. Their libc lacks `GLIBC_2.34`, which the reference interposer requires on both architectures. [The catalogue](../catalog/releases.json) lists clock as unsupported on those three patches and as supported on every other published release. The checks and the publication gate read that list, and every load must pass.
 
@@ -280,7 +280,7 @@ the kernel RBD client, the kernel CephFS client and others) and knows none of
 them. It contains no module, kernel source, compiler or build manifest, and it
 never downloads or builds a module. Contract 1 has a quick check only, and that
 check is its publication gate: the reference helper is published as
-`extension-insmoder-v1` (see [Published helpers](#insmoder-helper)). Passing it
+`ceph-testcontainers-insmoder:v1` (see [Published helpers](#insmoder-helper)). Passing it
 establishes neither kernel acceptance of any module nor functional support.
 
 ### Responsibilities
@@ -564,7 +564,7 @@ The scenario uses a private dual-stack bridge network with the target, three pee
 
 `extension-report.json` keeps each profile's result under `selectors`, and each scenario directory keeps the raw filter dump (`filter.json`) and every timing. The IPv6 leaves do not select IPv6 traffic with extension headers or fragments, and no profile covers IPv4 options, IPv4-mapped addresses or receiver-side shaping. A module shapes the other direction of a path at the peer's egress instead: `tcp-sport-u32` selects, at the peer, what it sends back from its own port, so a module can shape both directions of a conversation with one of the peer's ports.
 
-The selector profiles also need the engine's kernel to provide the prio qdisc and the u32 classifier (see [Runtime requirements](#runtime-requirements)). On an arm64 Docker Desktop engine, the published `extension-netem-v1` helper passed every selector profile against the official images of 20.2.4 and 19.2.5. With a 200 ms delay, a `tcp-setup-u32` connection took 206 ms while the connection opened before the leaves answered in 0.02 ms, also under 100% loss, and a `tcp-sport-u32` request from peer B took 407 ms (the SYN-ACK and the answer); every control stayed under 0.7 ms.
+The selector profiles also need the engine's kernel to provide the prio qdisc and the u32 classifier (see [Runtime requirements](#runtime-requirements)). On an arm64 Docker Desktop engine, the published `ceph-testcontainers-netem:v1` helper passed every selector profile against the official images of 20.2.4 and 19.2.5. With a 200 ms delay, a `tcp-setup-u32` connection took 206 ms while the connection opened before the leaves answered in 0.02 ms, also under 100% loss, and a `tcp-sport-u32` request from peer B took 407 ms (the SYN-ACK and the answer); every control stayed under 0.7 ms.
 
 ### Bandwidth profile
 
@@ -656,36 +656,33 @@ The receiver's counters show that the selected packets were reordered, duplicate
 
 ## Published helpers
 
-Each helper tag lists `linux/amd64` and `linux/arm64`; `<tag>-linux-<architecture>` selects one platform. Each helper is published on its own: a failure of one helper never blocks the others, and none blocks the release images.
+Each helper has its own repository under `ghcr.io/jsyoo5b` and `docker.io/jsyoo5b`. Its tag is the contract version and names the same index on both registries, which lists `linux/amd64` and `linux/arm64`; `--platform` selects one. Each helper is published on its own: a failure of one helper never blocks the others, and none blocks the release images.
 
-| Helper | Tag | Publication gate |
+| Helper | Repository and tag | Publication gate |
 | --- | --- | --- |
-| netem | `extension-netem-v1` | Requirement check, and the `delay`, `selectors`, `rate` and `packet-faults` tests on every supported release |
-| packet-capture | `extension-capture-v1` | Requirement check, and the `traffic` test, with every capture and negative control, on every supported release |
-| blockio | `extension-blockio-v1` | Requirement check of contract 1 |
-| clock | `extension-clock-v1` | Requirement check of contract 1, and the `load` test on every [supported release](#clock-helper-contract-1) |
-| insmoder | `extension-insmoder-v1` | Requirement check of contract 1 |
+| netem | `ceph-testcontainers-netem:v1` | Requirement check, and the `delay`, `selectors`, `rate` and `packet-faults` tests on every supported release |
+| packet-capture | `ceph-testcontainers-capture:v1` | Requirement check, and the `traffic` test, with every capture and negative control, on every supported release |
+| blockio | `ceph-testcontainers-blockio:v1` | Requirement check of contract 1 |
+| clock | `ceph-testcontainers-clock:v1` | Requirement check of contract 1, and the `load` test on every [supported release](#clock-helper-contract-1) |
+| insmoder | `ceph-testcontainers-insmoder:v1` | Requirement check of contract 1 |
 
 The releases a helper supports are those that list it in [the catalogue](../catalog/releases.json). A new release is added to that list once the helper's functional test passed on it ([Building, checking and publishing](RELEASES.md#building-checking-and-publishing)).
 
 The [publish helper workflow](../.github/workflows/publish-helper.yml) publishes exactly one helper, in a manual run that the repository owner starts on the default branch ([CI and publication access](CI_ACCESS.md)):
 
 1. For each architecture, one job builds the helper and runs its requirement check, and one job for each functional test and release runs it on that image. All have a read-only token and keep their reports as artifacts. A failed test can be run again alone.
-2. The stage job loads the built image and reads all the reports. Together they must hold the requirement check and every test on every supported release, from the current checker and on that image and platform; a partial set is refused before any upload. Each check that the helper's contract names (`QUICK_CHECKS` in [check/extension_check.py](../check/extension_check.py)) must be recorded exactly once and pass. The image is uploaded under a `ci-<run>-<attempt>-` candidate tag.
-3. Promotion requires the candidates of both architectures from the same run and revision, verifies their configuration, platform, layers and extension label, points the platform tags and then the index at those digests, and checks that the index lists exactly the two tested digests. A platform whose check failed uploads no candidate, so nothing is promoted.
-4. Each platform is pulled by the promoted digest and passes the requirement check again. The digest names the image that passed the functional tests, so these are not repeated.
-5. The helper index is distributed, by its promoted digest, to `ceph-testcontainers-<helper>:v<contract>` on GHCR and Docker Hub ([Distribution](RELEASES.md#distribution)).
+2. The stage job loads the built image and reads all the reports. Together they must hold the requirement check and every test on every supported release, from the current checker and on that image and platform; a partial set is refused before any upload. Each check that the helper's contract names (`QUICK_CHECKS` in [check/extension_check.py](../check/extension_check.py)) must be recorded exactly once and pass. The image is kept as an artifact of the run and is not uploaded to GHCR or Docker Hub.
+3. The publish job requires the staged images of both architectures from the same run and revision, verifies their configuration, platform and layers, puts exactly those two in one index and copies it, by digest, to GHCR and Docker Hub ([Publication](RELEASES.md#publication)). A platform whose check failed stages no image, so nothing is published.
+4. Each platform is pulled by the published digest, without credentials, and passes the requirement check again. The digest names the image that passed the functional tests, so these are not repeated.
 
-The weekly published image health workflow runs `python3 -m ci.publish extension-health`, which fails when a helper tag no longer lists both platform images.
+The weekly published image health workflow runs `python3 -m ci.publish extension-health`, which fails when a helper tag is not public on both registries, does not list both platform images or names different indexes.
 
-A failed-job retry can retain a passed architecture candidate from an earlier
-attempt of the same workflow run and revision. Candidates from another run,
-another revision or a future attempt are refused. The promotion records each
-architecture's staging run/attempt in `candidate_runs` alongside its own
-`run_id`; the immutable image verification and per-helper gate are unchanged.
-
-Do not retry an older promotion after a newer publication of the same helper.
-Re-running failed jobs can move the helper tags back to the older candidates.
+A failed-job retry can use an image that an earlier attempt of the same
+workflow run and revision staged. Images of another run, another revision or a
+future attempt are refused. The result records each architecture's staging
+run/attempt in `candidate_runs` alongside its own `run_id`. How a failed upload
+is repeated, and why an older run cannot replace a newer publication, is in
+[Repeating a failed upload](RELEASES.md#repeating-a-failed-upload).
 
 ### Selecting a helper
 
@@ -696,7 +693,7 @@ The contract version is part of the tag. A republication under an existing tag m
 ### netem helper
 
 ```text
-ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1
+ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1
 ```
 
 - Built from [extensions/netem](../extensions/netem) on the pinned `debian:bookworm-slim` base of the Debian role images, with Debian's `iproute2` and `python3` (iproute2 6.1.0 and Python 3.11.2 when this was written). The `linux/arm64` image is 45 MB compressed and 155 MB unpacked.
@@ -725,7 +722,7 @@ The helper avoids all three, at the cost of one more small image and one more co
 ### packet-capture helper
 
 ```text
-ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-capture-v1
+ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1
 ```
 
 The tag exists once a run of the publish helper workflow has passed.
@@ -756,7 +753,7 @@ What it does not claim:
 ### blockio helper
 
 ```text
-ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1
+ghcr.io/jsyoo5b/ceph-testcontainers-blockio:v1
 ```
 
 The tag exists once a run of the publish helper workflow has passed.
@@ -775,7 +772,7 @@ What it does not claim:
 ### clock helper
 
 ```text
-ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-clock-v1
+ghcr.io/jsyoo5b/ceph-testcontainers-clock:v1
 ```
 
 The tag exists once a run of the publish helper workflow has passed.
@@ -794,7 +791,7 @@ What it does not claim:
 ### insmoder helper
 
 ```text
-ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1
+ghcr.io/jsyoo5b/ceph-testcontainers-insmoder:v1
 ```
 
 The tag exists once a run of the publish helper workflow has passed.

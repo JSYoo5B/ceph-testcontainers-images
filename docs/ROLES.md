@@ -306,9 +306,9 @@ The [publish roles workflow](../.github/workflows/publish-roles.yml) builds
 every available variant/platform cohort of one catalogued release
 ([Releases](RELEASES.md)). The image requirement check gates publication; the
 functional scenarios, which validate split roles and all separately, are
-requested apart from it and never block it. Publisher stage/promote/health use
-the default role contract; tags are `<variant>-<release>-<role>`. Promotion
-requires every available cohort of the variant and publishes only the exact
+requested apart from it and never block it. Publisher stage/publish/health use
+the default role contract; each role has its own repository, with the tags
+`<variant>-<release>`. A publication requires every available cohort of the variant and publishes only the exact
 images that passed the requirement check.
 
 ## Requirements and validation

@@ -4,12 +4,12 @@
 be built on, and the roles that are published.
 Being catalogued, being marked published and having a pullable registry tag
 are separate facts: `bin/list-releases` shows the first two, and only the
-registry manifest the third. A successful promotion publishes its selected release
-under these tags:
+registry manifest the third. A publication writes each role image to the
+repository of its role, under the same tag on both registries:
 
 ```text
-ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>
-ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>-linux-<architecture>
+ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>
+docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>
 ```
 
 Variants are `official` and the distribution bases, written in a tag without
@@ -20,12 +20,10 @@ stay available and checked, and receive no new builds. Roles are `essential`,
 also publishes the optional `mgr-modules` role
 ([Roles](ROLES.md#the-mgr-modules-role)). A published release that turns
 out to be broken is rebuilt and its tags are replaced by a later publication.
-Each promotion receipt records the manifests the tags pointed to before.
+The result of each publication records the index each tag named before.
 Consumers select these images by tag; see
 [Selecting images by tag](../README.md#selecting-images-by-tag) for what a
-republication under an existing tag may and may not change. Each promoted
-role index is then distributed, unchanged, to one repository per role on GHCR
-and Docker Hub ([Distribution](#distribution)).
+republication under an existing tag may and may not change.
 
 ## Catalogue
 
@@ -112,9 +110,9 @@ version, object class and plugin checks still run in full.
 
 ## Unavailable cohorts
 
-`bin/list-releases` shows what each release can be built on. Promotion includes
+`bin/list-releases` shows what each release can be built on. A publication includes
 only available platforms. A variant that a release does not have has no role
-indexes, distribution tags or published roles for that release. The following
+indexes, tags or published roles for that release. The following
 are missing or unusable upstream:
 
 - Debian 18.2.0 on both architectures: the repository offers only Ubuntu
@@ -143,28 +141,22 @@ Debian coverage follows the [input gaps](#unavailable-cohorts). Each available
 variant publishes essential, client, cephfs, rbd-aux, rgw and all. Official
 also publishes mgr-modules. All 39 available cohorts passed the quick check.
 
-| Patch | Final run attempt | Debian | Canonical indexes | Platform tags | Distributed tags | Auxiliary full checks |
-| --- | --- | --- | ---: | ---: | ---: | --- |
-| 18.2.0 | [51571464897](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464897/attempts/2) | none | 13 | 26 | 26 | 4 failed |
-| 18.2.1 | [51571464867](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464867/attempts/1) | amd64 | 19 | 32 | 38 | 5 failed |
-| 18.2.2 | [51571465048](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571465048/attempts/2) | amd64 | 19 | 32 | 38 | 5 failed |
-| 18.2.4 | [51571464883](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464883/attempts/2) | amd64 | 19 | 32 | 38 | 5 failed |
-| 18.2.5 | [51571464984](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464984/attempts/2) | amd64 | 19 | 32 | 38 | 5 failed |
-| 18.2.6 | [51571464789](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464789/attempts/1) | amd64 | 19 | 32 | 38 | 5 failed |
-| 18.2.7 | [51571464799](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464799/attempts/1) | amd64 | 19 | 32 | 38 | 5 failed |
-| 18.2.8 | [51571464747](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464747/attempts/2) | amd64 | 19 | 32 | 38 | 5 passed |
+| Patch | Final run attempt | Debian | Role indexes | Tags on both registries | Auxiliary full checks |
+| --- | --- | --- | ---: | ---: | --- |
+| 18.2.0 | [51571464897](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464897/attempts/2) | none | 13 | 26 | 4 failed |
+| 18.2.1 | [51571464867](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464867/attempts/1) | amd64 | 19 | 38 | 5 failed |
+| 18.2.2 | [51571465048](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571465048/attempts/2) | amd64 | 19 | 38 | 5 failed |
+| 18.2.4 | [51571464883](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464883/attempts/2) | amd64 | 19 | 38 | 5 failed |
+| 18.2.5 | [51571464984](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464984/attempts/2) | amd64 | 19 | 38 | 5 failed |
+| 18.2.6 | [51571464789](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464789/attempts/1) | amd64 | 19 | 38 | 5 failed |
+| 18.2.7 | [51571464799](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464799/attempts/1) | amd64 | 19 | 38 | 5 failed |
+| 18.2.8 | [51571464747](https://github.com/JSYoo5B/ceph-testcontainers-images/actions/runs/51571464747/attempts/2) | amd64 | 19 | 38 | 5 passed |
 
-Anonymous GHCR reads of all 146 canonical indexes matched the SHA-256 and
-platform descriptors in each run's `promotion.json`. All 250 child manifests
-were read both by platform tag and by digest, matching the promoted manifest
-and config digests. Each `distribution.json` identifies the same promotion by
-its SHA-256. On each of GHCR and Docker Hub, the records show successful
-readback and anonymous access for 146 tags with 250 platform entries.
-Every destination matched its canonical index digest and exact platform
-digest set. These counts describe the initial publication. Tags can change
-on republication.
+Anonymous reads of all 146 indexes and their 250 platform images matched the
+digests that the runs recorded, on both GHCR and Docker Hub. These counts
+describe the initial publication. Tags can change on republication.
 
-In the promotion records for the 34 cohorts before 18.2.8, only
+In the records of these runs for the 34 cohorts before 18.2.8, only
 `rbd-snapshot-mirror` failed, in both the `mixed` and `all` topologies.
 The records do not establish the cause. All five 18.2.8 cohorts passed.
 The separate `rgw-only` checks passed across all eight patches. These
@@ -217,21 +209,20 @@ The [publish roles workflow](../.github/workflows/publish-roles.yml) takes
 repository owner may start or retry it, from the default branch
 ([CI and publication access](CI_ACCESS.md)). Its first job refuses `all`, a
 list, a pattern, an empty value and an uncatalogued version before any build
-starts, and `python3 -m ci.publish stage` and `promote` refuse the same for their
-required `--release`. Several releases are published by separate runs, which
+starts, and `python3 -m ci.publish stage` and `publish` refuse the same. Several releases are published by separate runs, which
 an operator can spread over time; nothing starts them as a batch.
 
 Each base of the release (`official` and its distribution bases) is
-built, checked, staged, promoted and distributed by its own jobs, so a failed
+built, checked, staged and published by its own jobs, so a failed
 base holds back neither the official images nor another base:
 
-- a base is promoted only when each of its available architectures passed the
+- a base is published only when each of its available architectures passed the
   requirement check and was staged in the same run and revision, and a cohort
   that is unavailable is neither required nor accepted;
 - a retry may reuse successful candidates staged in earlier attempts of the
   same workflow run and revision; candidates from other runs, revisions or
-  future attempts remain invalid. Promotion records each architecture's staging
-  run/attempt in `candidate_runs`, and the promotion's own identity in `run_id`;
+  future attempts remain invalid. The result records each architecture's staging
+  run/attempt in `candidate_runs`, and the publication's own identity in `run_id`;
 - a base with a failed cohort stays unpublished and its jobs fail, while the
   other bases of the run are published.
 
@@ -242,7 +233,8 @@ gh workflow run publish-roles.yml -R JSYoo5B/ceph-testcontainers-images --ref ma
   -f release=20.2.5
 ```
 
-Each base's `promotion-<base>` artifact holds its receipt, `promotion.json`.
+The `publication-<base>-<release>` artifact of each base holds its result,
+`publication.json` ([Publication](#publication)).
 
 The functional scenarios are no part of a publication. `python3 -m
 ci.scenario <scenario>` runs one on a built cohort, and the repository
@@ -251,7 +243,7 @@ owner requests it on a pull request with `/ci run scenario <scenario>`
 result is extra evidence: a published version later found broken is rebuilt and
 replaced.
 
-The first promotion of a base is followed by a change that adds its roles to
+The first publication of a base is followed by a change that adds its roles to
 the release's `published` entry in the catalogue. A later publication of the
 same tags needs no change.
 
@@ -266,156 +258,97 @@ passed. The official and essential images of 18.2.0, 18.2.1 and 18.2.2 lack
 unsupported.
 The weekly
 [published image health workflow](../.github/workflows/published-health.yml)
-checks that every published role tag still resolves and lists exactly its
-available platforms, without comparing it with any recorded digest. A release
+checks that every published role and helper tag is public on both registries,
+lists exactly its available platforms with every platform image present, and
+names the same index on both, without comparing it with any recorded digest. A release
 published before its variant gained mgr-modules lists no mgr-modules role
 until a publication adds it, and the health check covers the roles listed.
 
-## Distribution
+## Publication
 
-The canonical repository `ghcr.io/jsyoo5b/ceph-testcontainers-images` holds
-every upload: release roles, helpers, staged `ci-` candidates and any other
-project image. Each role or helper passes its publication gate before staging.
-Role images require the quick check. [Helper gates](EXTENSIONS.md#published-helpers)
-also require functional tests for netem, capture and clock. After promotion in
-the canonical repository, the publication workflow calls the
-[distribute workflow](../.github/workflows/distribute.yml) for that base or
-helper. The [redistribute workflow](../.github/workflows/redistribute.yml)
-repeats it for one base of a release of an earlier run
-([Redistribution](#redistribution)). It copies each promoted index to these
-tags:
+Each role and each published helper has one repository on GHCR and one on
+Docker Hub. They are the only repositories that a workflow writes to:
 
-| Canonical tag | GHCR | Docker Hub |
+| Image | GHCR | Docker Hub |
 | --- | --- | --- |
-| `<variant>-<release>-<role>` | `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` | `docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` |
-| `extension-<helper>-v<N>` | `ghcr.io/jsyoo5b/ceph-testcontainers-<helper>:v<N>` | `docker.io/jsyoo5b/ceph-testcontainers-<helper>:v<N>` |
+| Role | `ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` | `docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` |
+| Helper | `ghcr.io/jsyoo5b/ceph-testcontainers-<helper>:v<contract>` | `docker.io/jsyoo5b/ceph-testcontainers-<helper>:v<contract>` |
 
-For example `official-20.2.4-essential` becomes
-`ceph-testcontainers-essential:official-20.2.4` and `extension-netem-v1`
-becomes `ceph-testcontainers-netem:v1`. The roles are those the catalogue
-gives each variant, `mgr-modules` included for `official`; the helpers are the
-published ones, with their contract version. `python3 -m ci.distribute map`
-prints every destination of the published releases and helpers. Only role and
-helper indexes are distributed: a distributed index lists the same platform
-images as its canonical tag, so an unavailable cohort is absent
-there too. The `-linux-<architecture>` platform tags, candidates and
-other uploads stay in the canonical repository only.
+The roles are those the catalogue gives each variant, `mgr-modules` included
+for `official`. Only extracted role images and helpers are published. Source
+images and images made from a user's own Ceph never are, and no command in
+`bin/` can push.
 
-A distribution has one subject: one base of one catalogued release, written
-`<base>-<release>`, or one published helper. `python3 -m ci.distribute distribute --promotions <artifact>
---subject <base>-<release>|<helper> --source-run <run ID> --output distribution.json`
-first refuses any other subject (`all`, a list, a pattern, an empty value) and
-a run that is not a run ID, then selects the subject's receipt from the
-downloaded promotion artifact, which may hold other releases. The artifact
-must hold exactly one receipt of the subject, made by the given run and
-passed; a missing, repeated, foreign or unfinished promotion is refused before
-any registry is read, and the other receipts are neither distributed nor
-changed. The receipt's SHA-256, its run and revision
-identify the accepted generation, recorded under `promotion` in the result.
-It then copies each index the receipt promoted, by the digest the receipt
-records, never by tag. Nothing is rebuilt and no check runs again. For every
-destination it records, in `distribution.json` (uploaded as the
-`distributions-<subject>` artifact, `<subject>/distribution.json`):
+A publication has one subject: one base of one catalogued release, written
+`<base>-<release>`, or one helper. It publishes the images that passed
+their check, by digest, in two steps:
 
-- the copy, or `present` when the destination already names the index;
-- the authenticated readback: the destination names the accepted index digest
-  and lists exactly its tested platform digests;
+1. The job that has the checked images of one platform runs `python3 -m
+   ci.publish stage` (`stage-extension` for a helper). It verifies that each
+   image is the one its passing report names and pushes it to a registry of
+   its own on the runner. The files of that registry are the job's
+   `staged-<subject>-<architecture>` artifact, kept for 30 days. An image
+   under test is therefore never uploaded to GHCR or Docker Hub.
+2. The [publish images workflow](../.github/workflows/publish-images.yml) runs
+   `python3 -m ci.publish publish`. It serves those files again, which keeps
+   every manifest digest, and verifies each platform image against its report.
+   It puts the platforms of each image in one index and copies that index, by
+   digest, to both registries, so a tag names the same index on both.
+
+For every destination, `publication.json` (the `publication-<subject>`
+artifact) records:
+
+- the upload, or `present` when the destination already names the index;
+- the authenticated readback: the destination names the published index;
 - the anonymous read: a client without credentials reads the tag as that index
-  and every platform image from the destination repository. A push that the
+  and every platform image from the destination repository. An upload that the
   readback confirms but that an anonymous client cannot read fails here.
 
-A failed destination does not stop the others and never changes the canonical
-publication. The job then fails and the result is `incomplete`.
+A failed destination does not stop the others. The job then fails and the
+result is `incomplete`.
 
-`--progress <directory>` names earlier `distribution.json` records, from any
-artifact. A destination that one of them records as passed is reused, without
-a registry request, when the record belongs to the same receipt (the same
-SHA-256) and names the same canonical tag, index digest and platform digests;
-the reused record keeps its original evidence and adds `reused_from` (the
-distribution run and start time that verified it). Records of another
-generation are listed under `progress.ignored` and never used. The distribute
-workflow passes the `distributions-*` artifacts of the progress run: an earlier
-attempt of the same run, the promotion run, or the run it is given. Re-running
-a failed distribute job alone (not every failed job of the run, which would
-run the promotion again) therefore requests only the destinations that it has
-not verified.
+### Repeating a failed upload
 
-Do not re-run an older promotion after a newer publication of the same
-release. While the old candidates are still available, promotion can move
-the canonical tags back to the older build. To publish again, dispatch a
-new publication run from `main`.
+Re-run the failed publish job of the run. It reads the staged images of the
+same run, so nothing is built or checked again, and the same images give the
+same index. Destinations that already name it are not uploaded again. The
+staged images are available for 30 days; after that, start a new publication.
+
+Each index records the workflow run that published it in the
+`io.ceph-testcontainers.publication-run` annotation. When a later run has
+published any of the subject's tags, a re-run of an older one is refused before
+it writes anything. Publications of one subject run one at a time. A second
+waiting one replaces the first, which is cancelled. Other releases, bases and
+helpers run at the same time.
+
+### Throttling
 
 HTTP 429 from a registry is throttling, never a missing tag or a refusal: an
-anonymous read, the anonymous token request, the copy and the authenticated
+anonymous read, the anonymous token request, the upload and the authenticated
 readback all wait and retry. A request waits as long as the registry's
 `Retry-After` asks, or else 30 seconds doubled per retry, for at most 5
 retries; a single wait above 300 seconds is not made, and one registry's
-waits add up to at most 1200 seconds per distribution. Past a bound that
-registry is left alone for the rest of the distribution: its destinations are
-recorded with the step `throttled` and the status `throttled`, the result is
-`incomplete`, and `throttling` records each registry's 429 count, waited
-seconds and the bound it reached. A throttled lookup of a destination never
-leads to a copy. A throttled canonical read is recorded under `unverified` and
-not copied.
-
-A promotion's receipt fixes its generation: a distribution copies only the
-indexes that promotion accepted, each a single index by digest, so platforms of
-different promotions cannot mix. Before copying an index it reads the
-canonical tag; when a newer promotion has replaced it, that tag is recorded as
-`superseded` and not copied, and the newer promotion's distribution copies its
-own. Distributions of one subject take one lock,
-`images-distribution-<base>-<release>` or `images-distribution-<helper>`,
-whether a publication or the redistribute workflow starts them, so copies to
-the same tags never interleave. Other releases and bases run at the same time:
-one that waits out a registry's throttling neither holds back nor cancels
-them. As with promotion, a second waiting distribution of the same subject
-replaces the first, which is cancelled and can be dispatched again.
-
-### Redistribution
-
-The [redistribute workflow](../.github/workflows/redistribute.yml) distributes
-again the passed promotion of one base of a release from an earlier publish
-roles run, for example after registry throttling left it incomplete. Only the repository
-owner may run it, from the default branch. It takes `release`
-(exactly one catalogued patch version), `base`, `run_id` (the publish roles run
-whose `promotion-<base>` artifact holds the receipt) and optionally
-`progress_run_id` (the run whose distribution records are reused; by default
-the publish roles run). Its first job refuses anything but one catalogued
-release and run IDs. It does not build, check or promote, and it reads only
-the selected receipt and its destinations. For example:
-
-```sh
-gh workflow run redistribute.yml -R JSYoo5B/ceph-testcontainers-images --ref main \
-  -f release=19.2.7 -f base=official -f run_id=<publish roles run>
-```
-
-The result is the `distributions-official-19.2.7` artifact of the redistribute
-run, `official-19.2.7/distribution.json`, and `gh run view <run> --log` shows
-each destination as distributed, reused or throttled. If that run is still
-incomplete, dispatch again later with `-f progress_run_id=<that run>` so its
-verified destinations are reused. The results of other bases and releases are
-separate artifacts and are not changed.
-
-The weekly [published image health workflow](../.github/workflows/published-health.yml)
-also runs `python3 -m ci.distribute health`: every distributed tag of the
-published releases and helpers must be anonymously readable as exactly the
-index its canonical tag names, with every platform image present. A
-republication whose distribution failed is reported there until a
-distribution succeeds.
+waits add up to at most 1200 seconds per publication. Past a bound that
+registry is left alone for the rest of the publication: its destinations are
+recorded with the status `throttled`, the result is `incomplete`, and
+`throttling` records each registry's 429 count, waited seconds and the bound it
+reached. A throttled lookup of a destination never leads to an upload.
 
 ### Repository provisioning
 
-Each registry has one public repository per role and per published helper,
-`ceph-testcontainers-<name>` under `jsyoo5b`. A new role or helper needs its
-two repositories before its first distribution:
+A new role or helper needs its two public repositories,
+`ceph-testcontainers-<name>` under `jsyoo5b`, before its first publication:
 
 - GHCR: the `ceph-testcontainers-<name>` package is public, and its
   Manage Actions access settings give this repository the Write role, so that
-  the workflow token can push to it.
+  the workflow token can push to it. Its page takes the description and the
+  link to this repository from the annotations of the published index.
 - Docker Hub: the `jsyoo5b/ceph-testcontainers-<name>` repository is public.
+  Its short description is the text of `DESCRIPTIONS` in
+  [ci/publish.py](../ci/publish.py), and its overview links to this
+  repository. The owner sets both on Docker Hub.
   The `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` secrets of the `publication`
   environment hold the account name and an access token with read and write
   permission ([Repository settings](CI_ACCESS.md#repository-settings)). Without
-  them the GHCR destinations are still distributed and every Docker Hub
+  them the GHCR destinations are still published and every Docker Hub
   destination is recorded as failed.
-

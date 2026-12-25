@@ -1,10 +1,8 @@
 # CI and publication access
 
 Only the repository owner starts, authorizes or retries work that builds
-images for this repository or writes to its registries: the canonical
-`ghcr.io/jsyoo5b/ceph-testcontainers-images` repository with its candidate
-and helper tags, and the role and helper repositories on GHCR and
-Docker Hub ([Distribution](RELEASES.md#distribution)). Everyone else can open
+images for this repository or writes to its registries: the role and helper
+repositories on GHCR and Docker Hub ([Publication](RELEASES.md#publication)). Everyone else can open
 issues and pull requests; their pull request checks run once the owner approves
 them, with a read-only token.
 
@@ -38,9 +36,8 @@ origin/main` prints the selection for a local change. Everything else runs on
 | Automatic checks of a pull request | [checks](../.github/workflows/pull-request.yml), `pull_request` | Starts automatically for a branch of this repository, which only the owner can push. A fork's pull request runs after the owner approves the run. | None. Every job has a read-only token and no publication secret. |
 | The same checks after a merge | [checks](../.github/workflows/pull-request.yml), `push` to `main` | The owner, by merging | None; read-only token |
 | Requested checks on a pull request | [requested checks](../.github/workflows/ci-command.yml), `/ci` comment | The owner's comment on an open pull request from a branch of this repository | None; the jobs that run the pull request's code have a read-only token |
-| Helper publication | [publish helper](../.github/workflows/publish-helper.yml), manual | The owner, on `main` only | Read-only checks come first; the stage, promote and distribute jobs then write that one helper |
-| Role image publication | [publish roles](../.github/workflows/publish-roles.yml), manual | The owner, on `main` only | Each base of the release builds, checks, stages, promotes and distributes in its own [publish-base.yml](../.github/workflows/publish-base.yml) jobs |
-| Redistribution | [redistribute](../.github/workflows/redistribute.yml), manual | The owner, on `main` only | Distributes one base of one release again |
+| Helper publication | [publish helper](../.github/workflows/publish-helper.yml), manual | The owner, on `main` only | Read-only checks come first; the publish job then writes that one helper |
+| Role image publication | [publish roles](../.github/workflows/publish-roles.yml), manual | The owner, on `main` only | Each base of the release builds, checks and stages in its own [publish-base.yml](../.github/workflows/publish-base.yml) jobs with a read-only token; its publish job then writes the roles of that base |
 | Published image health | [published image health](../.github/workflows/published-health.yml), weekly schedule or manual | Runs unattended | Read only |
 
 The health workflow reads published tags and manifests. It holds no registry
@@ -54,30 +51,31 @@ started the current attempt, a re-run included, as `github.triggering_actor`.
 owner. A publication also requires the default branch and an event other than
 `pull_request`.
 
-- Both publication workflows and the redistribute workflow first run that
+- Both publication workflows first run that
   check in a read-only job that every other job needs. The jobs and workflow
   calls that hold `packages: write` also carry the owner and default-branch
   conditions themselves. Pull request and requested checks use read-only
   tokens.
-- Every job that writes to a registry runs the authorization check
+- The one job that writes to a registry, in
+  [publish-images.yml](../.github/workflows/publish-images.yml), runs the authorization check
   as its first step after a checkout that does not keep the token. Each attempt repeats it, so re-running one
   failed job alone is checked as well. A refused attempt fails the job before
-  any build, login, stage, promotion or distribution step.
-- A helper's build and test jobs have a read-only token, also in a
+  any login or upload.
+- A helper's build, test and stage jobs have a read-only token, also in a
   publication. They keep the tested image and every report as artifacts. The
   stage job loads that image, and `python3 -m ci.publish stage-extension` refuses
   it unless the reports together pass the helper's gate and its identity and
-  platform match them, before uploading it.
+  platform match them.
 - [ci/request.py](../ci/request.py) accepts a `/ci` command only
   when the owner wrote it and the owner started the attempt, and freezes the
   pull request's head commit. Each job checks the attempt again with the
   trusted revision before it checks out that commit.
 - The Docker Hub credentials are secrets of the `publication` environment. Only
-  the [distribute](../.github/workflows/distribute.yml) job uses that
+  that publish job uses the
   environment, and only the default branch may deploy to it. Callers forward
   the two secret names explicitly to the reusable workflow so GitHub resolves
   their values from `publication`. A failed Docker Hub login is reported after
-  distribution and receipt upload, even when all destinations were reused.
+  the GHCR uploads and the result, even when Docker Hub already had every tag.
   GHCR writes use the job's `GITHUB_TOKEN`. Only registry writers and
   their workflow callers request `packages: write`.
 
@@ -107,7 +105,7 @@ The workflows rely on these settings, which the owner keeps:
   repository-level copy of them.
 - The `main` ruleset requires a pull request and refuses force pushes and
   deletion.
-- Each GHCR package gives this repository the Write role in its Manage Actions
+- Each role and helper package on GHCR gives this repository the Write role in its Manage Actions
   access settings ([Repository provisioning](RELEASES.md#repository-provisioning)).
   No other repository has write access to them.
 
