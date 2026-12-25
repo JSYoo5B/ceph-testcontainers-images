@@ -24,6 +24,8 @@ from check import extension_check, extension_test
 from check.functional import suite
 
 HELPERS = tuple(extension_check.EXTENSIONS)
+# The name of a helper's requirement check in a request, beside its tests.
+CHECK = "check"
 SCENARIOS = tuple(suite.SCENARIOS)
 # The areas of the host unit tests, each a directory with its own tests, and
 # the Python versions that run it: the checkers support 3.9, and the MGR
@@ -193,8 +195,8 @@ def request(command):
 def helper_request(helper, test, release, architectures):
     tests = tuple(extension_test.TESTS.get(helper, ()))
     if test is not None:
-        one_of(helper + " test", test, (extension_test.CHECK, *tests))
-    if test == extension_test.CHECK or not tests:
+        one_of(helper + " test", test, (CHECK, *tests))
+    if test == CHECK or not tests:
         if release:
             raise Refused("The " + helper + " requirement check runs on no release"
                           + ("; name one of its tests: " + ", ".join(tests) if tests else ""))
@@ -209,7 +211,7 @@ def helper_request(helper, test, release, architectures):
 def helper_publication(helper):
     """One helper on both architectures, with its complete functional test on
     every release that lists it."""
-    one_of("published helper", helper, extension_check.PUBLISHED)
+    one_of("published helper", helper, HELPERS)
     tests = [(test, release) for release in (releases.helper_releases(helper) if helper in extension_test.TESTS else ())
              for test in extension_test.TESTS[helper]]
     return steps(("check",), [helper_cell(helper, architecture, tests) for architecture in releases.ARCHITECTURES])
@@ -231,7 +233,7 @@ def listing():
              "unit [" + "|".join(UNITS) + "]"]
     for helper in HELPERS:
         tests = extension_test.TESTS.get(helper)
-        lines.append(helper + " [" + "|".join((extension_test.CHECK, *(tests or ()))) + "]"
+        lines.append(helper + " [" + "|".join((CHECK, *(tests or ()))) + "]"
                      + (" on " + ", ".join(extension_test.candidates(helper)) if tests else ""))
     lines += ["roles [" + "|".join(releases.VARIANTS) + "]", "scenario <name> [" + "|".join(releases.VARIANTS) + "]",
               "  names: " + ", ".join(SCENARIOS)]

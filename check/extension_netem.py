@@ -1906,14 +1906,26 @@ def fault_problems(result):
     return problems
 
 
-def rate_profile(args, image, report, output):
+# The delay of the delay and selector tests, and the rate of the rate test.
+DELAY_MS = 200
+RATE_BIT = 16000000
+# The profiles beyond the baseline that the requirement check covers. A
+# functional test of one covers that one alone.
+PROFILES = ("rate", "packet-faults")
+
+
+def selected(request, profile):
+    return profile in PROFILES and request.test in (None, profile)
+
+
+def rate_profile(request, image, report, output):
     """The optional bandwidth profile, after the baseline contract passed:
     the parser's outcome, then the kernel and each target's scenario. Its
     failure fails the check with its own kind, and records the stage."""
     rate = report["rate"]
-    rate.update(rate_bit=args.rate_kbit * 1000, queue_limit=DEFAULT_QUEUE_LIMIT)
+    rate.update(rate_bit=RATE_BIT, queue_limit=DEFAULT_QUEUE_LIMIT)
     stage = "parser"
-    if rate["parser"]["status"] == "passed" and args.functional:
+    if rate["parser"]["status"] == "passed" and request.test:
         print("Checking netem's rate and queue limit on this engine's kernel", flush=True)
         rate["kernel"] = rate_kernel(image, output)
         runtime.save(output, report)
@@ -1921,9 +1933,9 @@ def rate_profile(args, image, report, output):
         if rate["kernel"]["status"] == "passed":
             stage = "targets"
             rate["targets"] = {}
-            for reference in args.target:
-                target = role_check.inspect_image(reference, args.platform)
-                print("Limiting the selected peers of a container of %s to %d kbit/s" % (reference, args.rate_kbit),
+            for reference in request.targets:
+                target = role_check.inspect_image(reference, request.platform)
+                print("Limiting the selected peers of a container of %s to %d kbit/s" % (reference, RATE_BIT // 1000),
                       flush=True)
                 run = uuid.uuid4().hex[:12]
                 rate["targets"][reference] = rate_scenario(image, target, run, rate["rate_bit"], output / ("rate-" + run))
@@ -1939,7 +1951,7 @@ def rate_profile(args, image, report, output):
         rate.update(status="failed", stage=stage, failure_kind=rate[stage]["failure_kind"], error=rate[stage]["error"])
     else:
         rate["status"] = "passed"
-    rate["scope"] = "functional" if args.functional else "parser"
+    rate["scope"] = "functional" if request.test else "parser"
     runtime.save(output, report)
     if rate["status"] != "passed":
         return CheckError("The rate profile failed at the %s stage: %s" % (rate["stage"], rate["error"]),
@@ -1947,7 +1959,7 @@ def rate_profile(args, image, report, output):
     return None
 
 
-def faults_profile(args, image, report, output):
+def faults_profile(request, image, report, output):
     """The optional packet-fault profile, after the baseline contract
     passed: the parser's outcome, then the kernel and each target's
     scenario. Returns its failure, with its own kind and the stage."""
@@ -1957,7 +1969,7 @@ def faults_profile(args, image, report, output):
                            for name, spec in FAULT_EFFECTS.items()},
                   unsupported=dict(FAULT_UNSUPPORTED))
     stage = "parser"
-    if faults["parser"]["status"] == "passed" and args.functional:
+    if faults["parser"]["status"] == "passed" and request.test:
         print("Checking netem's packet faults on this engine's kernel", flush=True)
         faults["kernel"] = faults_kernel(image, output)
         runtime.save(output, report)
@@ -1965,8 +1977,8 @@ def faults_profile(args, image, report, output):
         if faults["kernel"]["status"] == "passed":
             stage = "targets"
             faults["targets"] = {}
-            for reference in args.target:
-                target = role_check.inspect_image(reference, args.platform)
+            for reference in request.targets:
+                target = role_check.inspect_image(reference, request.platform)
                 print("Reordering, duplicating and corrupting the selected peers of a container of " + reference,
                       flush=True)
                 run = uuid.uuid4().hex[:12]
@@ -1986,7 +1998,7 @@ def faults_profile(args, image, report, output):
                       error=faults[stage]["error"])
     else:
         faults["status"] = "passed"
-    faults["scope"] = "functional" if args.functional else "parser"
+    faults["scope"] = "functional" if request.test else "parser"
     runtime.save(output, report)
     if faults["status"] != "passed":
         return CheckError("The packet-fault profile failed at the %s stage: %s" % (faults["stage"], faults["error"]),
@@ -1994,51 +2006,49 @@ def faults_profile(args, image, report, output):
     return None
 
 
-def parsers(args, image, report, output):
-    """Whether the image's tc parses each requested optional profile. The
+def parsers(request, image, report, output):
+    """Whether the image's tc parses each selected profile. The
     image's parser alone decides this; the kernel comes later, and only
     after the parser passed."""
-    if args.rate:
+    if selected(request, "rate"):
         print("Checking that tc parses netem's rate and queue limit", flush=True)
         report["rate"] = {"status": "running", "parser": rate_parser(image, output)}
         runtime.save(output, report)
-    if args.packet_faults:
+    if selected(request, "packet-faults"):
         print("Checking that tc parses netem's reorder, duplicate and corrupt with correlations", flush=True)
         report["packet_faults"] = {"status": "running", "parser": faults_parser(image, output)}
         runtime.save(output, report)
 
 
-def functional(args, image, report, output):
-    """The kernel check, then in a container of each target the delay scenario,
-    when it is requested or nothing else is, and each selector profile.
-    Failures raise."""
+def functional(request, image, report, output):
+    """The kernel check, then in a container of each target the delay scenario
+    or each selector profile, when that is the requested test. Failures raise."""
     print("Checking netem on this engine's kernel", flush=True)
     report["kernel"] = kernel(image, output)
     runtime.save(output, report)
     if report["kernel"]["status"] != "passed":
         raise CheckError("netem does not work on this engine: " + report["kernel"]["error"],
                          report["kernel"]["failure_kind"])
-    for reference in args.target:
-        if role_check.inspect_image(reference, args.platform)["platform"] != image["platform"]:
+    for reference in request.targets:
+        if role_check.inspect_image(reference, request.platform)["platform"] != image["platform"]:
             raise CheckError("The target and the helper must use one platform: " + reference)
-    delay = args.delay or not (args.selector or args.rate or args.packet_faults)
-    for reference in args.target if delay else ():
-        target = role_check.inspect_image(reference, args.platform)
+    for reference in request.targets if request.test == "delay" else ():
+        target = role_check.inspect_image(reference, request.platform)
         print("Delaying a container of " + reference, flush=True)
         run = uuid.uuid4().hex[:12]
-        report["targets"][reference] = delay_scenario(image, target, run, args.delay_ms, output / ("target-" + run))
+        report["targets"][reference] = delay_scenario(image, target, run, DELAY_MS, output / ("target-" + run))
         runtime.save(output, report)
     failed = [reference for reference, result in report["targets"].items() if result["status"] != "passed"]
     if failed:
         raise CheckError("The delay scenario failed for: " + ", ".join(failed), "runtime_failure")
-    for profile in args.selector:
+    for profile in SELECTORS if request.test == "selectors" else ():
         report.setdefault("selectors", {})[profile] = {}
-        for reference in args.target:
-            target = role_check.inspect_image(reference, args.platform)
+        for reference in request.targets:
+            target = role_check.inspect_image(reference, request.platform)
             print("Checking the " + profile + " selector in a container of " + reference, flush=True)
             run = uuid.uuid4().hex[:12]
             report["selectors"][profile][reference] = selector_scenario(
-                image, target, run, profile, args.delay_ms, output / ("selector-" + run))
+                image, target, run, profile, DELAY_MS, output / ("selector-" + run))
             runtime.save(output, report)
     failed = [profile + " " + reference for profile, results in report.get("selectors", {}).items()
               for reference, result in results.items() if result["status"] != "passed"]
@@ -2046,11 +2056,11 @@ def functional(args, image, report, output):
         raise CheckError("The selector scenario failed for: " + ", ".join(failed), "runtime_failure")
 
 
-def profiles(args, image, report, output):
-    """Each requested optional profile runs and is reported on its own; the
+def profiles(request, image, report, output):
+    """Each selected profile runs and is reported on its own; the
     first failure fails the check."""
-    failures = [profile(args, image, report, output) for selected, profile in
-                ((args.rate, rate_profile), (args.packet_faults, faults_profile)) if selected]
+    failures = [profile(request, image, report, output) for name, profile in
+                (("rate", rate_profile), ("packet-faults", faults_profile)) if selected(request, name)]
     failures = [failure for failure in failures if failure]
     if failures:
         raise failures[0]

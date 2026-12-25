@@ -393,13 +393,6 @@ class SelectorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             extension_netem.layout([(4, "peer-b", 7000, "flags")])
 
-    def test_selectors_require_functional_checks(self):
-        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
-            extension_check.arguments(["--extension", "netem", "--image", "helper", "--selector", "ipv4-tcp-u32"])
-        args = extension_check.arguments(["--extension", "netem", "--image", "helper", "--functional", "--target", "t",
-                                          "--selector", "ipv4-tcp-u32", "--selector", "multi-peer-u32"])
-        self.assertEqual(args.selector, ["ipv4-tcp-u32", "multi-peer-u32"])
-
     def test_classifier_failures_are_classified(self):
         self.assertEqual(extension_netem.classify("Error: TC classifier not found.\nWe have an error talking to the kernel"),
                          "kernel_unsupported")

@@ -12,7 +12,7 @@ failed=0
 check() {
     name=$1
     shift
-    if "$@"; then
+    if "$@" 2>&1; then
         printf 'CHECK\tpassed\t%s\n' "$name"
     else
         printf 'CHECK\tfailed\t%s\n' "$name"
@@ -56,10 +56,10 @@ check sleep-infinity sleep_infinity
 
 # tcpdump --version prints the tcpdump and the libpcap version.
 version() {
-    output=$(tcpdump --version 2>&1) || return 1
+    output=$(tcpdump --version 2>&1) || { printf '%s\n' "$output"; return 1; }
     case "$output" in
         *'tcpdump version'*'libpcap version'*) ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
     printf 'VERSION\ttcpdump\t%s\n' "$(printf '%s' "$output" | python3 -c 'import sys; print(" ".join(sys.stdin.read().split()))')"
 }
@@ -89,7 +89,7 @@ refuses_filter() {
     fi
     case "$output" in
         *"can't parse filter expression"*) return 0 ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check filter:compile compiles 'tcp port 7000 and host 192.0.2.1 and not (host 192.0.2.9)'

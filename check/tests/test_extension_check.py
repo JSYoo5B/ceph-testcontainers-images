@@ -27,14 +27,13 @@ class ExtensionCheckTests(unittest.TestCase):
     def test_quick_cleanup_failure_is_not_an_image_failure(self):
         image = dict(HELPER, labels={})
 
-        def probe(extension, checked, args, output):
+        def probe(extension, checked, output):
             checked.update(status="passed", checks=[], cleanup={"status": "failed", "errors": ["timed out"]})
 
         with mock.patch.object(role_check, "inspect_image", return_value=dict(image)), \
                 mock.patch.object(extension_runtime, "docker", return_value=(0, json.dumps([{"Config": {"Labels": {}}}]))), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-            self.assertEqual(extension_check.main(["--extension", "netem", "--image", "x", "--output-dir",
-                                                   str(self.output / "quick")]), 1)
+            self.assertEqual(extension_check.check("netem", "x", output=self.output / "quick"), 1)
         report = json.loads((self.output / "quick" / "extension-report.json").read_text())
         self.assertEqual(report["failure_kind"], "checker_failure")
 
@@ -114,16 +113,26 @@ class ExtensionCheckTests(unittest.TestCase):
                 # No check call hides from the extraction above.
                 self.assertEqual(len(re.findall(r"^\s*check ", script, re.M)), len(loops) + len(direct))
 
-    def test_arguments_require_targets_only_with_functional(self):
-        stderr = io.StringIO()
-        for argv in (["--extension", "netem", "--image", "x", "--target", "t"],
-                     ["--extension", "netem", "--image", "x", "--functional"],
-                     ["--extension", "netem", "--image=-x"],
-                     ["--extension", "nft", "--image", "x"]):
-            with self.subTest(argv=argv), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
-                extension_check.arguments(argv)
-        args = extension_check.arguments(["--extension", "netem", "--image", "x", "--functional", "--target", "t"])
-        self.assertEqual(args.target, ["t"])
+    def test_a_failed_requirement_is_printed_with_what_is_missing(self):
+        output = "".join("CHECK\tpassed\t%s\n" % name for name in extension_check.QUICK_CHECKS["insmoder"]
+                         if name not in ("path:modinfo", "python-runtime"))
+        output += ("CHECK\tfailed\tpath:modinfo\nFAILURE\tmissing_executable\tpath:modinfo\n"
+                   "Traceback (most recent call last):\n  raise error\nModuleNotFoundError: No module named 'json'\n"
+                   "CHECK\tfailed\tpython-runtime\nFAILURE\tloading_failure\tpython-runtime\nCOMPLETE\tinsmoder\n")
+        self.engine()
+        printed = io.StringIO()
+        with mock.patch.object(role_check, "inspect_image", return_value=dict(HELPER)), \
+                mock.patch.object(extension_runtime, "docker", return_value=(0, json.dumps([{"Config": {}}]))), \
+                mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed", "errors": []}), \
+                mock.patch.object(extension_check.subprocess, "run",
+                                  return_value=mock.Mock(returncode=1, stdout=output, stderr="")), \
+                contextlib.redirect_stdout(printed):
+            self.assertEqual(extension_check.check("insmoder", "mine", output=self.output / "lines"), 1)
+        lines = printed.getvalue().splitlines()
+        self.assertIn("PASS  path:insmod", lines)
+        self.assertIn("FAIL  path:modinfo: command modinfo is missing", lines)
+        self.assertIn("FAIL  python-runtime: loading failure (ModuleNotFoundError: No module named 'json')", lines)
+        self.assertEqual(lines[-1], "FAILED: insmoder mine: The image does not meet the insmoder contract")
 
 
 if __name__ == "__main__":

@@ -1,33 +1,17 @@
-"""The checks of an extension helper: its requirement check, and its
-functional tests, each against one Ceph release.
+"""The functional tests of an extension helper, each against one Ceph release.
 
-Both run check/extension_check.py on the helper with the options of that one
-check; a functional test first pulls the release's target images. The
-catalogue lists the releases that a helper supports, and a publication of the
-helper runs every test on each of them (docs/EXTENSIONS.md). A published
-release that does not list the helper yet can be tested; one that the helper
-cannot work on is refused.
+A test first pulls the release's target images. The catalogue lists the
+releases that a helper supports, and a publication of the helper runs every
+test on each of them (docs/EXTENSIONS.md). A published release that does not
+list the helper yet can be tested; one that the helper cannot work on is
+refused.
 """
 import subprocess
 
 from check import extension_check
-from check import extension_netem
 from catalog import releases
 
-# Each helper's functional tests, with the checker options that select them.
-TESTS = {
-    "netem": {
-        "delay": ("--functional", "--delay"),
-        "selectors": ("--functional", *(word for name in extension_netem.SELECTORS for word in ("--selector", name))),
-        "rate": ("--functional", "--rate"),
-        "packet-faults": ("--functional", "--packet-faults")},
-    "capture": {"traffic": ("--functional",)},
-    # The clock helper never runs: its interposer is loaded in each target.
-    "clock": {"load": ()},
-}
-# The requirement check, and the options that complete it.
-CHECK = "check"
-CHECK_OPTIONS = {"netem": ("--rate", "--packet-faults")}
+TESTS = {name: spec["tests"] for name, spec in extension_check.EXTENSIONS.items() if spec["tests"]}
 
 
 def candidates(helper):
@@ -46,21 +30,10 @@ def admit(helper, test, release):
                          + (": " + reason.rstrip(".") if reason else "") + "; choose one of " + ", ".join(candidates(helper)))
 
 
-def options(helper, test, release, platform, image, output=None):
-    """The checker options of one check, and the targets it needs locally."""
-    if test == CHECK:
-        chosen, targets = CHECK_OPTIONS.get(helper, ()), []
-    else:
-        admit(helper, test, release)
-        chosen, targets = TESTS[helper][test], releases.helper_targets(helper, release)
-    return ["--extension", helper, "--image", image, "--platform", platform, *chosen,
-            *(word for target in targets for word in ("--target", target)),
-            *(["--output-dir", str(output)] if output else [])], targets
-
-
 def run(helper, test, image, platform, release=releases.DEFAULT, output=None,
-        execute=subprocess.run, checker=extension_check.main):
-    chosen, targets = options(helper, test, release, platform, image, output)
+        execute=subprocess.run, checker=extension_check.check):
+    admit(helper, test, release)
+    targets = releases.helper_targets(helper, release)
     for target in targets:
         execute(["docker", "pull", "--quiet", "--platform", platform, target], check=True)
-    return checker(chosen)
+    return checker(helper, image, platform, test, targets, output)

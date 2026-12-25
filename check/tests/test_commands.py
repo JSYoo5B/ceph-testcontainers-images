@@ -69,21 +69,18 @@ class CommandTests(unittest.TestCase):
 
     def test_checks_return_the_result_of_the_checker(self):
         for code in (0, 1):
-            with mock.patch.object(role_check, "main", return_value=code) as run:
-                self.assertEqual(self.run_command("check-role", "mgr-modules", "image", "--mgr-module", "volumes"), code)
-            run.assert_called_once_with(["--image", "mgr-modules=image", "--mgr-module", "volumes"])
-            with mock.patch.object(role_check, "main", return_value=code) as run:
-                self.assertEqual(self.run_command("test-roles", "rbd", "whole", "client=mine", "--platform", "linux/arm64"), code)
-            run.assert_called_once_with(["--full", "--scenario", "rbd", "--image", "all=whole", "--image", "client=mine",
-                                         "--platform", "linux/arm64"])
-            for command, expected in (
-                    (("check-extension", "netem", "image"), ("netem", extension_test.CHECK, "image", "linux/arm64")),
-                    (("test-extension", "netem", "rate", "image", "--release", "19.2.5"),
-                     ("netem", "rate", "image", "linux/arm64", "19.2.5", None))):
-                with mock.patch.object(extension_test, "run", return_value=code) as run:
+            for module, function, command, expected in (
+                    (role_check, "check", ("check-role", "mgr-modules", "image", "--mgr-module", "volumes"),
+                     mock.call("mgr-modules", "image", "linux/arm64", ["volumes"], None)),
+                    (role_check, "test", ("test-roles", "rbd", "whole", "client=mine"),
+                     mock.call("rbd", ["all=whole", "client=mine"], "linux/arm64", None)),
+                    (extension_check, "check", ("check-extension", "netem", "image"),
+                     mock.call("netem", "image", "linux/arm64", output=None)),
+                    (extension_test, "run", ("test-extension", "netem", "rate", "image", "--release", "19.2.5"),
+                     mock.call("netem", "rate", "image", "linux/arm64", "19.2.5", None))):
+                with self.subTest(command=command), mock.patch.object(module, function, return_value=code) as run:
                     self.assertEqual(self.run_command(*command, "--platform", "linux/arm64"), code)
-                self.assertEqual(run.call_args.args, expected)
-        self.assertEqual(set(extension_test.TESTS) - set(extension_check.EXTENSIONS), set())
+                    self.assertEqual(run.call_args, expected)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ failed=0
 check() {
     name=$1
     shift
-    if "$@"; then
+    if "$@" 2>&1; then
         printf 'CHECK\tpassed\t%s\n' "$name"
     else
         printf 'CHECK\tfailed\t%s\n' "$name"
@@ -54,10 +54,10 @@ check sleep-infinity sleep_infinity
 
 # iproute2 tools print "<tool> utility, iproute2-<version>...".
 version() {
-    output=$("$1" -V 2>&1) || return 1
+    output=$("$1" -V 2>&1) || { printf '%s\n' "$output"; return 1; }
     case "$output" in
         *iproute2*) printf 'VERSION\t%s\t%s\n' "$1" "$output" ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check version:tc version tc
@@ -82,7 +82,7 @@ netem_parser() {
     fi
     case "$output" in
         *'Operation not permitted'*) return 0 ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check netem-parser netem_parser
@@ -95,7 +95,7 @@ refused() {
     fi
     case "$output" in
         *'Operation not permitted'*) return 0 ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check prio-parser refused tc qdisc add dev lo root handle 7e00: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0

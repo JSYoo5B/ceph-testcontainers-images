@@ -8,7 +8,7 @@ failed=0
 check() {
     name=$1
     shift
-    if "$@"; then
+    if "$@" 2>&1; then
         printf 'CHECK\tpassed\t%s\n' "$name"
     else
         printf 'CHECK\tfailed\t%s\n' "$name"
@@ -37,22 +37,22 @@ for utility in sh python3 insmod modinfo insmoder; do
 done
 
 version() {
-    output=$(insmod --version 2>&1) || return 1
+    output=$(insmod --version 2>&1) || { printf '%s\n' "$output"; return 1; }
     output=$(printf '%s\n' "$output" | sed -n 1p)
     case "$output" in
         *kmod*) printf 'VERSION\tkmod\t%s\n' "$output" ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check version:kmod version
 
 cli_help() {
-    output=$("$1" --help 2>&1) || return 1
+    output=$("$1" --help 2>&1) || { printf '%s\n' "$output"; return 1; }
     shift
     for required in "$@"; do
         case "$output" in
             *"$required"*) ;;
-            *) return 1 ;;
+            *) printf '%s\n' "$output"; return 1 ;;
         esac
     done
 }
@@ -66,7 +66,7 @@ refuses_missing_input() {
     test $? -eq 2 || return 1
     case "$output" in
         *'"result": "refused"'*'"kind": "invalid_input"'*|*'"kind": "invalid_input"'*'"result": "refused"'*) ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check contract:refuses-missing-input refuses_missing_input

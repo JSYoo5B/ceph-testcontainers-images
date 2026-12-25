@@ -34,17 +34,6 @@ class CaptureQuickCheckTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.output = Path(directory.name)
 
-    def test_capture_offers_the_functional_check_but_no_netem_profile(self):
-        self.assertEqual(extension_check.arguments(["--extension", "capture", "--image", "x"]).extension, "capture")
-        args = extension_check.arguments(["--extension", "capture", "--image", "x", "--functional", "--target", "t"])
-        self.assertEqual((args.functional, args.target), (True, ["t"]))
-        stderr = io.StringIO()
-        for extra in (["--functional"], ["--functional", "--target", "t", "--selector", "ipv4-tcp-u32"],
-                      ["--rate"], ["--packet-faults"]):
-            with self.subTest(extra=extra), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
-                extension_check.arguments(["--extension", "capture", "--image", "x", *extra])
-        self.assertIn("they belong to netem", stderr.getvalue())
-
     def run_probe(self, extension):
         """The docker create arguments of a probe, which then passes."""
         created = []
@@ -57,11 +46,10 @@ class CaptureQuickCheckTests(unittest.TestCase):
         result = mock.Mock(returncode=0, stdout=PROBE_OUTPUT.replace("capture", extension) if extension == "netem"
                            else PROBE_OUTPUT, stderr="")
         image = dict(HELPER)
-        args = mock.Mock(probe_timeout=10)
         with mock.patch.object(extension_runtime, "docker", side_effect=docker), \
                 mock.patch.object(subprocess, "run", return_value=result), \
                 mock.patch.object(extension_runtime, "remove_container", return_value={"status": "passed", "errors": []}):
-            extension_check.probe(extension, image, args, self.output)
+            extension_check.probe(extension, image, self.output)
         return created[0], image
 
     def test_capture_probe_runs_as_the_image_user_with_net_raw_alone(self):
@@ -133,7 +121,7 @@ class CaptureQuickCheckTests(unittest.TestCase):
                 self.assertIn("did not run", result["error"])
                 image = dict(HELPER, labels={})
 
-                def probe(extension, checked, args, output):
+                def probe(extension, checked, output):
                     checked.update(status="passed", checks=[], cleanup={"status": "passed", "errors": []})
 
                 docker_calls = {"create": (0, ""), "start": (code, text), "container": (0, json.dumps(state))}
@@ -150,15 +138,14 @@ class CaptureQuickCheckTests(unittest.TestCase):
                         mock.patch.object(extension_runtime, "remove_container",
                                           return_value={"status": "passed", "errors": []}), \
                         mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-                    self.assertEqual(extension_check.main(["--extension", "capture", "--image", "x", "--output-dir",
-                                                           str(output)]), 1)
+                    self.assertEqual(extension_check.check("capture", "x", output=output), 1)
                 report = json.loads((output / "extension-report.json").read_text())
                 self.assertEqual((report["status"], report["failure_kind"]), ("failed", "checker_failure"))
 
     def test_a_tcpdump_that_starts_without_net_raw_fails_the_image(self):
         image = dict(HELPER, labels={})
 
-        def probe(extension, checked, args, output):
+        def probe(extension, checked, output):
             checked.update(status="passed", checks=[{"name": "path:sh", "status": "passed"}],
                            cleanup={"status": "passed", "errors": []})
 
@@ -169,8 +156,7 @@ class CaptureQuickCheckTests(unittest.TestCase):
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
                 mock.patch.object(extension_capture, "capture_refusal", return_value=refusal), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-            code = extension_check.main(["--extension", "capture", "--image", "x", "--output-dir",
-                                         str(self.output / "quick")])
+            code = extension_check.check("capture", "x", output=self.output / "quick")
         report = json.loads((self.output / "quick" / "extension-report.json").read_text())
         self.assertEqual((code, report["status"], report["failure_kind"]), (1, "failed", "image_unsupported"))
         self.assertEqual(report["contract"], "1")
@@ -1033,7 +1019,7 @@ class CaptureScenarioTests(unittest.TestCase):
     def run_main(self, results):
         image = dict(HELPER, labels={})
 
-        def probe(extension, checked, args, output):
+        def probe(extension, checked, output):
             checked.update(status="passed", checks=[], cleanup={"status": "passed", "errors": []})
 
         refusal = {"name": "refused-without-net_raw", "status": "passed", "cleanup": {"status": "passed"}}
@@ -1045,8 +1031,7 @@ class CaptureScenarioTests(unittest.TestCase):
                 mock.patch.object(extension_capture, "capture_refusal", return_value=refusal), \
                 mock.patch.object(extension_capture, "capture_scenario", side_effect=results) as scenario, \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-            code = extension_check.main(["--extension", "capture", "--image", "x", "--functional", "--target", "t",
-                                         "--output-dir", str(output)])
+            code = extension_check.check("capture", "x", None, "traffic", ["t"], output)
         scenario.assert_called_once()
         return code, json.loads((output / "extension-report.json").read_text())
 
@@ -1086,7 +1071,6 @@ class CapturePublicationTests(unittest.TestCase):
                 "environment": {"OperatingSystem": "Ubuntu 24.04"}, "targets": targets}
 
     def test_the_capture_helper_is_published(self):
-        self.assertIn("capture", extension_check.PUBLISHED)
         from ci import publish
         self.assertEqual(publish.extension_tag("capture"), publish.REGISTRY + ":extension-capture-v1")
         self.assertEqual(publish.extension_tag("capture", "arm64"),

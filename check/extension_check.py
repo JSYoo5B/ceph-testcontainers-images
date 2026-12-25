@@ -1,63 +1,29 @@
-"""Check an opt-in extension image against its contract (docs/EXTENSIONS.md).
+"""Check an extension image against its contract (docs/EXTENSIONS.md).
 
-The quick check (default) runs the extension's probe in the image without any
-capability or network. The functional check (--functional) also checks this
-Docker engine: the kernel feature with NET_ADMIN in a disposable namespace,
-then, with --delay or without any other profile, a delay that the helper
-applies, changes and removes inside the network namespace of a container from
-each --target image. Each --selector adds a selector profile of the contract:
-a delay and a loss that only the selected peers, families and ports of a
-target's egress get, and the lifecycle of the owned qdisc and filter
-hierarchy. --rate adds the optional bandwidth profile:
-whether the image's tc parses netem's rate and queue limit (without any
-capability), and with --functional whether this engine's kernel keeps them and
-a rate limits only the selected peers of each target's egress.
---packet-faults adds the optional packet-fault profile in the same stages:
-netem's reorder, duplicate and corrupt with correlations, and with
---functional each fault's effect on the selected peers of each target's
-egress, observed in the receiver's kernel counters.
+check() runs the requirement check of the extension, which its entry in
+EXTENSIONS decides. With one of its functional tests it also runs that test in
+a container of each target image, on this Docker engine and kernel.
 
-For the packet-capture helper, --functional runs a capture scenario with each
---target: a helper in the target container's namespace on a private bridge,
-as the image's own user with NET_RAW alone, captures TCP between a peer and
-that namespace with an explicit interface, filter and snaplen. It checks the
-readiness line, the selected flow in both directions without an excluded
-flow, a stop by SIGTERM with the file flushed and the statistics, a valid
-empty capture, the packet bound, and that an invalid filter, a missing
-interface and a missing NET_RAW are refused, each with its own kind.
+netem: the probe runs without any capability or network, and the image's tc must
+parse the rate and packet-fault options. A functional test first checks the
+kernel with NET_ADMIN in a disposable namespace.
 
-The blockio helper has only a quick check, which is also its publication
-gate: root, no capabilities or network, and user-space help/version and Python
-supervision checks only. It never opens host devices or queries the kernel
-device-mapper targets.
+capture: the probe runs as the image's own user with NET_RAW alone, and tcpdump
+must be refused without it. The traffic test captures between a peer and each
+target on a private bridge.
 
-The insmoder helper also has only a quick check, its publication gate: root,
-no capabilities, network, module input or state, its executables and help, a
-refusal without a plan, and no module payload or compiler in the image. It
-never queries the kernel or inserts a module.
+blockio and insmoder: the probe runs as root without capabilities or network.
+It opens no device, queries no kernel feature and inserts no module.
 
-The clock helper is a file source that never runs. Its quick check, which is
-also its publication gate, reads the image's filesystem through the engine
-without starting a container: exactly one interposer, the libfaketime default
-build, with its manifest and the manifest's hash, no executable, no exported
-syscall() and no glibc symbol version above the stated bound. Each --target
-(a Ceph image) then gets the interposer copied into a container of it, as a
-module places it, and python3 there must show a +0 and a +3600 timestamp file
-in its public realtime clock while CLOCK_MONOTONIC stays unchanged.
-
-The clock-probe helper, a retained research helper that is not published,
-has only the quick check: its probe runs as root without capabilities or
-network and checks the compiler, the build manifest of the two pinned
-libfaketime builds, and that each build loads and shifts one clock path of one
-process.
+clock: a file source that never runs. Its filesystem is read through the engine
+without starting a container. The load test loads the interposer into python3 in
+a container of each target.
 """
-import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
 import subprocess
-import sys
 import uuid
 
 from check import role_check
@@ -71,15 +37,14 @@ HELPERS = HERE.parent / "extensions"
 # Each extension's quick probe, the user that runs it and the capabilities it
 # gets in a container without a network: the netem helper runs as root with
 # none; the capture helper as the unprivileged user of its image with
-# NET_RAW, which its tcpdump needs to start at all; the clock-probe helper runs
-# as root with none; the blockio and insmoder helpers also run as root with
-# none. The clock helper runs nothing: its probe is the load script that runs
+# NET_RAW, which its tcpdump needs to start at all; the blockio and insmoder helpers
+# run as root with none. The clock helper runs nothing: its probe is the load script that runs
 # in each target.
-# A published helper names the check level that gates its publication: the
+# A helper names the check level that gates its publication: the
 # functional check for netem and capture, the quick check for blockio and
 # insmoder, whose contracts are the presence of the executables and options
 # their consumers run, and for clock, whose contract is the files its consumer
-# copies.
+# copies. The functional tests of a helper are listed in its tests.
 # Each extension also names every check its quick probe must report: a probe
 # that reports COMPLETE without one of them is incomplete, and publication
 # requires each of them to pass.
@@ -93,9 +58,6 @@ QUICK_CHECKS = {
     "blockio": ("path:sh", "path:sleep", "path:mv", "path:python3", "path:dmsetup", "path:losetup", "path:blockdev",
                 "sleep-infinity", "cli:dmsetup", "cli:dmsetup-targets", "cli:losetup", "cli:blockdev", "version:losetup",
                 "version:blockdev", "user:root", "python-runtime", "writable:/tmp"),
-    "clock-probe": ("path:sh", "path:sleep", "path:python3", "path:gcc", "path:nm", "path:clock-probe-build-info",
-                    "sleep-infinity", "version:gcc", "python-runtime", "writable:/tmp", "manifest",
-                    "symbol:syscall", "load:shift"),
     "insmoder": ("path:sh", "path:python3", "path:insmod", "path:modinfo", "path:insmoder", "version:kmod",
                  "cli:modinfo", "cli:insmoder", "contract:refuses-missing-input", "user:root", "python-runtime",
                  "payload:none", "builder:none"),
@@ -103,101 +65,23 @@ QUICK_CHECKS = {
               "manifest:default-build", "hash", "elf", "symbol:syscall", "glibc-bound"),
 }
 EXTENSIONS = {"netem": {"contract": "1", "probe": HELPERS / "netem" / "check-netem.sh", "user": "0:0",
-                        "caps": (), "published": True, "gate": "functional"},
+                        "caps": (), "gate": "functional",
+                        "tests": ("delay", "selectors", "rate", "packet-faults")},
               "capture": {"contract": "1", "probe": HELPERS / "capture" / "check-capture.sh",
-                          "user": None, "caps": ("NET_RAW",), "published": True, "gate": "functional"},
+                          "user": None, "caps": ("NET_RAW",), "gate": "functional", "tests": ("traffic",)},
               "blockio": {"contract": "1", "probe": HELPERS / "blockio" / "check-blockio.sh",
-                          "user": "0:0", "caps": (), "published": True, "gate": "quick"},
+                          "user": "0:0", "caps": (), "gate": "quick", "tests": ()},
               "insmoder": {"contract": "1", "probe": HELPERS / "insmoder" / "check-insmoder.sh",
-                           "user": "0:0", "caps": (), "published": True, "gate": "quick"},
+                           "user": "0:0", "caps": (), "gate": "quick", "tests": ()},
               "clock": {"contract": "1", "probe": clock.CLOCK_LOAD_SCRIPT,
-                        "user": "0:0", "caps": (), "published": True, "gate": "quick"},
-              "clock-probe": {"contract": "1", "probe": HELPERS / "clock-probe" / "check-clock-probe.sh",
-                              "user": "0:0", "caps": (), "published": False}}
-# The helpers that ci/publish.py publishes, each gated by its own check on
-# both architectures.
-PUBLISHED = tuple(name for name, spec in EXTENSIONS.items() if spec["published"])
-# The checks that exist only for the netem helper.
-NETEM_ONLY = ("delay", "selector", "rate", "packet_faults")
-
-
-def rate_kbit(value):
-    """A rate in kbit/s from 64 kbit/s to 10 Gbit/s; whole kbit/s are whole bytes per second."""
-    try:
-        number = int(value)
-    except ValueError as error:
-        raise argparse.ArgumentTypeError("must be a whole number of kbit/s") from error
-    if not 64 <= number <= 10000000:
-        raise argparse.ArgumentTypeError("must be from 64 to 10000000 kbit/s")
-    return number
-
-
-def arguments(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--extension", choices=tuple(EXTENSIONS), required=True)
-    parser.add_argument("--image", required=True, metavar="REF", help="Extension helper image")
-    parser.add_argument("--platform", choices=("linux/arm64", "linux/amd64"),
-                        help="Reject other platforms; otherwise record each local image's platform")
-    parser.add_argument("--functional", action="store_true",
-                        help="Also check the kernel feature and the selected profiles inside each target's namespace")
-    parser.add_argument("--target", action="append", default=[], metavar="REF",
-                        help="With --functional, a Ceph image whose container namespace the helper joins; for "
-                             "clock, a Ceph image that the interposer is loaded in; repeat")
-    parser.add_argument("--delay", action="store_true",
-                        help="With --functional, check the delay scenario in each target; it also runs when no "
-                             "--selector, --rate or --packet-faults is given")
-    parser.add_argument("--selector", action="append", default=[], choices=tuple(netem.SELECTORS),
-                        help="With --functional, also check a selector profile in each target; repeat")
-    parser.add_argument("--rate", action="store_true",
-                        help="Also check the optional bandwidth profile: tc's netem rate and queue limit, and with "
-                             "--functional the kernel and a rate in each target")
-    parser.add_argument("--rate-kbit", type=rate_kbit, default=16000, metavar="KBIT",
-                        help="With --rate and --functional, the rate of the target scenario in kbit/s (default 16000)")
-    parser.add_argument("--packet-faults", action="store_true",
-                        help="Also check the optional packet-fault profile: tc's netem reorder, duplicate and corrupt "
-                             "with correlations, and with --functional the kernel and each fault in each target")
-    parser.add_argument("--delay-ms", type=role_check.positive_number, default=200, metavar="MS")
-    parser.add_argument("--output-dir", type=Path, help="Fresh report directory (default: artifacts/extension-check-UUID)")
-    parser.add_argument("--probe-timeout", type=role_check.positive_number, default=120, metavar="SECONDS")
-    args = parser.parse_args(argv)
-    if args.extension == "clock" and args.functional:
-        parser.error("--extension clock has only the quick check; its --target images get the interposer loaded")
-    if args.target and not args.functional and args.extension != "clock":
-        parser.error("--target requires --functional")
-    if args.functional and not args.target:
-        parser.error("--functional requires at least one --target")
-    if (args.selector or args.delay) and not args.functional:
-        parser.error("--delay and --selector require --functional")
-    if args.extension in ("clock-probe", "blockio", "insmoder") and (args.functional or args.target):
-        parser.error("--extension " + args.extension + " has only the quick check; --functional and --target belong to "
-                     "netem and capture")
-    if args.extension != "netem" and any(getattr(args, option) for option in NETEM_ONLY):
-        parser.error("--extension " + args.extension + " has no --delay, --selector, --rate or --packet-faults; "
-                     "they belong to netem")
-    if args.image.startswith("-") or any(target.startswith("-") for target in args.target):
-        parser.error("image references cannot start with -")
-    return args
+                        "user": "0:0", "caps": (), "gate": "quick", "tests": ("load",)}}
 
 
 def parse_probe(output, name):
-    """CHECK, FAILURE and VERSION lines of an extension probe."""
-    checks, versions, failures = [], {}, {}
-    for line in output.splitlines():
-        fields = line.split("\t", 2)
-        if len(fields) != 3:
-            continue
-        if fields[0] == "CHECK":
-            checks.append({"name": fields[2], "status": fields[1]})
-        elif fields[0] == "FAILURE":
-            failures[fields[2]] = fields[1]
-        elif fields[0] == "VERSION":
-            versions[fields[1]] = fields[2]
+    """The checks and versions of an extension probe, and whether it is complete."""
+    checks, versions = role_check.parse_checks(output)
     if not checks:
         raise runtime.CheckError("The probe returned no checks")
-    for item in checks:
-        if item["status"] != "passed":
-            item.update(failure_stage="quick:" + item["name"],
-                        failure_kind=failures.get(item["name"], "quick_failure"))
     complete = "COMPLETE\t" + name in output.splitlines() and not probe_gaps(checks, name)
     return checks, versions, complete
 
@@ -209,8 +93,8 @@ def probe_gaps(checks, name):
     return [check for check in QUICK_CHECKS[name] if reported.count(check) != 1]
 
 
-def probe(extension, image, args, output):
-    """Run the probe with no capabilities and no network."""
+def probe(extension, image, output):
+    """Run the probe with its contract's capabilities and no network."""
     container = "ceph-extension-check-" + uuid.uuid4().hex
     log = output / "quick.log"
     try:
@@ -224,7 +108,7 @@ def probe(extension, image, args, output):
         try:
             result = subprocess.run(["docker", "start", "--attach", "--interactive", container],
                                     input=EXTENSIONS[extension]["probe"].read_text(), capture_output=True,
-                                    text=True, timeout=args.probe_timeout)
+                                    text=True, timeout=runtime.PROBE_TIMEOUT)
         except subprocess.TimeoutExpired as error:
             raise runtime.CheckError("The probe timed out", "timeout") from error
         log.write_text(result.stdout + result.stderr)
@@ -241,7 +125,7 @@ def probe(extension, image, args, output):
 
 
 # The local sources whose code determines an extension check's result, in a
-# fixed order: this command line, its shared services, each extension's
+# fixed order: this module, its shared services, each extension's
 # checks and role_check.py, whose image inspection admits the helper and every
 # target. The probes of EXTENSIONS follow them in the fingerprint.
 CHECKER_SOURCES = tuple(HERE / name for name in ("extension_check.py", "extension_runtime.py", "extension_netem.py",
@@ -259,67 +143,94 @@ def checker_sha256():
     return digest.hexdigest()
 
 
-def main(argv=None):
-    args = arguments(argv)
-    output = (args.output_dir or Path("artifacts") / ("extension-check-" + uuid.uuid4().hex)).resolve()
+def result_lines(report, requirements=True):
+    """The outcome for a reader, one line per requirement or scenario. A
+    functional test shows only the failed requirements."""
+    items = [item for item in report.get("image", {}).get("checks", [])
+             if requirements or item["status"] != "passed"]
+
+    def add(name, result):
+        if result.get("status") in ("passed", "failed"):
+            items.append(dict(result, name=name))
+
+    add("kernel:netem", report.get("kernel", {}))
+    for reference, result in report["targets"].items():
+        add("target:" + reference, result)
+    for profile, results in report.get("selectors", {}).items():
+        for reference, result in results.items():
+            add("selector:" + profile + " in " + reference, result)
+    for name, key in (("rate", "rate"), ("packet-faults", "packet_faults")):
+        profile = report.get(key, {})
+        for stage in ("parser", "kernel"):
+            add(name + ":" + stage, profile.get(stage, {}))
+        for reference, result in profile.get("targets", {}).items():
+            add(name + ":" + reference, result)
+    return [role_check.result_line(item) for item in items]
+
+
+def check(extension, image, platform=None, test=None, targets=(), output=None):
+    """Whether a local image meets the contract of an extension and, with a
+    test, whether that functional test passes in each target."""
+    spec = EXTENSIONS[extension]
+    if test is not None and test not in spec["tests"]:
+        raise runtime.CheckError("The " + extension + " helper has no test " + repr(test))
+    if bool(test) != bool(targets):
+        raise runtime.CheckError("A functional test needs target images, and only a functional test takes them")
+    request = runtime.Request(platform, test, tuple(targets))
+    reference = image
+    output = (output or Path("artifacts") / ("extension-check-" + uuid.uuid4().hex)).resolve()
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise runtime.CheckError("Output directory must be empty: " + str(output))
-    report = {"schema": 1, "extension": args.extension, "contract": EXTENSIONS[args.extension]["contract"],
-              "level": "functional" if args.functional else "quick", "status": "running",
+    report = {"schema": 1, "extension": extension, "contract": spec["contract"], "test": test,
+              "level": spec["gate"] if test else "quick", "status": "running",
               "started_at": datetime.now(timezone.utc).isoformat(), "checker_sha256": checker_sha256(),
-              "delay_ms": args.delay_ms, "targets": {}}
-    if args.rate:
-        report["rate"] = {"status": "pending"}
-    if args.packet_faults:
-        report["packet_faults"] = {"status": "pending"}
+              "targets": {}}
     runtime.save(output, report)
     try:
-        image = role_check.inspect_image(args.image, args.platform)
+        image = role_check.inspect_image(reference, platform)
         metadata = json.loads(runtime.docker("image", "inspect", image["image_id"])[1])[0]
         labels = (metadata.get("Config") or {}).get("Labels") or {}
         image["labels"] = {key: value for key, value in labels.items() if key.startswith("io.ceph-testcontainers.")}
         report["image"] = image
-        print("Checking the " + args.extension + " contract: " + args.image, flush=True)
-        if args.extension == "clock":
-            clock.clock_contract(args, image, report, output)
-            return 0 if report["status"] == "passed" else 1
-        probe(args.extension, image, args, output)
-        runtime.save(output, report)
-        if args.extension == "capture" and image["status"] == "passed":
-            capture.quick(image, report, output)
-        if image["status"] != "passed":
-            raise runtime.CheckError("The image does not meet the " + args.extension + " contract; see quick.log",
-                                     "image_unsupported")
-        if image["cleanup"]["status"] != "passed":
-            raise runtime.CheckError("Could not remove the quick probe container: "
-                                     + "; ".join(image["cleanup"]["errors"]), "checker_failure")
-        if args.extension == "netem":
-            netem.parsers(args, image, report, output)
-        if args.functional:
-            report["environment"] = runtime.environment()
-            if args.extension == "capture":
-                capture.functional(args, image, report, output)
-            else:
-                netem.functional(args, image, report, output)
-        if args.extension == "netem":
-            netem.profiles(args, image, report, output)
+        print("Checking " + extension + ": " + reference, flush=True)
+        if extension == "clock":
+            clock.clock_contract(request, image, report, output)
+        else:
+            check_probe(extension, request, image, report, output)
         report["status"] = "passed"
     except (role_check.CheckError, OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
         report.update(status="failed", error=str(error) or type(error).__name__,
                       failure_kind=getattr(error, "kind", "checker_failure"))
-        print(report["error"], file=sys.stderr)
     finally:
         report["finished_at"] = datetime.now(timezone.utc).isoformat()
         runtime.save(output, report)
-        print("Extension check: " + report["status"], flush=True)
-        print("Report: " + str(output / "extension-report.json"), flush=True)
+        for line in result_lines(report, not test):
+            print(line)
+        print("Report: " + str(output / "extension-report.json"))
+        subject = extension + (" " + test if test else "") + " " + reference
+        print(("PASSED: " + subject) if report["status"] == "passed"
+              else "FAILED: " + subject + ": " + report.get("error", "interrupted"), flush=True)
     return 0 if report["status"] == "passed" else 1
 
 
-if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (role_check.CheckError, OSError, subprocess.SubprocessError) as error:
-        print(str(error), file=sys.stderr)
-        sys.exit(2)
+def check_probe(extension, request, image, report, output):
+    """The probe of a helper that runs, then what its contract adds to it and
+    the requested test. Failures raise."""
+    probe(extension, image, output)
+    runtime.save(output, report)
+    if extension == "capture" and image["status"] == "passed":
+        capture.quick(image, report, output)
+    if image["status"] != "passed":
+        raise runtime.CheckError(image.get("error") or "The image does not meet the " + extension + " contract",
+                                 "image_unsupported")
+    if image["cleanup"]["status"] != "passed":
+        raise runtime.CheckError("Could not remove the quick probe container: "
+                                 + "; ".join(image["cleanup"]["errors"]), "checker_failure")
+    if extension == "netem":
+        netem.parsers(request, image, report, output)
+    if request.test:
+        report["environment"] = runtime.environment()
+        (capture if extension == "capture" else netem).functional(request, image, report, output)
+    if extension == "netem":
+        netem.profiles(request, image, report, output)

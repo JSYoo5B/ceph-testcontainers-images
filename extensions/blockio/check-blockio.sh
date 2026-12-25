@@ -7,7 +7,7 @@ failed=0
 check() {
     name=$1
     shift
-    if "$@"; then
+    if "$@" 2>&1; then
         printf 'CHECK\tpassed\t%s\n' "$name"
     else
         printf 'CHECK\tfailed\t%s\n' "$name"
@@ -50,12 +50,12 @@ check sleep-infinity sleep_infinity
 # device-mapper control, allocating a loop device or querying any block device.
 # In particular, dmsetup version and targets are not image-only checks.
 cli_help() {
-    output=$("$1" --help 2>&1) || return 1
+    output=$("$1" --help 2>&1) || { printf '%s\n' "$output"; return 1; }
     shift
     for required in "$@"; do
         case "$output" in
             *"$required"*) ;;
-            *) return 1 ;;
+            *) printf '%s\n' "$output"; return 1 ;;
         esac
     done
 }
@@ -66,10 +66,10 @@ check cli:losetup cli_help losetup --find --show --detach --associated --list --
 check cli:blockdev cli_help blockdev --getsize64
 
 version() {
-    output=$("$1" --version 2>&1) || return 1
+    output=$("$1" --version 2>&1) || { printf '%s\n' "$output"; return 1; }
     case "$output" in
         *util-linux*) printf 'VERSION\t%s\t%s\n' "$1" "$output" ;;
-        *) return 1 ;;
+        *) printf '%s\n' "$output"; return 1 ;;
     esac
 }
 check version:losetup version losetup
