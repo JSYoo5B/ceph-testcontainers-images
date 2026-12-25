@@ -1,15 +1,13 @@
 """The optional mgr-modules role: inventory, package roots, executables and image targets."""
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import backend
-import build
 import contract
+from roles import extract
 
 MGR = "/usr/share/ceph/mgr"
 
@@ -113,18 +111,18 @@ def plan(roles, modules=("dashboard", "influx", "volumes"), cannot=INFLUX):
 class ImageTargetTests(unittest.TestCase):
     def test_targets_follow_the_plan_and_label_the_inventory(self):
         official = plan(contract.ROLES + ("mgr-modules",))
-        self.assertEqual(build.plan_roles(official), contract.ROLES + ("mgr-modules", "all"))
-        generated = build.dockerfile(official)
+        self.assertEqual(extract.plan_roles(official), contract.ROLES + ("mgr-modules", "all"))
+        generated = extract.dockerfile(official)
         self.assertIn("FROM common AS mgr-modules", generated)
-        self.assertEqual(generated.count(build.MGR_MODULES_LABEL + "="), 1)
+        self.assertEqual(generated.count(extract.MGR_MODULES_LABEL + "="), 1)
         self.assertIn('LABEL io.ceph-testcontainers.mgr-modules="dashboard influx volumes"', generated)
         self.assertIn('LABEL io.ceph-testcontainers.mgr-modules-source-cannot-run="influx"', generated)
         # A source in which every packaged module runs records none.
         self.assertIn('LABEL io.ceph-testcontainers.mgr-modules-source-cannot-run=""',
-                      build.dockerfile(plan(contract.ROLES + ("mgr-modules",), cannot={})))
+                      extract.dockerfile(plan(contract.ROLES + ("mgr-modules",), cannot={})))
         distribution = plan(contract.ROLES)
-        self.assertEqual(build.plan_roles(distribution), build.ROLES)
-        self.assertNotIn("mgr-modules", build.dockerfile(distribution))
+        self.assertEqual(extract.plan_roles(distribution), extract.ROLES)
+        self.assertNotIn("mgr-modules", extract.dockerfile(distribution))
 
     def test_plans_with_unknown_or_missing_roles_or_bad_inventories_are_refused(self):
         missing = plan(contract.ROLES + ("mgr-modules",))
@@ -132,27 +130,23 @@ class ImageTargetTests(unittest.TestCase):
         unknown = plan(contract.ROLES)
         unknown["roles"]["mon-mgr"] = dict(unknown["roles"]["essential"])
         for value in (missing, unknown):
-            with self.assertRaises(build.BuildError):
-                build.plan_roles(value)
+            with self.assertRaises(extract.BuildError):
+                extract.plan_roles(value)
         for modules in ((), ("../dashboard",), ("dash board",)):
-            with self.subTest(modules=modules), self.assertRaises(build.BuildError):
-                build.dockerfile(plan(contract.ROLES + ("mgr-modules",), modules, {}))
+            with self.subTest(modules=modules), self.assertRaises(extract.BuildError):
+                extract.dockerfile(plan(contract.ROLES + ("mgr-modules",), modules, {}))
         # The source cannot-run record is required and names packaged modules
         # with their reasons; it cannot exempt every packaged module.
         for cannot in (None, {"absent": "x"}, {"influx": ""}, {"influx": None},
                        {"dashboard": "x", "influx": "y", "volumes": "z"}):
-            with self.subTest(cannot=cannot), self.assertRaises(build.BuildError):
-                build.dockerfile(plan(contract.ROLES + ("mgr-modules",), cannot=cannot))
+            with self.subTest(cannot=cannot), self.assertRaises(extract.BuildError):
+                extract.dockerfile(plan(contract.ROLES + ("mgr-modules",), cannot=cannot))
 
-    def test_the_check_requires_the_packaged_inventory(self):
+    def test_the_check_requires_the_modules_that_run_in_the_source(self):
         official = plan(contract.ROLES + ("mgr-modules",))
-        tags = {role: "repo:20.2.4-" + role for role in build.plan_roles(official)}
-        checked = build.checked_mgr_modules(official, "mgr-modules")
+        checked = extract.checked_mgr_modules(official, "mgr-modules")
         self.assertEqual(checked, ["dashboard", "volumes"])
-        self.assertIsNone(build.checked_mgr_modules(official, "essential"))
-        command = build.check_command(tags, "quick", Path("/out"), checked)
-        self.assertIn("mgr-modules=repo:20.2.4-mgr-modules", command)
-        self.assertEqual(command[-4:], ["--mgr-module", "dashboard", "--mgr-module", "volumes"])
+        self.assertIsNone(extract.checked_mgr_modules(official, "essential"))
 
 
 def probe_output(failed=(), cannot=INFLUX, complete=True, runs=("dashboard", "volumes"), extra=()):
@@ -182,10 +176,10 @@ def inconclusive(name, kind, why):
 
 class SourceProbeTests(unittest.TestCase):
     def probe(self, stdout, returncode, modules=("dashboard", "influx", "volumes")):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(build.subprocess, "run") as run:
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(extract.subprocess, "run") as run:
             run.return_value = subprocess.CompletedProcess([], returncode, stdout, "")
             log = Path(folder) / "source-mgr-modules.log"
-            cannot = build.probe_source_mgr_modules("source@sha256:pinned", "linux/amd64", list(modules), log)
+            cannot = extract.probe_source_mgr_modules("source@sha256:pinned", "linux/amd64", list(modules), log)
             command = run.call_args.args[0]
             self.assertTrue(log.read_text().startswith(stdout))
         return cannot, command, run.call_args.kwargs
@@ -196,7 +190,7 @@ class SourceProbeTests(unittest.TestCase):
         self.assertEqual(command[command.index("--entrypoint=/bin/sh") + 1:],
                          ["source@sha256:pinned", "-s", "--", "mgr-modules", "dashboard", "influx", "volumes"])
         self.assertIn("--network=none", command)
-        self.assertEqual(options["input"], build.runtime_script())
+        self.assertEqual(options["input"], extract.runtime_script())
         self.assertEqual(self.probe(probe_output(cannot={}, runs=("dashboard", "influx", "volumes")), 0)[0], {})
 
     def test_only_a_completed_refusal_exempts_a_module(self):
@@ -223,7 +217,7 @@ class SourceProbeTests(unittest.TestCase):
                 # The probe never ran a module whose files and closure passed.
                 ("no run result", probe_output(cannot=none, extra=[
                     "CHECK\tpassed\tmgr-module:influx", "CHECK\tpassed\tmgr-module-load:influx"]), 0)):
-            with self.subTest(name), self.assertRaisesRegex(build.BuildError, "source MGR module probe is inconclusive"):
+            with self.subTest(name), self.assertRaisesRegex(extract.BuildError, "source MGR module probe is inconclusive"):
                 self.probe(stdout, returncode)
 
     def test_any_other_failure_or_an_unfinished_probe_fails_the_build(self):
@@ -246,7 +240,7 @@ class SourceProbeTests(unittest.TestCase):
                 ("no reason", probe_output().replace("MGR module influx cannot run", "noise"), 1),
                 ("two reasons", probe_output(extra=["MGR module influx cannot run: again"]), 1),
                 ("reason without check", probe_output(extra=["MGR module volumes cannot run: x"]), 1)):
-            with self.subTest(name), self.assertRaisesRegex(build.BuildError, "source"):
+            with self.subTest(name), self.assertRaisesRegex(extract.BuildError, "source"):
                 self.probe(stdout, returncode)
 
 

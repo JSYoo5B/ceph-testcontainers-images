@@ -3,12 +3,10 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import authorize
+from ci import authorize
 
 
 class AuthorizationTests(unittest.TestCase):

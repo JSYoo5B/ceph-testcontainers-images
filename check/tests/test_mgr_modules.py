@@ -7,12 +7,10 @@ import textwrap
 import unittest
 import venv
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "roles"))
 from unittest import mock
-import build
-import check
-import mgr_modules
+from check import role_check
+from check import mgr_modules
+from roles import extract
 
 ALWAYS_ON = ('balancer', 'crash', 'devicehealth', 'orchestrator', 'pg_autoscaler', 'progress',
              'rbd_support', 'status', 'telemetry', 'volumes')
@@ -26,9 +24,9 @@ def build_record(result, modules):
     """The source cannot-run record the role build makes of this probe's
     output, as if check-runtime.sh had run it in a source image."""
     stdout = result.stdout + "COMPLETE\tmgr-modules\n"
-    with tempfile.TemporaryDirectory() as folder, mock.patch.object(build.subprocess, "run") as run:
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(extract.subprocess, "run") as run:
         run.return_value = subprocess.CompletedProcess([], result.returncode, stdout, "")
-        return build.probe_source_mgr_modules("source@sha256:pinned", "linux/amd64", list(modules),
+        return extract.probe_source_mgr_modules("source@sha256:pinned", "linux/amd64", list(modules),
                                               Path(folder) / "source-mgr-modules.log")
 
 
@@ -104,8 +102,8 @@ def version_package(root):
 
 class MGRModuleProbeTests(unittest.TestCase):
     def test_source_and_built_images_receive_the_imported_analyzer(self):
-        self.assertIs(build.runtime_script, check.runtime_script)
-        script = check.runtime_script()
+        self.assertIs(extract.runtime_script, role_check.runtime_script)
+        script = role_check.runtime_script()
         self.assertEqual(script.count(probe_source()), 1)
         subprocess.run(["sh", "-n"], input=script, text=True, check=True)
 
@@ -779,7 +777,7 @@ class MGRModuleProbeTests(unittest.TestCase):
             self.assertEqual(kinds["mgr-module:absent_module"], "missing_file")
             # The failure stays with the requested module; the baseline passes.
             self.assertEqual(checks["mgr-module-load:volumes"], "passed")
-            parsed, _ = check.parse_probe(result.stdout + "VERSION\tceph-mgr\tceph version 20.2.4 (abc) tentacle\n")
+            parsed, _ = role_check.parse_probe(result.stdout + "VERSION\tceph-mgr\tceph version 20.2.4 (abc) tentacle\n")
             failed = {item["name"]: item["failure_kind"] for item in parsed if item["status"] != "passed"}
             self.assertEqual(failed, {"mgr-module-load:tc_broken": "loading_failure",
                                       "mgr-module:absent_module": "missing_file"})
@@ -1293,7 +1291,7 @@ class MGRModuleProbeTests(unittest.TestCase):
             # The role build records only the refusal; a load failure fails it.
             for name in ("tc_no_class", "tc_raises", "tc_can_run_raises"):
                 alone, _, _ = self.run_probe(root, requested=[name])
-                with self.subTest(name), self.assertRaisesRegex(build.BuildError, "beyond modules that refuse"):
+                with self.subTest(name), self.assertRaisesRegex(extract.BuildError, "beyond modules that refuse"):
                     build_record(alone, [name])
             alone, _, _ = self.run_probe(root, requested=["tc_order"])
             self.assertEqual(build_record(alone, ["tc_order"]), {"tc_order": "first class refuses"})
@@ -1343,7 +1341,7 @@ class MGRModuleProbeTests(unittest.TestCase):
             # alone makes the source probe inconclusive.
             for name in shapes:
                 alone, _, _ = self.run_probe(root, requested=[name], source=source)
-                with self.subTest(name), self.assertRaisesRegex(build.BuildError, "inconclusive for mgr-module-run:"):
+                with self.subTest(name), self.assertRaisesRegex(extract.BuildError, "inconclusive for mgr-module-run:"):
                     build_record(alone, [name, "volumes"])
 
     def test_a_reason_cannot_forge_a_report_line(self):

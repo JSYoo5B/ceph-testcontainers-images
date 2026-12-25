@@ -4,11 +4,11 @@ from pathlib import Path
 import re
 import unittest
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = {path.name: path.read_text() for path in sorted((ROOT / '.github/workflows').glob('*.yml'))}
 OWNER_GATE = 'github.actor == github.repository_owner && github.triggering_actor == github.repository_owner'
 DEFAULT_REF = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
-REGISTRY_USE = ('docker/login-action', 'publish.py stage', 'publish.py promote', 'distribute.py distribute',
+REGISTRY_USE = ('docker/login-action', 'ci.publish stage', 'ci.publish promote', 'ci.distribute distribute',
                 'secrets.DOCKERHUB')
 # The workflows that run checks, on a pull request, on request or for a publication.
 CHECKS = ('pull-request.yml', 'unit-tests.yml', 'helper-checks.yml', 'role-checks.yml', 'ci-command.yml')
@@ -41,7 +41,7 @@ class StepTests(unittest.TestCase):
     def test_pull_requests_run_only_the_steps_their_paths_select(self):
         checks = jobs('pull-request.yml')
         self.assertEqual(set(checks), {'select', 'unit', 'helper', 'roles'})
-        self.assertIn('image/ci_plan.py changed --base HEAD^1', checks['select'])
+        self.assertIn('python3 -m ci.steps changed --base HEAD^1', checks['select'])
         for name, output, workflow in (('unit', 'units', 'unit-tests.yml'), ('helper', 'helpers', 'helper-checks.yml'),
                                        ('roles', 'roles', 'role-checks.yml')):
             for caller in ('pull-request.yml', 'ci-command.yml'):
@@ -51,13 +51,13 @@ class StepTests(unittest.TestCase):
                     self.assertIn('uses: ./.github/workflows/' + workflow + '\n', job)
 
     def test_a_check_job_takes_the_built_image_and_one_release(self):
-        for name, test, command in (('helper-checks.yml', 'test', 'image/extension_test.py'),
-                                    ('role-checks.yml', 'scenario', 'image/scenario.py')):
+        for name, test, command in (('helper-checks.yml', 'test', 'bin/test-extension'),
+                                    ('role-checks.yml', 'scenario', 'ci.scenario')):
             with self.subTest(workflow=name):
                 build, check = jobs(name)['build'], jobs(name)[test]
                 self.assertIn('fail-fast: false', check)
                 self.assertIn('docker load', check)
-                self.assertNotIn('make ', check)
+                self.assertNotIn('bin/build', check)
                 self.assertEqual(check.count(command), 1)
                 loaded = re.search(r'download-artifact@v4\n +with:\n +name: (.+)\n', check).group(1)
                 self.assertIn('name: ' + loaded + '\n', build)
@@ -82,27 +82,25 @@ class PublicationTests(unittest.TestCase):
     def test_a_helper_is_published_alone_after_its_complete_check(self):
         text, chain = WORKFLOWS['publish-helper.yml'], jobs('publish-helper.yml')
         options = re.search(r'options: \[(.+)\]', text).group(1).split(', ')
-        import sys
-        sys.path.insert(0, str(ROOT / 'image'))
-        import extension_check
+        from check import extension_check
         self.assertEqual(set(options), set(extension_check.PUBLISHED))
-        self.assertIn('image/ci_plan.py publication --helper ${{ inputs.helper }}', chain['plan'])
+        self.assertIn('python3 -m ci.steps publication --helper ${{ inputs.helper }}', chain['plan'])
         self.assertIn('      publish: true\n', chain['check'])
         self.assertIn('    needs: [unit, check]\n', chain['stage'])
         stage = steps(chain['stage'])
-        self.assertLess(position(stage, 'docker load'), position(stage, 'publish.py stage-extension --reports'))
-        self.assertNotIn('make ', chain['stage'])
+        self.assertLess(position(stage, 'docker load'), position(stage, 'ci.publish stage-extension --reports'))
+        self.assertNotIn('bin/build', chain['stage'])
         for name, need in (('promote', 'stage'), ('verify', 'promote'), ('distribute', 'promote')):
             self.assertIn('    needs: ' + need + '\n', chain[name])
 
     def test_each_base_of_one_release_is_published_on_its_own(self):
         roles = jobs('publish-roles.yml')
-        self.assertIn('image/ci_plan.py publication --release "$RELEASE"', roles['plan'])
+        self.assertIn('python3 -m ci.steps publication --release "$RELEASE"', roles['plan'])
         self.assertIn('fail-fast: false', roles['base'])
         self.assertIn('uses: ./.github/workflows/publish-base.yml\n', roles['base'])
         base = jobs('publish-base.yml')
         # The requirement check report is the gate.
-        self.assertIn('--report "$RUNNER_TEMP/images/quick/check-report.json"', base['build'])
+        self.assertIn('--reports "$RUNNER_TEMP/images/quick"', base['build'])
         self.assertIn('    needs: build\n', base['promote'])
         self.assertIn('group: images-promotion-${{ inputs.variant }}-${{ inputs.release }}\n'
                       '      cancel-in-progress: false\n', base['promote'])
@@ -110,7 +108,7 @@ class PublicationTests(unittest.TestCase):
         # its registry indexes were read back.
         ordered = steps(base['promote'])
         receipt = position(ordered, 'name: promotion-${{ inputs.variant }}')
-        self.assertLess(position(ordered, 'publish.py health --promotion'), receipt)
+        self.assertLess(position(ordered, 'ci.publish health --promotion'), receipt)
         self.assertNotIn('if:', ordered[receipt])
         self.assertIn('    needs: promote\n', base['distribute'])
         self.assertNotIn('always()', base['distribute'])
@@ -120,14 +118,14 @@ class PublicationTests(unittest.TestCase):
         # The subject is the lock: the same tags are written one run at a time,
         # and another release or base is never held back or cancelled.
         self.assertIn('      group: images-distribution-${{ inputs.subject }}\n      cancel-in-progress: false\n', workflow)
-        self.assertIn('image/distribute.py distribute --promotions', workflow)
+        self.assertIn('python3 -m ci.distribute distribute --promotions', workflow)
         self.assertIn('--subject "$SUBJECT"', workflow)
         # The subject and runs are refused before any artifact is downloaded.
-        self.assertLess(workflow.index('image/distribute.py admit'), workflow.index('actions/download-artifact'))
+        self.assertLess(workflow.index('python3 -m ci.distribute admit'), workflow.index('actions/download-artifact'))
         again = jobs('redistribute.yml')
         self.assertEqual(set(again), {'admit', 'distribute'})
-        self.assertIn('image/authorize.py require --scope publication', again['admit'])
-        self.assertIn('image/distribute.py admit --subject "$SUBJECT"', again['admit'])
+        self.assertIn('python3 -m ci.authorize require --scope publication', again['admit'])
+        self.assertIn('python3 -m ci.distribute admit --subject "$SUBJECT"', again['admit'])
         self.assertIn('    needs: admit\n', again['distribute'])
         self.assertIn('      run_id: ${{ inputs.run_id }}\n', again['distribute'])
         published = jobs('publish-base.yml')['distribute']
@@ -139,7 +137,7 @@ class PublicationTests(unittest.TestCase):
 
     def test_the_weekly_health_check_covers_every_repository(self):
         health = WORKFLOWS['published-health.yml']
-        for command in ('image/publish.py health', 'image/publish.py extension-health', 'image/distribute.py health'):
+        for command in ('python3 -m ci.publish health', 'python3 -m ci.publish extension-health', 'python3 -m ci.distribute health'):
             self.assertIn(command, health)
 
     def test_artifacts_another_publication_job_reads_outlive_the_re_run_window(self):
@@ -207,7 +205,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                     continue
                 with self.subTest(workflow=name, job=job_name):
                     checked += 1
-                    first = position(ordered, 'image/authorize.py require --scope publication')
+                    first = position(ordered, 'python3 -m ci.authorize require --scope publication')
                     for step in ordered[:first]:
                         self.assertIn('uses: actions/checkout@v4', step)
                     used = [i for i, step in enumerate(ordered) if any(use in step for use in REGISTRY_USE)]
@@ -231,7 +229,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 self.assertNotIn('packages: write', WORKFLOWS[name])
                 self.assertNotIn('pull-requests: write', WORKFLOWS[name])
                 self.assertNotIn('secrets.DOCKERHUB', WORKFLOWS[name])
-                self.assertNotIn('publish.py stage', WORKFLOWS[name])
+                self.assertNotIn('ci.publish stage', WORKFLOWS[name])
         for name, text in WORKFLOWS.items():
             with self.subTest(workflow=name):
                 self.assertNotIn('pull_request_target', text)
@@ -249,7 +247,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 trusted, authorized, head = steps(job)[:3]
                 self.assertNotIn('ref:', trusted)
-                self.assertIn('image/authorize.py require --scope build', authorized)
+                self.assertIn('python3 -m ci.authorize require --scope build', authorized)
                 self.assertRegex(head, r'ref: \$\{\{ (inputs\.ref|needs\.command\.outputs\.sha) \}\}')
                 for step in (trusted, authorized):
                     if 'if:' in step:
@@ -266,7 +264,7 @@ class OwnerAuthorizationTests(unittest.TestCase):
                 self.assertNotIn('secrets.DOCKERHUB', text.replace(named, ''))
         distribute = jobs('distribute.yml')['distribute']
         self.assertIn('    environment: publication\n', distribute)
-        self.assertLess(distribute.index('image/authorize.py require --scope publication'),
+        self.assertLess(distribute.index('python3 -m ci.authorize require --scope publication'),
                         distribute.index('id: dockerhub-login'))
         self.assertIn('      - name: Log in to Docker Hub\n        id: dockerhub-login\n'
                       '        uses: docker/login-action@v3\n        continue-on-error: true\n', distribute)

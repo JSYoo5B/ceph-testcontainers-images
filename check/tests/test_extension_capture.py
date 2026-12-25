@@ -13,11 +13,10 @@ import time
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import check
-import extension_capture
-import extension_check
-import extension_runtime
+from check import role_check
+from check import extension_capture
+from check import extension_check
+from check import extension_runtime
 
 HELPER = {"reference": "ceph-check:extension-capture", "image_id": "sha256:" + "c" * 64, "platform": "linux/amd64"}
 PROBE_OUTPUT = "".join("CHECK\tpassed\t%s\n" % name for name in (
@@ -145,7 +144,7 @@ class CaptureQuickCheckTests(unittest.TestCase):
                     return docker_calls[command[0]]
 
                 output = self.output / ("main-%d-%d" % (code, len(text)))
-                with mock.patch.object(check, "inspect_image", return_value=dict(image)), \
+                with mock.patch.object(role_check, "inspect_image", return_value=dict(image)), \
                         mock.patch.object(extension_runtime, "docker", side_effect=docker), \
                         mock.patch.object(extension_check, "probe", side_effect=probe), \
                         mock.patch.object(extension_runtime, "remove_container",
@@ -165,7 +164,7 @@ class CaptureQuickCheckTests(unittest.TestCase):
 
         refusal = {"name": "refused-without-net_raw", "status": "failed", "failure_kind": "quick_failure",
                    "cleanup": {"status": "passed", "errors": []}}
-        with mock.patch.object(check, "inspect_image", return_value=dict(image)), \
+        with mock.patch.object(role_check, "inspect_image", return_value=dict(image)), \
                 mock.patch.object(extension_runtime, "docker", return_value=(0, json.dumps([{"Config": {"Labels": {}}}]))), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
                 mock.patch.object(extension_capture, "capture_refusal", return_value=refusal), \
@@ -1039,7 +1038,7 @@ class CaptureScenarioTests(unittest.TestCase):
 
         refusal = {"name": "refused-without-net_raw", "status": "passed", "cleanup": {"status": "passed"}}
         output = self.output / ("main-%d" % len(list(self.output.iterdir())))
-        with mock.patch.object(check, "inspect_image", return_value=dict(image)), \
+        with mock.patch.object(role_check, "inspect_image", return_value=dict(image)), \
                 mock.patch.object(extension_runtime, "docker", return_value=(0, json.dumps([{"Config": {}}]))), \
                 mock.patch.object(extension_runtime, "environment", return_value={}), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
@@ -1069,7 +1068,7 @@ class CapturePublicationTests(unittest.TestCase):
     scenario = CaptureScenarioTests.scenario
 
     def report(self):
-        import publish
+        from ci import publish
         result = self.scenario(FakeCaptureEngine(self))
         self.assertEqual(result["status"], "passed", result.get("error"))
         targets = {}
@@ -1088,7 +1087,7 @@ class CapturePublicationTests(unittest.TestCase):
 
     def test_the_capture_helper_is_published(self):
         self.assertIn("capture", extension_check.PUBLISHED)
-        import publish
+        from ci import publish
         self.assertEqual(publish.extension_tag("capture"), publish.REGISTRY + ":extension-capture-v1")
         self.assertEqual(publish.extension_tag("capture", "arm64"),
                          publish.REGISTRY + ":extension-capture-v1-linux-arm64")
@@ -1100,7 +1099,7 @@ class CapturePublicationTests(unittest.TestCase):
         self.assertEqual(set(result["captures"]), set(extension_capture.CAPTURE_STOPS))
 
     def test_a_passing_functional_report_on_its_platform_can_be_published(self):
-        import publish
+        from ci import publish
         report = self.report()
         # The capture helper has no netem kernel check, selector or optional profile.
         self.assertFalse({"kernel", "selectors", "rate", "packet_faults"} & set(report))
@@ -1111,7 +1110,7 @@ class CapturePublicationTests(unittest.TestCase):
                 publish.validate_extension_reports([report], extension, architecture)
 
     def test_publication_requires_every_capture_control_and_target(self):
-        import publish
+        from ci import publish
         good = self.report()
         official = publish.releases.official("19.2.5")
 

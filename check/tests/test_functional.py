@@ -7,10 +7,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(HERE))
-import run  # noqa: E402
-import suite  # noqa: E402
+from check.functional import suite
+
+HERE = Path(suite.__file__).resolve().parent
 
 
 def probe(name):
@@ -52,10 +51,6 @@ class PayloadTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    def test_all_image_fills_unset_roles(self):
-        self.assertEqual(run.images_from(["all=a", "essential=b"]),
-                         {role: "b" if role == "essential" else "a" for role in suite.ROLES})
-
     def test_missing_roles_and_unknown_scenarios_fail_before_docker(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaises(ValueError):

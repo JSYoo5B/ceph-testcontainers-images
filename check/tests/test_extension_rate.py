@@ -2,17 +2,15 @@ import contextlib
 import io
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import check
-import extension_check
-import extension_netem
-import extension_runtime
-from test_extension_netem import FakeEngine, HELPER, TARGET
+from check import role_check
+from check import extension_check
+from check import extension_netem
+from check import extension_runtime
+from check.tests.test_extension_netem import FakeEngine, HELPER, TARGET
 
 # Saved from the helper (iproute2 6.1.0): `tc -j -s qdisc show dev lo` after `netem rate 1000000bit limit 100`.
 # tc prints the rate in bytes per second, and no delay member without one.
@@ -459,7 +457,7 @@ class RateTests(unittest.TestCase):
             return original(command)
 
         engine.handle = handle
-        with mock.patch.object(check, "inspect_image", side_effect=lambda reference, _: dict(
+        with mock.patch.object(role_check, "inspect_image", side_effect=lambda reference, _: dict(
                 image if reference == "helper" else TARGET, reference=reference)), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), \
                 mock.patch.object(extension_netem, "delay_scenario", return_value={"status": "passed"}), \

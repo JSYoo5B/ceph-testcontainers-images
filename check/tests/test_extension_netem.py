@@ -1,14 +1,12 @@
 import itertools
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import extension_netem
-import extension_runtime
+from check import extension_netem
+from check import extension_runtime
 
 
 class FakeEngine:

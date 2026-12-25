@@ -10,8 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import publish
+from ci import publish
 
 
 def digest(number):
@@ -250,7 +249,7 @@ class ClockPublicationTests(unittest.TestCase):
         releases = publish.releases
         incompatible = {"18.2.0", "18.2.1", "18.2.2"}
         expected = [r for r in releases.published() if r not in incompatible]
-        cli = subprocess.check_output([sys.executable, releases.__file__, "helper-releases", "clock"], text=True)
+        cli = "\n".join(releases.helper_releases("clock"))
         self.assertEqual(cli.splitlines(), expected)
         self.assertEqual(targets, {ref for r in expected for ref in (
             releases.official(r), releases.published_role(r, "official", "essential"))})
@@ -714,16 +713,16 @@ class ExtensionPublicationTests(unittest.TestCase):
 
     def test_a_change_to_the_shared_image_admission_changes_the_checker_fingerprint(self):
         # The extension checker admits the helper and every target through
-        # check.inspect_image. A report from before a change to it must not
+        # role_check.inspect_image. A report from before a change to it must not
         # pass for the changed checker; the same sources still accept it.
         script = """import json, sys
 sys.path.insert(0, sys.argv[1])
-import check
-import publish
+from check import role_check
+from ci import publish
 try:
-    check.inspect_image("helper", None)
+    role_check.inspect_image("helper", None)
     admitted = True
-except check.CheckError:
+except role_check.CheckError:
     admitted = False
 try:
     publish.validate_extension_reports([json.load(open(sys.argv[2]))], "blockio", "amd64")
@@ -733,15 +732,16 @@ except publish.PublishError:
 print(json.dumps({"admitted": admitted, "accepted": accepted,
                   "fingerprint": publish.extensions().checker_sha256()}))
 """
-        source = Path(publish.__file__).resolve().parent
+        source = Path(publish.__file__).resolve().parents[1]
         report = blockio_report()
         for changed in (False, True):
             with self.subTest(changed=changed), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                copy_root = root / "image"
-                shutil.copytree(source, copy_root, ignore=shutil.ignore_patterns("__pycache__"))
+                copy_root = root / "repository"
+                for name in ("catalog", "check", "ci", "extensions", "roles"):
+                    shutil.copytree(source / name, copy_root / name, ignore=shutil.ignore_patterns("__pycache__"))
                 if changed:
-                    checker = copy_root / "check.py"
+                    checker = copy_root / "check" / "role_check.py"
                     text = checker.read_text()
                     signature = "def inspect_image(reference, platform):\n"
                     self.assertIn(signature, text)
@@ -760,7 +760,7 @@ print(json.dumps({"admitted": admitted, "accepted": accepted,
         script = """import sys
 sys.path.insert(0, sys.argv[1])
 from types import SimpleNamespace
-import publish
+from ci import publish
 indexes = {publish.releases.published_role(r, v, k): arches
            for r in publish.releases.published()
            for v, arches in publish.published_architectures(r).items()
@@ -768,15 +768,15 @@ indexes = {publish.releases.published_role(r, v, k): arches
 publish.raw_manifest = lambda reference: {"config": {}} if reference not in indexes else {"manifests": [
     {"platform": {"os": "linux", "architecture": a}, "digest": "sha256:" + "1" * 64} for a in indexes[reference]]}
 publish.health(SimpleNamespace(releases=publish.releases.published()))
-print("extension_check" in sys.modules)
+print("check.extension_check" in sys.modules)
 """
-        loaded = subprocess.run([sys.executable, "-c", script, str(Path(publish.__file__).parent)],
+        loaded = subprocess.run([sys.executable, "-c", script, str(Path(publish.__file__).parents[1])],
                                 capture_output=True, text=True, check=True)
         self.assertEqual(loaded.stdout.strip().splitlines()[-1], "False")
 
     def test_release_publication_does_not_import_the_extension_checker(self):
-        loaded = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import publish; "
-                                 "print('extension_check' in sys.modules)", str(Path(publish.__file__).parent)],
+        loaded = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); from ci import publish; "
+                                 "print('check.extension_check' in sys.modules)", str(Path(publish.__file__).parents[1])],
                                 capture_output=True, text=True, check=True)
         self.assertEqual(loaded.stdout.strip(), "False")
 

@@ -16,12 +16,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import extension_check
-import extension_clock
-import extension_runtime
+from check import extension_check
+from check import extension_clock
+from check import extension_runtime
 
-DIRECTORY = Path(extension_check.HERE) / "extensions" / "clock"
+DIRECTORY = extension_check.HELPERS / "clock"
 LOAD = Path(extension_check.EXTENSIONS["clock"]["probe"])
 HELPER = {"reference": "ceph-check:extension-clock", "image_id": "sha256:" + "c" * 64, "platform": "linux/amd64"}
 TARGET = {"reference": "quay.io/ceph/ceph:v20.2.4", "image_id": "sha256:" + "e" * 64, "platform": "linux/amd64"}
@@ -495,8 +494,8 @@ class ImageDefinitionTests(unittest.TestCase):
 
     def test_the_build_stage_uses_the_pinned_base_of_the_other_images(self):
         pin = re.search(r"ARG BASE_IMAGE=(\S+)", (DIRECTORY / "Dockerfile").read_text()).group(1)
-        for other in ("debian/Dockerfile", "extensions/clock-probe/Dockerfile", "extensions/blockio/Dockerfile"):
-            self.assertIn("ARG BASE_IMAGE=" + pin, (Path(extension_check.HERE) / other).read_text())
+        for other in ("distros/debian-12/Dockerfile", "extensions/clock-probe/Dockerfile", "extensions/blockio/Dockerfile"):
+            self.assertIn("ARG BASE_IMAGE=" + pin, (extension_check.HELPERS.parent / other).read_text())
 
 
 if __name__ == "__main__":

@@ -8,10 +8,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import extension_capture
-import test_extension_capture as capture
-from test_extension_capture import FakeCaptureEngine, ext_output, default_ext_output, PORT, TARGET6
+from check import extension_capture
+from check.tests import test_extension_capture as capture
+from check.tests.test_extension_capture import FakeCaptureEngine, ext_output, default_ext_output, PORT, TARGET6
 
 HEADER = extension_capture.EXT_HEADER.hex()
 ADMITTED = json.loads(default_ext_output("net_raw_user"))
@@ -330,7 +329,7 @@ class ScenarioTests(unittest.TestCase):
     def test_capture_stop_set_and_documentation(self):
         keys = set(extension_capture.CAPTURE_STOPS)
         self.assertEqual(keys, {"traffic", "empty", "bound", "abrupt", "target_loss", "ipv6", "ipv6_ext", "restart"})
-        docs = (Path(__file__).resolve().parents[3] / "docs" / "EXTENSIONS.md").read_text()
+        docs = (Path(__file__).resolve().parents[2] / "docs" / "EXTENSIONS.md").read_text()
         self.assertNotIn("and IPv6 with extension headers.", docs)
 
 

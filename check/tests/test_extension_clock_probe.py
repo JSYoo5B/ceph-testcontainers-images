@@ -10,11 +10,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import extension_check
-import extension_runtime
+from check import extension_check
+from check import extension_runtime
 
-DIRECTORY = Path(extension_check.HERE) / "extensions" / "clock-probe"
+DIRECTORY = extension_check.HELPERS / "clock-probe"
 PROBE = Path(extension_check.EXTENSIONS["clock-probe"]["probe"])
 HELPER = {"reference": "ceph-check:extension-clock-probe", "image_id": "sha256:" + "d" * 64,
           "platform": "linux/amd64"}
@@ -222,8 +221,8 @@ class ImageDefinitionTests(unittest.TestCase):
 
     def test_the_base_is_the_pinned_base_of_the_other_images(self):
         pin = re.search(r"ARG BASE_IMAGE=(\S+)", (DIRECTORY / "Dockerfile").read_text()).group(1)
-        for other in ("debian/Dockerfile", "extensions/capture/Dockerfile", "extensions/netem/Dockerfile"):
-            self.assertIn("ARG BASE_IMAGE=" + pin, (Path(extension_check.HERE) / other).read_text())
+        for other in ("distros/debian-12/Dockerfile", "extensions/capture/Dockerfile", "extensions/netem/Dockerfile"):
+            self.assertIn("ARG BASE_IMAGE=" + pin, (extension_check.HELPERS.parent / other).read_text())
 
     def test_the_helper_is_labelled_and_idles(self):
         dockerfile = (DIRECTORY / "Dockerfile").read_text()

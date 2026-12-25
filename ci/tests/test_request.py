@@ -1,12 +1,10 @@
 import json
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 from unittest import mock
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-import ci
-import ci_command
+from ci import cohort
+from ci import request
 
 def fixture(command='/ci run netem packet-faults on 18.2.0'):
     repo={'full_name':'owner/repo','owner':{'login':'Owner'}}
@@ -16,13 +14,13 @@ def fixture(command='/ci run netem packet-faults on 18.2.0'):
 
 class CommandTests(unittest.TestCase):
     def test_a_command_is_frozen_to_the_head_in_its_plain_words(self):
-        self.assertEqual(ci_command.select(*fixture()),{'sha':'a'*40,'command':'/ci run netem packet-faults on 18.2.0'})
-        self.assertEqual(ci_command.select(*fixture('Please check:\n/ci  run   clock on reef  \n'))['command'],'/ci run clock on reef')
-        self.assertEqual(ci_command.select(*fixture('/ci list'))['command'],'/ci list')
+        self.assertEqual(request.select(*fixture()),{'sha':'a'*40,'command':'/ci run netem packet-faults on 18.2.0'})
+        self.assertEqual(request.select(*fixture('Please check:\n/ci  run   clock on reef  \n'))['command'],'/ci run clock on reef')
+        self.assertEqual(request.select(*fixture('/ci list'))['command'],'/ci list')
 
     def test_only_the_owner_may_request_or_retry_checks(self):
         # The owner's command, and its re-run by the owner, are accepted.
-        self.assertIsNotNone(ci_command.select(*fixture(),'owner'))
+        self.assertIsNotNone(request.select(*fixture(),'owner'))
         for kind in ('member','collaborator','other-login','retry','unknown-retry'):
             e,p=fixture()
             triggering=None
@@ -33,7 +31,7 @@ class CommandTests(unittest.TestCase):
             if kind=='retry':triggering='helper'
             if kind=='unknown-retry':triggering=''
             with self.subTest(kind=kind),self.assertRaisesRegex(ValueError,'Only the repository owner'):
-                ci_command.select(e,p,triggering)
+                request.select(e,p,triggering)
 
     def test_unauthorized_forks_closed_and_bad_heads_are_refused(self):
         for kind in ('author','fork','closed','sha','number'):
@@ -43,68 +41,77 @@ class CommandTests(unittest.TestCase):
             if kind=='closed':p['state']='closed'
             if kind=='sha':p['head']['sha']='main; bad'
             if kind=='number':p['number']=9
-            with self.subTest(kind=kind),self.assertRaises(ValueError):ci_command.select(e,p)
+            with self.subTest(kind=kind),self.assertRaises(ValueError):request.select(e,p)
 
     def test_text_that_is_not_one_command_of_plain_words_is_refused(self):
         for command in ('/ci','/ci run','/ci publish','/ci run netem --publish','/ci run netem;id','/ci run $(id)',
                         '/ci run netem\n/ci run clock','/ci list all','/ci run '+'a'*100):
-            with self.subTest(command=command),self.assertRaises(ValueError):ci_command.select(*fixture(command))
+            with self.subTest(command=command),self.assertRaises(ValueError):request.select(*fixture(command))
 
     def test_plain_quoted_fenced_bot_and_edited_comments_are_ignored(self):
         for command in ('ordinary review','> /ci run netem','```sh\n/ci run netem\n```'):
-            self.assertIsNone(ci_command.select(*fixture(command)))
+            self.assertIsNone(request.select(*fixture(command)))
         for kind in ('bot','edited','issue'):
             e,p=fixture()
             if kind=='bot':e['comment']['user']['type']='Bot'
             if kind=='edited':e['action']='edited'
             if kind=='issue':e['issue'].pop('pull_request')
-            self.assertIsNone(ci_command.select(e,p))
+            self.assertIsNone(request.select(e,p))
 
 
 class CohortBuildTests(unittest.TestCase):
-    def run_ci(self, *options, raising=None, no_plan=False, variant='official'):
+    def run_cohort(self, *options, raising=(), no_plan=False, variant='official', code=0):
         calls=[]
         def execute(command, check):
-            calls.append((command, check))
-            name='check' if '--output-dir' in command else command[0]
-            if name==raising:
-                raise ci.subprocess.CalledProcessError(1, command)
-            if name=='make' and not no_plan:
-                build=Path(next(item for item in command if item.startswith('ROLE_OUTPUT=')).split('=',1)[1])
+            self.assertTrue(check)
+            calls.append([Path(command[0]).name,*command[1:]])
+            name=calls[-1][0]
+            if name in raising or name=='check-role' and command[1] in raising:
+                raise cohort.subprocess.CalledProcessError(1, command)
+            if name=='extract-roles' and not no_plan:
+                build=Path(command[command.index('--output-dir')+1])
                 build.mkdir(parents=True)
                 (build/'plan.json').write_text(json.dumps({'roles':{'mgr-modules':{'mgr_modules':['dashboard','influx','volumes'],
                     'mgr_modules_source_cannot_run':{'influx':'influxdb python module not found'}}}}))
+        self.calls=calls
         with tempfile.TemporaryDirectory() as directory:
-            code=ci.main(['--release','20.2.4','--variant',variant,'--architecture','amd64','--output',directory,*options],
-                         probe=lambda:'',execute=execute)
-        self.assertEqual(code,0)
-        self.assertTrue(all(check for _,check in calls))
-        return [command for command,_ in calls]
+            self.assertEqual(cohort.main(['--release','20.2.4','--variant',variant,'--architecture','amd64','--output',directory,*options],
+                                         probe=lambda:'',execute=execute),code)
+        return calls
 
-    def test_a_cohort_is_built_then_checked_with_its_packaged_modules(self):
-        build,quick=self.run_ci()
-        self.assertIn('ROLE_CHECK=none',build)
-        self.assertNotIn('--full',quick)
-        for item in ('linux/amd64','all=ceph-testcontainers:official-20.2.4-all',
-                     'mgr-modules=ceph-testcontainers:official-20.2.4-mgr-modules'):
-            self.assertIn(item,quick)
+    def test_a_cohort_is_extracted_then_each_role_is_checked_on_its_own(self):
+        extract,*checks=self.run_cohort()
+        self.assertEqual(extract[:6],['extract-roles',cohort.releases.official('20.2.4','amd64'),'--platform','linux/amd64',
+                                      '--output-name','ceph-testcontainers:official-20.2.4'])
+        self.assertEqual([command[:3] for command in checks],
+                         [['check-role',role,'ceph-testcontainers:official-20.2.4-'+role] for role in cohort.releases.roles('official')])
+        reports=[command[command.index('--output-dir')+1] for command in checks]
+        self.assertEqual(len(set(reports)),len(checks))
         # A packaged module that cannot run in the source either is not required.
-        self.assertEqual(quick[-4:],['--mgr-module','dashboard','--mgr-module','volumes'])
-        # Distribution variants publish no mgr-modules role.
-        _,quick=self.run_ci(variant='debian')
-        self.assertFalse(any('mgr-module' in item for item in quick))
+        self.assertEqual(checks[-1][-4:],['--mgr-module','dashboard','--mgr-module','volumes'])
+        self.assertFalse(any('--mgr-module' in command for command in checks[:-1]))
+        # Distribution variants build their source first and publish no mgr-modules role.
+        source,extract,*checks=self.run_cohort(variant='debian')
+        self.assertEqual(source,['build-source','debian-12','20.2.4','--platform','linux/amd64'])
+        self.assertEqual(extract[1],'ceph-source:debian12-20.2.4')
+        self.assertFalse(any('mgr-module' in item for command in checks for item in command))
 
     def test_only_checked_images_are_saved(self):
-        save=self.run_ci('--save','images.tar')[-1]
+        save=self.run_cohort('--save','images.tar')[-1]
         self.assertEqual(save[:4],['docker','save','--output','images.tar'])
-        self.assertEqual(set(save[4:]),set(ci.image_tags('20.2.4','official').values()))
-        for failed in ('make','check'):
-            with self.subTest(failed=failed),self.assertRaises(ci.subprocess.CalledProcessError):
-                self.run_ci('--save','images.tar',raising=failed)
+        self.assertEqual(set(save[4:]),set(cohort.image_tags('20.2.4','official').values()))
+        for variant,failed in (('debian','build-source'),('official','extract-roles')):
+            with self.subTest(failed=failed),self.assertRaises(cohort.subprocess.CalledProcessError):
+                self.run_cohort('--save','images.tar',raising=(failed,),variant=variant)
+
+    def test_a_failed_role_check_fails_the_cohort_after_every_role_was_checked(self):
+        calls=self.run_cohort('--save','images.tar',raising=('client',),code=1)
+        self.assertEqual([command[1] for command in calls if command[0]=='check-role'],list(cohort.releases.roles('official')))
+        self.assertNotIn('docker',[command[0] for command in calls])
 
     def test_a_build_without_the_mgr_inventory_fails(self):
         with self.assertRaises(FileNotFoundError):
-            self.run_ci(no_plan=True)
+            self.run_cohort(no_plan=True)
 
 
 class CohortPreflightTests(unittest.TestCase):
@@ -114,8 +121,8 @@ class CohortPreflightTests(unittest.TestCase):
             if isinstance(levels, Exception):
                 raise levels
             return levels
-        with tempfile.TemporaryDirectory() as directory, mock.patch.object(ci, 'checked_mgr_modules', return_value=['volumes']):
-            code = ci.main(['--release', release, '--variant', variant, '--architecture', architecture,
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(cohort, 'checked_mgr_modules', return_value=['volumes']):
+            code = cohort.main(['--release', release, '--variant', variant, '--architecture', architecture,
                             '--output', directory],
                            probe=probe, execute=lambda command, check: calls.append(command))
             record = json.loads((Path(directory) / 'preflight.json').read_text())
@@ -127,14 +134,15 @@ class CohortPreflightTests(unittest.TestCase):
         for levels in (v2, OSError('no loader')):
             with self.subTest(levels=levels):
                 code, record, calls = self.run_ci('21.2.0', 'official', 'amd64', levels)
-                self.assertEqual((code, record['status'], calls), (ci.INELIGIBLE, 'environment_ineligible', []))
+                self.assertEqual((code, record['status'], calls), (cohort.INELIGIBLE, 'environment_ineligible', []))
         code, record, calls = self.run_ci('21.2.0', 'official', 'amd64', v3)
-        self.assertEqual((code, record['status'], len(calls)), (0, 'passed', 2))
+        self.assertEqual((code, record['status'], len(calls)), (0, 'passed', 8))
         # Other cohorts never consult the CPU probe.
         for release, variant, architecture in (('21.2.0', 'official', 'arm64'), ('21.2.0', 'debian', 'amd64'),
                                                ('20.2.4', 'official', 'amd64')):
             code, record, calls = self.run_ci(release, variant, architecture, OSError('not consulted'))
-            self.assertEqual((code, record['status'], len(calls)), (0, 'passed', 2))
+            self.assertEqual((code, record['status']), (0, 'passed'))
+            self.assertTrue(calls)
 
     def test_unavailable_cohorts_are_refused_before_any_build(self):
         for release, variant in (('19.2.0', 'debian'), ('19.2.6', 'ubuntu')):

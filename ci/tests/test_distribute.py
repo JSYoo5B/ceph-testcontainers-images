@@ -1,16 +1,14 @@
 import io
 import json
 from pathlib import Path
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 import urllib.error
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import distribute
-import publish
+from ci import distribute
+from ci import publish
 
 RELEASE = publish.releases.DEFAULT
 # The catalogue has no Debian arm64 input for this release.

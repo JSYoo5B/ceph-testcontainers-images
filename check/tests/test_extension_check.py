@@ -3,16 +3,14 @@ import io
 import json
 from pathlib import Path
 import re
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import check
-import extension_check
-import extension_runtime
-from test_extension_netem import FakeEngine, HELPER
+from check import role_check
+from check import extension_check
+from check import extension_runtime
+from check.tests.test_extension_netem import FakeEngine, HELPER
 
 
 class ExtensionCheckTests(unittest.TestCase):
@@ -32,7 +30,7 @@ class ExtensionCheckTests(unittest.TestCase):
         def probe(extension, checked, args, output):
             checked.update(status="passed", checks=[], cleanup={"status": "failed", "errors": ["timed out"]})
 
-        with mock.patch.object(check, "inspect_image", return_value=dict(image)), \
+        with mock.patch.object(role_check, "inspect_image", return_value=dict(image)), \
                 mock.patch.object(extension_runtime, "docker", return_value=(0, json.dumps([{"Config": {"Labels": {}}}]))), \
                 mock.patch.object(extension_check, "probe", side_effect=probe), mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             self.assertEqual(extension_check.main(["--extension", "netem", "--image", "x", "--output-dir",

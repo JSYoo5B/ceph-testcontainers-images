@@ -1,9 +1,6 @@
 """Source pointers must remain accurate across EL9 and EL10 source images."""
-from pathlib import Path
-import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import package_roles
 
 

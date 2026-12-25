@@ -8,8 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import releases
+from catalog import releases
 
 ROOT = Path(__file__).resolve().parents[2]
 ALL_COHORTS = {(v, a) for v in releases.VARIANTS for a in releases.ARCHITECTURES}
@@ -136,19 +135,26 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             releases.build_args("18.2.0", "debian")
 
-    def test_build_args_command_prints_shell_words(self):
-        output = subprocess.run([sys.executable, str(ROOT / "image/releases.py"), "build-args", "21.2.0", "ubuntu"],
-                                capture_output=True, text=True, check=True).stdout
-        words = subprocess.run(["sh", "-c", 'eval "set -- $1"; printf "%s\\n" "$@"', "sh", output],
-                               capture_output=True, text=True, check=True).stdout.splitlines()
-        self.assertIn("CEPH_MGR_PACKAGES=ceph-mgr-mirroring=21.2.0-1noble ceph-mgr-snap-schedule=21.2.0-1noble", words)
-        self.assertEqual(words.count("--build-arg"), 6)
-
-    def test_dockerfile_defaults_match_the_default_release(self):
-        for distribution in releases.DISTRIBUTIONS:
-            dockerfile = (ROOT / "image" / distribution / "Dockerfile").read_text()
-            for key, value in releases.build_args(releases.DEFAULT, distribution).items():
+    def test_dockerfile_defaults_match_a_release_of_their_base(self):
+        for base in releases.BASES.values():
+            release = releases.representative(base)
+            distribution, = (name for name in releases.DISTRIBUTIONS if releases.base(release, name) == base)
+            dockerfile = (ROOT / "distros" / base / "Dockerfile").read_text()
+            for key, value in releases.build_args(release, distribution).items():
                 self.assertIn("ARG " + key + "=" + value, dockerfile)
+
+    def test_the_prepared_bases_are_the_available_cohorts(self):
+        prepared = releases.prepared()
+        self.assertEqual(prepared["ubuntu-24.04"][releases.DEFAULT], ("amd64", "arm64"))
+        self.assertNotIn("20.2.3", prepared["ubuntu-24.04"])
+        self.assertIn("20.2.3", prepared["ubuntu-22.04"])
+        self.assertNotIn("18.2.0", prepared["debian-12"])
+        self.assertEqual(prepared["debian-12"]["18.2.8"], ("amd64",))
+        for base in prepared:
+            self.assertTrue((ROOT / "distros" / base / "Dockerfile").is_file(), base)
+        lines = {line.split()[0].rstrip("*"): line for line in releases.listing().splitlines()[:len(releases.RELEASES)]}
+        self.assertEqual(set(lines), set(releases.RELEASES))
+        self.assertIn("official  debian-12 (amd64 only)  ubuntu-22.04", lines["18.2.8"])
 
     def test_a_publishing_run_selects_exactly_one_catalogued_patch_version(self):
         self.assertEqual(releases.single("19.2.7"), "19.2.7")
@@ -161,10 +167,10 @@ class ReleaseTests(unittest.TestCase):
             # Staging and promotion name one release; neither has a default.
             for argv in (["--release", "all"], ["--release", "19.2.7,20.2.5"], []):
                 with self.subTest(promote=argv):
-                    result = subprocess.run([sys.executable, str(ROOT / "image/publish.py"), "promote", *argv,
+                    result = subprocess.run([sys.executable, "-m", "ci.publish", "promote", *argv,
                                              "--candidates", str(Path(temporary) / "absent"), "--revision", "a",
                                              "--run-id", "1-1", "--output", str(output)],
-                                            capture_output=True, text=True)
+                                            capture_output=True, text=True, cwd=ROOT)
                     self.assertEqual(result.returncode, 2)
                     self.assertIn("--release", result.stderr)
                     self.assertFalse(output.exists())
@@ -202,9 +208,7 @@ class ReleaseTests(unittest.TestCase):
             for variant, roles in entry.get("published", {}).items():
                 with self.subTest(release=name, variant=variant):
                     self.assertTrue(all(isinstance(role, str) and not role.startswith("sha256:") for role in roles))
-        output = subprocess.run([sys.executable, str(Path(releases.__file__)), "role", releases.DEFAULT,
-                                 "official", "essential"], capture_output=True, text=True, check=True).stdout.strip()
-        self.assertEqual(output, releases.REGISTRY + ":official-" + releases.DEFAULT + "-essential")
+        self.assertEqual(releases.published_role(releases.DEFAULT, "official", "essential"), releases.REGISTRY + ":official-" + releases.DEFAULT + "-essential")
 
     def test_catalogue_rejects_unpinned_mixed_or_silently_missing_inputs(self):
         baseline = {"schema": 1, "releases": {name: copy.deepcopy(releases.release(name))

@@ -1,16 +1,13 @@
 import contextlib
 import io
 import json
-from pathlib import Path
-import sys
 import time
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import extension_check
-import extension_netem
-import extension_runtime
+from check import extension_check
+from check import extension_netem
+from check import extension_runtime
 
 # Saved from the helper (iproute2 6.1.0): `tc -j filter show dev eth0` in the namespace of a target
 # whose peer B had 172.19.0.3 and fd62:93fe:2c9e::3, after the owned root,

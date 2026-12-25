@@ -12,10 +12,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-HERE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(HERE.parent))
-import extension_check
-import extension_runtime
+from check import extension_check
+from check import extension_runtime
+
+HERE = extension_check.HELPERS
 
 spec = importlib.util.spec_from_file_location("insmoder", HERE / "insmoder" / "insmoder.py")
 insmoder = importlib.util.module_from_spec(spec)

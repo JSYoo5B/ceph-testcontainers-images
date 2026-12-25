@@ -10,17 +10,16 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import check
+from check import role_check
 
 
 class ImageContractTests(unittest.TestCase):
     def test_bad_roles_references_and_duplicates_are_rejected(self):
         for values in (["control"], ["mon=image"], ["all="], ["all= "],
                        ["all=--help"], ["all=first", "all=second"]):
-            with self.subTest(values=values), self.assertRaises(check.CheckError):
-                check.image_arguments(values)
-        self.assertEqual(check.image_arguments(["all=repo/ceph:v1@sha256:abc"]),
+            with self.subTest(values=values), self.assertRaises(role_check.CheckError):
+                role_check.image_arguments(values)
+        self.assertEqual(role_check.image_arguments(["all=repo/ceph:v1@sha256:abc"]),
                          {"all": "repo/ceph:v1@sha256:abc"})
 
     def test_partial_roles_cannot_run_full_check(self):
@@ -28,16 +27,16 @@ class ImageContractTests(unittest.TestCase):
         # role requirement, not the unknown-role refusal.
         for roles in (("essential", "client"), ("essential", "client", "rbd-aux", "rgw")):
             with self.subTest(roles=roles), self.assertRaisesRegex(
-                    check.CheckError, "^--full requires all=REF or required roles: cephfs,client,essential,rbd-aux,rgw$"):
-                check.runtime_sets({role: role for role in roles})
-        with self.assertRaisesRegex(check.CheckError, "^Unknown image role$"):
-            check.runtime_sets({"control": "control", "osd": "osd"})
+                    role_check.CheckError, "^--full requires all=REF or required roles: cephfs,client,essential,rbd-aux,rgw$"):
+                role_check.runtime_sets({role: role for role in roles})
+        with self.assertRaisesRegex(role_check.CheckError, "^Unknown image role$"):
+            role_check.runtime_sets({"control": "control", "osd": "osd"})
         # A selected scenario needs only its own roles.
-        self.assertEqual(check.runtime_sets({"essential": "e", "client": "c"}, ["rbd"]),
+        self.assertEqual(role_check.runtime_sets({"essential": "e", "client": "c"}, ["rbd"]),
                          {"mixed": {"essential": "e", "client": "c"}})
-        images = {role: role for role in check.ROLES}
-        sets = check.runtime_sets(images)
-        baseline = {role: role for role in check.contract.ROLES}
+        images = {role: role for role in role_check.ROLES}
+        sets = role_check.runtime_sets(images)
+        baseline = {role: role for role in role_check.contract.ROLES}
         self.assertEqual(sets["mixed"], baseline)
         self.assertEqual(set(sets["all"].values()), {"all"})
         # mgr-modules replaces only the MGR image of the mixed roles.
@@ -46,38 +45,38 @@ class ImageContractTests(unittest.TestCase):
 
     def test_topologies_select_and_require_their_images(self):
         images = {"essential": "e", "client": "c", "cephfs": "f", "mgr-modules": "m"}
-        sets = check.runtime_sets(images, ["cephfs"], ["mgr-modules"])
+        sets = role_check.runtime_sets(images, ["cephfs"], ["mgr-modules"])
         self.assertEqual(sets, {"mgr-modules": dict(images)})
-        self.assertEqual(set(check.runtime_sets(images, ["cephfs"])), {"mixed", "mgr-modules"})
+        self.assertEqual(set(role_check.runtime_sets(images, ["cephfs"])), {"mixed", "mgr-modules"})
         for topologies in (["all"], ["mgr-modules", "all"]):
-            with self.subTest(topologies=topologies), self.assertRaisesRegex(check.CheckError, "lack"):
-                check.runtime_sets(images, ["cephfs"], topologies)
+            with self.subTest(topologies=topologies), self.assertRaisesRegex(role_check.CheckError, "lack"):
+                role_check.runtime_sets(images, ["cephfs"], topologies)
         # Without its baseline roles mgr-modules has no topology of its own.
-        with self.assertRaises(check.CheckError):
-            check.runtime_sets({"mgr-modules": "m"}, ["cephfs"])
+        with self.assertRaises(role_check.CheckError):
+            role_check.runtime_sets({"mgr-modules": "m"}, ["cephfs"])
 
     def test_requested_mgr_modules_are_validated_and_reach_only_the_mgr_probe(self):
-        args = check.arguments(["--image", "mgr-modules=m", "--mgr-module", "volumes",
+        args = role_check.arguments(["--image", "mgr-modules=m", "--mgr-module", "volumes",
                                 "--mgr-module", "my_custom", "--mgr-module", "volumes"])
         self.assertEqual(args.mgr_module, ["my_custom", "volumes"])
         for name in ("bad-name", "1st", "a.b", ""):
             with self.subTest(name=name), mock.patch("sys.stderr"), self.assertRaises(SystemExit):
-                check.arguments(["--image", "mgr-modules=m", "--mgr-module", name])
+                role_check.arguments(["--image", "mgr-modules=m", "--mgr-module", name])
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
-            check.arguments(["--image", "all=a", "--topology", "all"])
-        with self.assertRaisesRegex(check.CheckError, "mgr-modules=REF"):
-            check.main(["--image", "essential=e", "--mgr-module", "dashboard"])
+            role_check.arguments(["--image", "all=a", "--topology", "all"])
+        with self.assertRaisesRegex(role_check.CheckError, "mgr-modules=REF"):
+            role_check.main(["--image", "essential=e", "--mgr-module", "dashboard"])
         commands = []
         def run(command, **kwargs):
             commands.append(command)
             return ""
         started = mock.Mock(stdout="COMPLETE\tmgr-modules\nCHECK\tpassed\tx\nVERSION\tceph-mgr\t"
                                    "ceph version 20.2.4 (abc) tentacle (stable)\n", stderr="", returncode=0)
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(check, "run", side_effect=run), \
-                mock.patch.object(check.subprocess, "run", return_value=started):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(role_check, "run", side_effect=run), \
+                mock.patch.object(role_check.subprocess, "run", return_value=started):
             for role in ("mgr-modules", "essential"):
                 image = {"image_id": "sha256:" + "1" * 64, "platform": "linux/amd64"}
-                check.probe_image(role, image, args, Path(folder))
+                role_check.probe_image(role, image, args, Path(folder))
                 create = next(c for c in reversed(commands) if c[:2] == ["docker", "create"])
                 tail = create[create.index("--") + 1:]
                 if role == "mgr-modules":
@@ -92,37 +91,37 @@ class ImageContractTests(unittest.TestCase):
         child_id = "sha256:" + "2" * 64
         original = {"Id": root_id, "Os": "linux", "Architecture": "arm64", "RepoDigests": ["repo@" + root_id]}
         selected = dict(original, Id=child_id)
-        with mock.patch.object(check, "run", side_effect=[json.dumps([original]), json.dumps([selected])]) as run:
-            image = check.inspect_image("mutable:tag", "linux/arm64")
+        with mock.patch.object(role_check, "run", side_effect=[json.dumps([original]), json.dumps([selected])]) as run:
+            image = role_check.inspect_image("mutable:tag", "linux/arm64")
         self.assertEqual(image["image_id"], root_id)
         self.assertEqual(image["platform_image_id"], child_id)
         self.assertEqual(run.call_args_list[1].args[0][-1], root_id)
 
     def test_missing_inspect_identity_and_platform_are_reported_as_errors(self):
         for metadata in ([], [{}], [{"Id": "bad", "Os": "linux", "Architecture": "arm64"}]):
-            with self.subTest(metadata=metadata), mock.patch.object(check, "run", return_value=json.dumps(metadata)), \
-                    self.assertRaises(check.CheckError):
-                check.inspect_image("image", None)
+            with self.subTest(metadata=metadata), mock.patch.object(role_check, "run", return_value=json.dumps(metadata)), \
+                    self.assertRaises(role_check.CheckError):
+                role_check.inspect_image("image", None)
 
     def test_docker28_fallback_still_rejects_platform_mismatch(self):
         original = {"Id": "sha256:" + "1" * 64, "Os": "linux", "Architecture": "arm64"}
         for requested, succeeds in (("linux/arm64", True), ("linux/amd64", False)):
-            with self.subTest(platform=requested), mock.patch.object(check, "run", side_effect=[
-                    json.dumps([original]), check.CheckError("unknown flag: --platform")]):
+            with self.subTest(platform=requested), mock.patch.object(role_check, "run", side_effect=[
+                    json.dumps([original]), role_check.CheckError("unknown flag: --platform")]):
                 if succeeds:
-                    self.assertEqual(check.inspect_image("image", requested)["platform"], requested)
+                    self.assertEqual(role_check.inspect_image("image", requested)["platform"], requested)
                 else:
-                    with self.assertRaisesRegex(check.CheckError, "mismatched"):
-                        check.inspect_image("image", requested)
+                    with self.assertRaisesRegex(role_check.CheckError, "mismatched"):
+                        role_check.inspect_image("image", requested)
 
     def test_platform_inspection_errors_other_than_unsupported_flag_are_not_hidden(self):
         original = {"Id": "sha256:" + "1" * 64, "Os": "linux", "Architecture": "arm64"}
-        with mock.patch.object(check, "run", side_effect=[json.dumps([original]),
-                check.CheckError("missing platform manifest")]), self.assertRaisesRegex(check.CheckError, "missing"):
-            check.inspect_image("image", "linux/arm64")
+        with mock.patch.object(role_check, "run", side_effect=[json.dumps([original]),
+                role_check.CheckError("missing platform manifest")]), self.assertRaisesRegex(role_check.CheckError, "missing"):
+            role_check.inspect_image("image", "linux/arm64")
 
     def test_control_import_and_binary_failures_remain_in_report(self):
-        checks, versions = check.parse_probe("CHECK\tfailed\tversion:ceph-mon\nCHECK\tfailed\tpython-bindings\n")
+        checks, versions = role_check.parse_probe("CHECK\tfailed\tversion:ceph-mon\nCHECK\tfailed\tpython-bindings\n")
         self.assertEqual([item["status"] for item in checks], ["failed", "failed"])
         self.assertEqual(versions, {})
 
@@ -131,18 +130,18 @@ class ImageContractTests(unittest.TestCase):
                        "CHECK\tpassed\tshell\nVERSION\tceph\tunrecognized\n",
                        "CHECK\tpassed\tshell\nVERSION\tceph\tceph version 20.2.4 (abc)\n"
                        "VERSION\trbd\tceph version 19.2.3 (def)\n"):
-            with self.subTest(output=output), self.assertRaises(check.CheckError):
-                check.parse_probe(output)
+            with self.subTest(output=output), self.assertRaises(role_check.CheckError):
+                role_check.parse_probe(output)
 
     def test_timeout_removes_the_owned_probe_container(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             image = {"platform": "linux/arm64", "image_id": "sha256:resolved"}
-            args = check.arguments(["--image", "all=mutable"])
-            with mock.patch.object(check, "run", return_value="container") as run, \
-                    mock.patch.object(check.subprocess, "run", side_effect=subprocess.TimeoutExpired(
-                        "docker start", 1, output=b"partial log")), self.assertRaises(check.CheckError):
-                check.probe_image("all", image, args, output)
+            args = role_check.arguments(["--image", "all=mutable"])
+            with mock.patch.object(role_check, "run", return_value="container") as run, \
+                    mock.patch.object(role_check.subprocess, "run", side_effect=subprocess.TimeoutExpired(
+                        "docker start", 1, output=b"partial log")), self.assertRaises(role_check.CheckError):
+                role_check.probe_image("all", image, args, output)
             calls = [call.args[0] for call in run.call_args_list]
             self.assertEqual(calls[0][-4:], ["sha256:resolved", "-s", "--", "all"])
             self.assertEqual(calls[1][:3], ["docker", "rm", "--force"])
@@ -151,11 +150,11 @@ class ImageContractTests(unittest.TestCase):
             self.assertEqual(image["status"], "failed")
 
     def test_incomplete_probe_with_exit_zero_cannot_pass(self):
-        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(check, "run", return_value="container"), \
-                mock.patch.object(check.subprocess, "run", return_value=subprocess.CompletedProcess(
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(role_check, "run", return_value="container"), \
+                mock.patch.object(role_check.subprocess, "run", return_value=subprocess.CompletedProcess(
                     [], 0, "CHECK\tpassed\tshell\nVERSION\tceph\tceph version 20.2.4 (abc)\n", "")):
             image = {"platform": "linux/arm64", "image_id": "fixed"}
-            check.probe_image("essential", image, check.arguments(["--image", "essential=image"]), Path(temporary))
+            role_check.probe_image("essential", image, role_check.arguments(["--image", "essential=image"]), Path(temporary))
         self.assertEqual(image["status"], "failed")
         self.assertIn("did not finish", image["error"])
 
@@ -170,15 +169,15 @@ class ImageContractTests(unittest.TestCase):
                         "ceph": {"release": "20.2.4", "commit": "abc"}}})
                 def run(images, scenarios, output, log):
                     self.assertEqual(set(images.values()), {"sha256:fixed"})
-                    self.assertEqual(tuple(scenarios), check.suite.SCENARIOS)
+                    self.assertEqual(tuple(scenarios), role_check.suite.SCENARIOS)
                     return {name: {"status": "failed" if runtime_fails and name == "rgw-multisite" else "passed"}
                             for name in scenarios}
-                with mock.patch.object(check.shutil, "which", return_value="installed"), \
-                        mock.patch.object(check, "inspect_image", side_effect=inspect), \
-                        mock.patch.object(check, "probe_image", side_effect=probe), \
-                        mock.patch.object(check.suite, "run", side_effect=run), \
+                with mock.patch.object(role_check.shutil, "which", return_value="installed"), \
+                        mock.patch.object(role_check, "inspect_image", side_effect=inspect), \
+                        mock.patch.object(role_check, "probe_image", side_effect=probe), \
+                        mock.patch.object(role_check.suite, "run", side_effect=run), \
                         contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    code = check.main(["--image", "all=mutable", "--full", "--output-dir", str(output)])
+                    code = role_check.main(["--image", "all=mutable", "--full", "--output-dir", str(output)])
                 report = json.loads((output / "check-report.json").read_text())
                 expected = "failed" if runtime_fails else "passed"
                 self.assertEqual(code, 1 if runtime_fails else 0)
@@ -190,12 +189,12 @@ class ImageContractTests(unittest.TestCase):
 
     def test_mixed_platforms_stop_before_starting_any_container(self):
         with tempfile.TemporaryDirectory() as temporary, \
-                mock.patch.object(check.shutil, "which", return_value="docker"), \
-                mock.patch.object(check, "probe_image") as probe, \
-                mock.patch.object(check, "inspect_image", side_effect=[
+                mock.patch.object(role_check.shutil, "which", return_value="docker"), \
+                mock.patch.object(role_check, "probe_image") as probe, \
+                mock.patch.object(role_check, "inspect_image", side_effect=[
                     {"platform": "linux/arm64"}, {"platform": "linux/amd64"}]), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            code = check.main(["--image", "essential=a", "--image", "client=b", "--output-dir", temporary])
+            code = role_check.main(["--image", "essential=a", "--image", "client=b", "--output-dir", temporary])
             report = json.loads((Path(temporary) / "check-report.json").read_text())
         probe.assert_not_called()
         self.assertEqual(code, 1)
@@ -207,13 +206,13 @@ class ImageContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             report = Path(temporary) / "check-report.json"
             report.write_text("previous evidence")
-            with mock.patch.object(check.shutil, "which", return_value="docker"), \
-                    self.assertRaises(check.CheckError):
-                check.main(["--image", "all=image", "--output-dir", temporary])
+            with mock.patch.object(role_check.shutil, "which", return_value="docker"), \
+                    self.assertRaises(role_check.CheckError):
+                role_check.main(["--image", "all=image", "--output-dir", temporary])
             self.assertEqual(report.read_text(), "previous evidence")
 
     def test_missing_and_loading_failures_remain_distinct(self):
-        checks, _ = check.parse_probe(
+        checks, _ = role_check.parse_probe(
             "CHECK\tfailed\tpath:cryptsetup\nFAILURE\tmissing_file\tpath:cryptsetup\n"
             "CHECK\tfailed\tclass-load:hello\nFAILURE\tloading_failure\tclass-load:hello\n")
         self.assertEqual([item["failure_kind"] for item in checks], ["missing_file", "loading_failure"])
@@ -224,12 +223,12 @@ class ImageContractTests(unittest.TestCase):
             def probe(role, image, args, output):
                 image.update(status="failed", checks=[{"name": "path:cryptsetup", "status": "failed",
                     "failure_kind": "missing_file"}], versions={})
-            with mock.patch.object(check.shutil, "which", return_value="docker"), \
-                    mock.patch.object(check, "inspect_image", return_value={"platform": "linux/arm64", "reference": "image"}), \
-                    mock.patch.object(check, "probe_image", side_effect=probe), \
-                    mock.patch.object(check.suite, "run") as functional, \
+            with mock.patch.object(role_check.shutil, "which", return_value="docker"), \
+                    mock.patch.object(role_check, "inspect_image", return_value={"platform": "linux/arm64", "reference": "image"}), \
+                    mock.patch.object(role_check, "probe_image", side_effect=probe), \
+                    mock.patch.object(role_check.suite, "run") as functional, \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                code = check.main(["--image", "all=image", "--full", "--scenario", "rbd-encryption",
+                code = role_check.main(["--image", "all=image", "--full", "--scenario", "rbd-encryption",
                                    "--output-dir", temporary])
             functional.assert_not_called()
             report = json.loads((Path(temporary) / "check-report.json").read_text())
@@ -240,7 +239,7 @@ class ImageContractTests(unittest.TestCase):
 
 class ControlProbeTests(unittest.TestCase):
     def test_missing_bootstrap_tools_and_control_python_fail(self):
-        script = check.runtime_script()
+        script = role_check.runtime_script()
         definitions = script[script.index("check() {"):script.index("for utility in sh mkdir")]
         gating = script[script.index("core=false"):script.index("version() {")]
         block = script[script.index("essential_utilities="):script.index("    check path:python3")]
@@ -255,11 +254,11 @@ class ControlProbeTests(unittest.TestCase):
             self.assertIn("CHECK\tfailed\t" + probe, result.stdout)
 
     def test_role_requirements(self):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         self.assertNotIn("pgrep", script)
         gating = script[script.index("core=false"):script.index("version() {")]
         block = script[script.index("essential_utilities="):script.index("    check path:python3")]
-        for role in check.ROLES:
+        for role in role_check.ROLES:
             program = 'check() { echo "$1"; }\nrole=$1\nwork=/tmp\n' + gating + block + "fi\n"
             names = subprocess.check_output(["sh", "-c", program, "sh", role], text=True).split()
             self.assertIn("path:ceph-conf", names)
@@ -282,7 +281,7 @@ class ParentCachePluginProbeTests(unittest.TestCase):
     """Runs the control probe's Python block against a stub plugin directory."""
 
     def run_probe(self, plugin, role="all", lookup=True):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         start = script.index("python3 - \"$role\" <<'PY' || failed=1\n") + len("python3 - \"$role\" <<'PY' || failed=1\n")
         block = script[start:script.index("\nPY\n", start)]
         with tempfile.TemporaryDirectory() as temporary:
@@ -350,7 +349,7 @@ class CephfsRecoveryToolQuickCheckTests(unittest.TestCase):
     """Runs the role gating and the cephfs-journal-tool check with a recording check()."""
 
     def checks(self, role):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         gating = script[script.index("core=false\n"):script.index("version() {")]
         tail = script[script.index('if "$fstools"; then\n    check version'):script.index("printf 'COMPLETE")]
         program = 'role=$1\ncheck() { echo "$1"; }\n' + gating + tail
@@ -366,7 +365,7 @@ class CephfsRecoveryToolQuickCheckTests(unittest.TestCase):
             self.assertNotIn("version:cephfs-journal-tool", self.checks(role), role)
 
     def test_check_failure_is_reported_as_a_loading_failure(self):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         self.assertIn("library-load:*|class-load:*) kind=loading_failure", script)
 
 
@@ -374,7 +373,7 @@ class BlueStoreToolQuickCheckTests(unittest.TestCase):
     """Runs the role gating and the OSD version checks with a recording check()."""
 
     def checks(self, role):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         gating = script[script.index("core=false\n"):script.index("version() {")]
         start = script.index('if "$osd"; then\n')
         end = script.index("\n", script.index("check version:ceph-bluestore-tool", start)) + 1
@@ -392,7 +391,7 @@ class BlueStoreToolQuickCheckTests(unittest.TestCase):
 
 class OfflineStoreQuickCheckTests(unittest.TestCase):
     def test_essential_and_all_check_every_store_tool(self):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         gating = script[script.index("core=false\n"):script.index("version() {")]
         start = script.index('if "$osd"; then\n')
         end = script.index('    class_dir=', start)
@@ -407,7 +406,7 @@ class OfflineStoreQuickCheckTests(unittest.TestCase):
                                  role in ("essential", "all"), (role, tool))
 
     def test_objectstore_version_requires_real_matching_output_without_a_store(self):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         definitions = script[script.index("check() {"):script.index("for utility in sh mkdir")]
         version = script[script.index("version() {"):script.index("# The Go kernel")]
         invocation = next(line for line in script.splitlines() if "check version:ceph-objectstore-tool " in line)
@@ -438,12 +437,12 @@ class OfflineStoreQuickCheckTests(unittest.TestCase):
                     self.assertNotIn("VERSION\t", result.stdout)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(check.parse_probe(result.stdout)[1][binary.name]["commit"], "abc")
-                    with self.assertRaisesRegex(check.CheckError, "different release/commit"):
-                        check.parse_probe(result.stdout + "VERSION\tceph-osd\tceph version 18.2.8 (def)\n")
+                    self.assertEqual(role_check.parse_probe(result.stdout)[1][binary.name]["commit"], "abc")
+                    with self.assertRaisesRegex(role_check.CheckError, "different release/commit"):
+                        role_check.parse_probe(result.stdout + "VERSION\tceph-osd\tceph version 18.2.8 (def)\n")
 
     def test_monstore_version_requires_its_native_positional_arguments(self):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         functions = script[script.index('version() {'):script.index('# The Go kernel')]
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / 'ceph-monstore-tool'
@@ -471,7 +470,7 @@ class KernelClientProbeTests(unittest.TestCase):
     symbols = ("setns", "mount", "umount2", "sethostname")
 
     def probe(self, role, missing="", usage="usage: rbd device map [options]", status=0):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         definitions = script[script.index("check() {"):script.index("for utility in sh mkdir")]
         gating = script[script.index("core=false\n"):script.index("# The Go kernel")]
         start = script.index('if "$client"; then\n    rbd_device_map_help()')
@@ -510,7 +509,7 @@ exec(sys.argv[0])
         for role in ("client", "all"):
             result = self.probe(role)
             self.assertEqual(result.returncode, 0, result.stderr)
-            checks, _ = check.parse_probe(result.stdout)
+            checks, _ = role_check.parse_probe(result.stdout)
             self.assertEqual({item["name"] for item in checks if item["status"] == "passed"},
                              {"version:rbd", "kernel-client:rbd-device-map"} |
                              {"library-load:kernel-client:" + name for name in self.symbols})
@@ -521,7 +520,7 @@ exec(sys.argv[0])
 
     def assert_failure(self, result, name):
         self.assertEqual(result.returncode, 1, result.stderr)
-        checks, versions = check.parse_probe(result.stdout)
+        checks, versions = role_check.parse_probe(result.stdout)
         self.assertIn("rbd", versions)
         self.assertEqual([item["failure_stage"] for item in checks if item["status"] == "failed"],
                          ["quick:" + name])
@@ -546,7 +545,7 @@ class ImmutableCacheToolProbeTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        script = (check.HERE / "check-runtime.sh").read_text()
+        script = (role_check.HERE / "check-runtime.sh").read_text()
         definitions = script[script.index("check() {"):script.index("for utility in sh mkdir")]
         functions = script[script.index("cache_utilities="):script.index(
             'if "$core" || "$client" || "$cache" || "$fsmirror"')]

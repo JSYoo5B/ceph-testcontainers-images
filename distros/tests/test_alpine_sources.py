@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "alpine" / "write-sources.sh"
+SCRIPT = Path(__file__).resolve().parents[1] / "alpine-3.24" / "write-sources.sh"
 DOCKERFILE = SCRIPT.with_name("Dockerfile")
 
 

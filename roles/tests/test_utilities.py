@@ -1,18 +1,16 @@
 """Contract utilities: declared per role, resolved in the source, kept in step with the quick check."""
 from pathlib import Path
 import re
-import sys
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import contract
 import runtime
 
 
 class UtilityContractTests(unittest.TestCase):
     def test_quick_check_lists_the_contract_utilities(self):
-        script = (Path(__file__).resolve().parents[2] / "check-runtime.sh").read_text()
+        script = (Path(__file__).resolve().parents[2] / "check" / "check-runtime.sh").read_text()
         for role, variable in (("essential", "essential"), ("rgw", "rgw"), ("rbd-aux", "cache")):
             listed = re.search(r'^' + variable + r'_utilities="([^"]*)"$', script, re.M)
             self.assertEqual(set(listed.group(1).split()), contract.UTILITIES[role])

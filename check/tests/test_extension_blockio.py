@@ -4,14 +4,12 @@ import io
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import extension_check
-import extension_runtime
+from check import extension_check
+from check import extension_runtime
 
 PROBE = extension_check.EXTENSIONS["blockio"]["probe"]
 OUTPUT = "".join("CHECK\tpassed\t%s\n" % name for name in extension_check.QUICK_CHECKS["blockio"]) + "COMPLETE\tblockio\n"

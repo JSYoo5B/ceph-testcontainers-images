@@ -2,14 +2,12 @@ import copy
 import hashlib
 import json
 from pathlib import Path
-import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import publish
+from ci import publish
 
 RELEASE = publish.releases.DEFAULT
 # The catalogue has no Debian arm64 input for this release.
@@ -33,9 +31,9 @@ def report(release=RELEASE, variant="official"):
         images["mgr-modules"]["requested_mgr_modules"] = ["dashboard", "telemetry", "volumes"]
     return {"status": "passed", "level": "quick", "preflight": "passed", "scenarios": "not_requested",
             "contract": "roles", "images": images, "functional": {},
-            "contract_sha256": hashlib.sha256(publish.check.runtime_script().encode()).hexdigest(),
-            "functional_sha256": publish.check.functional_sha256(),
-            "checker_sha256": hashlib.sha256(Path(publish.check.__file__).read_bytes()).hexdigest()}
+            "contract_sha256": hashlib.sha256(publish.role_check.runtime_script().encode()).hexdigest(),
+            "functional_sha256": publish.role_check.functional_sha256(),
+            "checker_sha256": hashlib.sha256(Path(publish.role_check.__file__).read_bytes()).hexdigest()}
 
 
 def candidates(directory, release=RELEASE, variant="official", architectures=publish.ARCHITECTURES):
@@ -52,7 +50,7 @@ def candidates(directory, release=RELEASE, variant="official", architectures=pub
 class PublicationTests(unittest.TestCase):
     def test_only_a_passing_requirement_check_gates_publication(self):
         good = report()
-        publish.validate_report(good, "arm64", RELEASE, "official")
+        publish.validate_reports([good], "arm64", RELEASE, "official")
         bad = []
         for status in ("failed", "running"):
             value = copy.deepcopy(good); value["status"] = status; bad.append(value)
@@ -70,14 +68,23 @@ class PublicationTests(unittest.TestCase):
         value = copy.deepcopy(good); del value["images"]["mgr-modules"]["requested_mgr_modules"]; bad.append(value)
         for value in bad:
             with self.subTest(report=value), self.assertRaises(publish.PublishError):
-                publish.validate_report(value, "arm64", RELEASE, "official")
+                publish.validate_reports([value], "arm64", RELEASE, "official")
+
+    def test_the_reports_of_the_roles_cover_the_contract_exactly_once(self):
+        whole = report()
+        parts = [dict(copy.deepcopy(whole), images={role: image}) for role, image in whole["images"].items()]
+        self.assertEqual(publish.validate_reports(parts, "arm64", RELEASE, "official"), whole["images"])
+        failed = copy.deepcopy(parts); failed[2]["status"] = "failed"
+        for bad in ([], parts[1:], parts + parts[:1], failed, parts + [dict(whole, images={})]):
+            with self.subTest(reports=len(bad)), self.assertRaises(publish.PublishError):
+                publish.validate_reports(bad, "arm64", RELEASE, "official")
 
     def test_functional_results_are_not_required_by_the_gate(self):
         value = report()
         value["functional"] = {"mixed": {"status": "failed", "scenarios": {"rgw-multisite": {"status": "failed"}}}}
-        publish.validate_report(value, "arm64", RELEASE, "official")
+        publish.validate_reports([value], "arm64", RELEASE, "official")
         value = report(); value["functional_sha256"] = "old"
-        publish.validate_report(value, "arm64", RELEASE, "official")
+        publish.validate_reports([value], "arm64", RELEASE, "official")
 
     def test_wrong_platform_release_and_checker_block_publication(self):
         for mutation in (lambda v: v["images"]["essential"].update(platform="linux/amd64"),
@@ -86,28 +93,28 @@ class PublicationTests(unittest.TestCase):
                          lambda v: v.update(contract_sha256="old")):
             value = report(); mutation(value)
             with self.assertRaises(publish.PublishError):
-                publish.validate_report(value, "arm64", RELEASE, "official")
+                publish.validate_reports([value], "arm64", RELEASE, "official")
         # A report for the default release cannot publish another release.
         with self.assertRaises(publish.PublishError):
-            publish.validate_report(report(), "arm64", "19.2.5", "official")
+            publish.validate_reports([report()], "arm64", "19.2.5", "official")
 
     def test_stage_rejects_failed_report_before_any_docker_command(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary); value = report(); value["status"] = "failed"
-            publish.save(root / "check.json", value)
-            args = SimpleNamespace(report=root / "check.json", variant="official", architecture="arm64", release=RELEASE)
+            publish.save(root / "check-report.json", value)
+            args = SimpleNamespace(reports=root, variant="official", architecture="arm64", release=RELEASE)
             with mock.patch.object(publish, "run") as run, self.assertRaises(publish.PublishError):
                 publish.stage(args)
             run.assert_not_called()
             # A missing gate report blocks staging.
-            args = SimpleNamespace(report=root / "missing.json", variant="official", architecture="arm64",
+            args = SimpleNamespace(reports=root / "missing", variant="official", architecture="arm64",
                                    release=RELEASE)
-            with mock.patch.object(publish, "run") as run, self.assertRaises(OSError):
+            with mock.patch.object(publish, "run") as run, self.assertRaisesRegex(publish.PublishError, "All contract images"):
                 publish.stage(args)
             run.assert_not_called()
             # A cohort that the catalogue marks unavailable is refused even with a passing report.
-            publish.save(root / "check.json", report(UNAVAILABLE_RELEASE))
-            args = SimpleNamespace(report=root / "check.json", variant="debian", architecture="arm64",
+            publish.save(root / "check-report.json", report(UNAVAILABLE_RELEASE))
+            args = SimpleNamespace(reports=root, variant="debian", architecture="arm64",
                                    release=UNAVAILABLE_RELEASE)
             with mock.patch.object(publish, "run") as run, self.assertRaisesRegex(publish.PublishError, "unavailable"):
                 publish.stage(args)
@@ -128,7 +135,7 @@ class PublicationTests(unittest.TestCase):
         def manifest(tag):
             role = next(role for role in ROLE_NAMES if tag.rsplit("-linux-",1)[0].endswith("-"+role))
             return {"digest": digest(publish.active_roles("official").index(role) + 11)}
-        args = SimpleNamespace(report=root / "check.json", architecture="arm64", variant="official",
+        args = SimpleNamespace(reports=root, architecture="arm64", variant="official",
                                release=RELEASE, revision="a" * 40, run_id="123-1", output=root / "candidate.json")
         with mock.patch.object(publish, "run", side_effect=run), mock.patch.object(publish, "manifest", side_effect=manifest), \
                 mock.patch.object(publish, "verify_image"), mock.patch("sys.stdout"):
@@ -137,12 +144,13 @@ class PublicationTests(unittest.TestCase):
 
     def test_stage_tags_tested_ids_and_distinguishes_config_ids_from_manifest_digests(self):
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary); value = report(); publish.save(root / "check.json", value)
+            root = Path(temporary); value = report(); publish.save(root / "check-report.json", value)
             calls, saved = self.stage(root, value)
             tagged = [c[2] for c in calls if c[:2] == ["docker", "tag"]]
             self.assertEqual(tagged, [value["images"][r]["image_id"] for r in sorted(publish.active_roles("official"))])
             self.assertEqual((saved["status"], saved["gate"]), ("passed", "quick"))
-            self.assertEqual(saved["report_sha256"], hashlib.sha256((root / "check.json").read_bytes()).hexdigest())
+            self.assertEqual(saved["reports"], {"check-report.json": hashlib.sha256(
+                (root / "check-report.json").read_bytes()).hexdigest()})
             for image in saved["images"].values():
                 self.assertEqual(image["config_digest"], image["image_id"])
                 self.assertNotEqual(image["digest"], image["image_id"])
@@ -152,11 +160,11 @@ class PublicationTests(unittest.TestCase):
             root = Path(temporary)
             for requested in (["dashboard"], ["telemetry", "volumes"]):
                 value = report(); value["images"]["mgr-modules"]["requested_mgr_modules"] = requested
-                publish.save(root / "check.json", value)
+                publish.save(root / "check-report.json", value)
                 with self.subTest(requested=requested), \
                         self.assertRaisesRegex(publish.PublishError, "packaged MGR module"):
                     self.stage(root, value)
-            value = report(); publish.save(root / "check.json", value)
+            value = report(); publish.save(root / "check-report.json", value)
             with mock.patch.dict(MGR_LABEL, {"io.ceph-testcontainers.mgr-modules": ""}), \
                     self.assertRaisesRegex(publish.PublishError, "packaged modules"):
                 self.stage(root, value)
@@ -178,11 +186,11 @@ class PublicationTests(unittest.TestCase):
     def test_distributions_publish_no_mgr_modules_role(self):
         value = report(variant="debian")
         self.assertNotIn("mgr-modules", value["images"])
-        publish.validate_report(value, "arm64", RELEASE, "debian")
+        publish.validate_reports([value], "arm64", RELEASE, "debian")
         with self.assertRaises(publish.PublishError):
-            publish.validate_report(report(), "arm64", RELEASE, "debian")
+            publish.validate_reports([report()], "arm64", RELEASE, "debian")
         with self.assertRaises(publish.PublishError):
-            publish.validate_report(value, "arm64", RELEASE, "official")
+            publish.validate_reports([value], "arm64", RELEASE, "official")
 
     def test_health_checks_the_published_role_tags_by_tag(self):
         published = publish.releases.published_roles(RELEASE, "official")
