@@ -15,9 +15,9 @@ import subprocess
 import tempfile
 import uuid
 
-import check
-import extension_runtime as runtime
-from extension_runtime import CheckError, LABEL
+from check import role_check
+from check import extension_runtime as runtime
+from check.extension_runtime import CheckError, LABEL
 
 # The clock helper (docs/EXTENSIONS.md) is a file source and never runs. Its
 # quick check reads the image's filesystem through the engine, as a module
@@ -37,7 +37,7 @@ CLOCK_ENGINE_FILES = ("/.dockerenv", "/etc/hostname", "/etc/hosts", "/etc/mtab",
 CLOCK_ENGINE_TREES = ("/dev/", "/proc/", "/sys/")
 # The load script that runs in each target, and where the load check places
 # the interposer in a target container.
-CLOCK_LOAD_SCRIPT = Path(__file__).resolve().parent / "extensions" / "clock" / "check-clock-load.py"
+CLOCK_LOAD_SCRIPT = Path(__file__).resolve().parents[1] / "extensions" / "clock" / "check-clock-load.py"
 CLOCK_LOAD_PATH = "/tmp/libfaketime.so.1"
 # The samples of the load check: name, timestamp file content and the offset
 # that the child's realtime clock must show, in seconds (None: uninstrumented).
@@ -378,7 +378,7 @@ def clock_load(image, target, run, interposer, timeout, output):
         result.update(problems=problems, status="failed" if problems else "passed")
         if problems:
             result["failure_kind"] = "load_failure"
-    except check.CheckError as error:
+    except role_check.CheckError as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     finally:
         result["cleanup"] = runtime.cleanup(label, output)
@@ -398,7 +398,7 @@ def clock_contract(args, image, report, output):
     if interposer is None:
         raise CheckError("The image does not meet the clock contract; see quick.log", "image_unsupported")
     for reference in args.target:
-        target = check.inspect_image(reference, args.platform)
+        target = role_check.inspect_image(reference, args.platform)
         if target["platform"] != image["platform"]:
             raise CheckError("The target and the helper must use one platform: " + reference)
         print("Loading the interposer in a container of " + reference, flush=True)

@@ -4,7 +4,7 @@
 # as a file capability and runs as the unprivileged tcpdump user, so it never
 # needs root, a privilege drop or a change of file ownership. Because the helper
 # runs as that user without no-new-privileges, no file keeps a set-user-ID or
-# set-group-ID bit. The base is the pinned Debian base of image/debian.
+# set-group-ID bit. The base is the pinned Debian base of distros/debian-12.
 ARG BASE_IMAGE=debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251
 ARG BASE_NAME=debian:bookworm-slim
 

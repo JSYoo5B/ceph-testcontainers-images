@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Ceph releases this repository builds, checks and publishes, with their exact inputs.
 
 Every image input that depends on the Ceph release lives in releases.json: the
@@ -14,16 +13,18 @@ It also lists the helpers that passed their functional test on it, which is
 what a publication of the helper tests again, and any helper that cannot work
 on it with the reason.
 """
-import argparse
 import json
 from pathlib import Path
+import platform
 import re
-import shlex
-import sys
 
 DEFAULT = "20.2.4"
 VARIANTS = ("official", "debian", "ubuntu")
 DISTRIBUTIONS = ("debian", "ubuntu")
+# The base OS version of each package suite, which names its directory in distros/.
+BASES = {"bookworm": "debian-12", "jammy": "ubuntu-22.04", "noble": "ubuntu-24.04"}
+# Bases with a source image outside the catalogue, which are never published.
+EXPERIMENTAL = {"alpine-3.24": {"19.2.4": ("amd64", "arm64")}}
 ARCHITECTURES = ("amd64", "arm64")
 ROLES = ("essential", "client", "cephfs", "rbd-aux", "rgw", "all")
 # Optional roles, published only for the listed variants: mgr-modules is
@@ -70,7 +71,7 @@ def load(path=None):
                 if (not value.get("base", "").startswith(value.get("base_name", "") + "@")
                         or not DIGEST.fullmatch(value["base"].split("@", 1)[-1])
                         or not value.get("package", "").startswith(name + "-")
-                        or value.get("suite") not in ("bookworm", "jammy", "noble")):
+                        or value.get("suite") not in BASES):
                     raise ValueError("Distribution input must pin its base and matching Ceph package")
                 extras = value.get("mgr_packages")
                 if not isinstance(extras, str):
@@ -231,48 +232,45 @@ def published_role(name, variant, role):
     return role_tag(name, variant, role)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("list", help="Print every catalogued release, default first")
-    commands.add_parser("published", help="Print every release with published role images, default first")
-    helper = commands.add_parser("helper-releases", help="Print the releases that list a helper as supported")
-    helper.add_argument("helper", choices=TARGETED_HELPERS)
-    official_parser = commands.add_parser("official", help="Print the official source image of a release")
-    official_parser.add_argument("release")
-    official_parser.add_argument("architecture", nargs="?", choices=ARCHITECTURES,
-                                 help="Print the pinned native child instead of the index")
-    arguments = commands.add_parser("build-args", help="Print docker --build-arg options as shell words")
-    arguments.add_argument("release")
-    arguments.add_argument("distribution", choices=DISTRIBUTIONS)
-    role = commands.add_parser("role", help="Print the tag of a published role index")
-    role.add_argument("release")
-    role.add_argument("variant", choices=VARIANTS)
-    role.add_argument("role", choices=ROLES + tuple(OPTIONAL_ROLES))
-    args = parser.parse_args(argv)
-    if args.command == "list":
-        print("\n".join(names()))
-    elif args.command == "published":
-        print("\n".join(published()))
-    elif args.command == "helper-releases":
-        print("\n".join(helper_releases(args.helper)))
-    elif args.command == "official":
-        print(official(args.release, args.architecture))
-    elif args.command == "role":
-        print(published_role(args.release, args.variant, args.role))
-    else:
-        # Shell words: a manager package list holds spaces.
-        print(" ".join("--build-arg " + shlex.quote(key + "=" + value)
-                       for key, value in build_args(args.release, args.distribution).items() if value))
-    return 0
+def native_architecture():
+    return "arm64" if platform.machine() in ("aarch64", "arm64") else "amd64"
 
 
-if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except KeyError as error:
-        print(error.args[0], file=sys.stderr)
-        sys.exit(2)
-    except ValueError as error:
-        print(error, file=sys.stderr)
-        sys.exit(2)
+def base(name, distribution):
+    """The base OS version that a distribution builds a release on, or None."""
+    values = release(name)[distribution]
+    return BASES[values["suite"]] if values["architectures"] else None
+
+
+def prepared():
+    """The releases and architectures that a source image can be built for on
+    each base: {base: {release: architectures}}, the default release first."""
+    result = {value: {} for value in BASES.values()}
+    for name in names():
+        for distribution in DISTRIBUTIONS:
+            if base(name, distribution):
+                result[base(name, distribution)][name] = tuple(release(name)[distribution]["architectures"])
+    return {**result, **EXPERIMENTAL}
+
+
+def representative(value):
+    """The release that stands for a base in the checks of a change: the
+    default release, or the last catalogued one that the base has."""
+    available = list(prepared()[value])
+    return DEFAULT if DEFAULT in available else available[-1]
+
+
+def listing():
+    """One line for each release, with every base prepared for it. A star
+    marks a release whose role images are published."""
+    lines = []
+    for name in names():
+        bases = [("official", release(name)["official"]["architectures"])]
+        bases += [(value, releases[name]) for value, releases in prepared().items()
+                  if name in releases and value not in EXPERIMENTAL]
+        lines.append("%-8s %-9s %s" % (name + ("*" if "published" in RELEASES[name] else ""), release(name)["codename"], "  ".join(
+            value + ("" if len(arches) == len(ARCHITECTURES) else " (" + arches[0] + " only)") for value, arches in bases)))
+    lines += ["", "* role images are published; " + DEFAULT + " is the default release"]
+    lines += [value + " builds only " + ", ".join(releases) + ", as an experiment that is not published"
+              for value, releases in EXPERIMENTAL.items()]
+    return "\n".join(lines)

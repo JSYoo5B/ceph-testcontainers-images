@@ -12,9 +12,9 @@ import subprocess
 import time
 import uuid
 
-import check
-import extension_runtime as runtime
-from extension_runtime import CheckError, LABEL, NAMESPACE, READY
+from check import role_check
+from check import extension_runtime as runtime
+from check.extension_runtime import CheckError, LABEL, NAMESPACE, READY
 
 # The owned netem root of the baseline delay, and the server, port, answer
 # size and request count of the delay scenario.
@@ -460,7 +460,7 @@ def kernel(image, output):
         if result["added"] != (10, 2) or result["changed"] != (20, 0) or result["removed"] == "netem":
             raise CheckError("netem did not apply as requested: " + json.dumps(result), "runtime_failure")
         result["status"] = "passed"
-    except check.CheckError as error:
+    except role_check.CheckError as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     finally:
         result["cleanup"] = runtime.remove_container(container)
@@ -563,7 +563,7 @@ def delay_scenario(helper, target, run, delay, output):
         if problems:
             raise CheckError("; ".join(problems), "runtime_failure")
         result["status"] = "passed"
-    except (check.CheckError, KeyError, ValueError) as error:
+    except (role_check.CheckError, KeyError, ValueError) as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     finally:
         result["cleanup"] = runtime.cleanup(label, output)
@@ -1075,7 +1075,7 @@ def selector_scenario(helper, target, run, profile, delay, output):
         if problems:
             raise CheckError("; ".join(problems), "runtime_failure")
         result["status"] = "passed"
-    except (check.CheckError, KeyError, ValueError) as error:
+    except (role_check.CheckError, KeyError, ValueError) as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     finally:
         for client in established.values():
@@ -1225,7 +1225,7 @@ def rate_parser(image, output):
             raise CheckError("tc did not parse netem's rate and limit: " + text.strip(),
                              "image_unsupported" if kind == "image_unsupported" else "runtime_failure")
         result["status"] = "passed"
-    except check.CheckError as error:
+    except role_check.CheckError as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     finally:
         result["cleanup"] = runtime.remove_container(container)
@@ -1271,7 +1271,7 @@ def rate_kernel(image, output):
             raise CheckError("The loopback kept %s after the owned qdisc was removed" % result["removed"],
                              "runtime_failure")
         result["status"] = "passed"
-    except (check.CheckError, ValueError) as error:
+    except (role_check.CheckError, ValueError) as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     finally:
         result["cleanup"] = runtime.remove_container(container)
@@ -1470,7 +1470,7 @@ def rate_scenario(helper, target, run, rate_bit, output):
         if problems:
             raise CheckError("; ".join(problems), "runtime_failure")
         result["status"] = "passed"
-    except (check.CheckError, KeyError, ValueError) as error:
+    except (role_check.CheckError, KeyError, ValueError) as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     finally:
         result["cleanup"] = runtime.cleanup(label, output)
@@ -1581,7 +1581,7 @@ def faults_parser(image, output):
             "outcome": "refused_by_tc" if "reordering not possible" in text else
                        "reached_kernel" if "Operation not permitted" in text else "other"}
         result["status"] = "passed"
-    except check.CheckError as error:
+    except role_check.CheckError as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     finally:
         result["cleanup"] = runtime.remove_container(container)
@@ -1680,7 +1680,7 @@ def faults_kernel(image, output):
         if problems:
             raise CheckError("netem did not keep the packet faults: " + "; ".join(problems), "kernel_unsupported")
         result["status"] = "passed"
-    except check.CheckError as error:
+    except role_check.CheckError as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     except ValueError as error:
         result.update(status="failed", error="tc printed JSON that cannot be read: " + str(error),
@@ -1815,7 +1815,7 @@ def fault_scenario(helper, target, run, output):
         if problems:
             raise CheckError("; ".join(problems), "runtime_failure")
         result["status"] = "passed"
-    except (check.CheckError, KeyError, ValueError) as error:
+    except (role_check.CheckError, KeyError, ValueError) as error:
         result.update(status="failed", error=str(error), failure_kind=getattr(error, "kind", "checker_failure"))
     except KeyboardInterrupt:
         result.update(status="failed", error="cancelled", failure_kind="checker_failure", cancelled=True)
@@ -1922,7 +1922,7 @@ def rate_profile(args, image, report, output):
             stage = "targets"
             rate["targets"] = {}
             for reference in args.target:
-                target = check.inspect_image(reference, args.platform)
+                target = role_check.inspect_image(reference, args.platform)
                 print("Limiting the selected peers of a container of %s to %d kbit/s" % (reference, args.rate_kbit),
                       flush=True)
                 run = uuid.uuid4().hex[:12]
@@ -1966,7 +1966,7 @@ def faults_profile(args, image, report, output):
             stage = "targets"
             faults["targets"] = {}
             for reference in args.target:
-                target = check.inspect_image(reference, args.platform)
+                target = role_check.inspect_image(reference, args.platform)
                 print("Reordering, duplicating and corrupting the selected peers of a container of " + reference,
                       flush=True)
                 run = uuid.uuid4().hex[:12]
@@ -2019,11 +2019,11 @@ def functional(args, image, report, output):
         raise CheckError("netem does not work on this engine: " + report["kernel"]["error"],
                          report["kernel"]["failure_kind"])
     for reference in args.target:
-        if check.inspect_image(reference, args.platform)["platform"] != image["platform"]:
+        if role_check.inspect_image(reference, args.platform)["platform"] != image["platform"]:
             raise CheckError("The target and the helper must use one platform: " + reference)
     delay = args.delay or not (args.selector or args.rate or args.packet_faults)
     for reference in args.target if delay else ():
-        target = check.inspect_image(reference, args.platform)
+        target = role_check.inspect_image(reference, args.platform)
         print("Delaying a container of " + reference, flush=True)
         run = uuid.uuid4().hex[:12]
         report["targets"][reference] = delay_scenario(image, target, run, args.delay_ms, output / ("target-" + run))
@@ -2034,7 +2034,7 @@ def functional(args, image, report, output):
     for profile in args.selector:
         report.setdefault("selectors", {})[profile] = {}
         for reference in args.target:
-            target = check.inspect_image(reference, args.platform)
+            target = role_check.inspect_image(reference, args.platform)
             print("Checking the " + profile + " selector in a container of " + reference, flush=True)
             run = uuid.uuid4().hex[:12]
             report["selectors"][profile][reference] = selector_scenario(

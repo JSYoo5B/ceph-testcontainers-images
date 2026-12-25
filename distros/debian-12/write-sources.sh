@@ -22,5 +22,5 @@ Corresponding source for a package is its Debian source package:
 - Debian packages: https://deb.debian.org/debian/ and https://snapshot.debian.org/
   (apt-get source <source-package>=<source-version>)
 
-Built with https://github.com/JSYoo5B/ceph-testcontainers-images (image/debian).
+Built with https://github.com/JSYoo5B/ceph-testcontainers-images (distros/debian-12).
 NOTICE

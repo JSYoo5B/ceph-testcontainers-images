@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Check whether a local image meets the requirements of a role.
+
+  bin/check-role essential my-company/ceph:dev
+  bin/check-role all my-company/ceph:dev
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from check import role_check
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("role", choices=role_check.ROLES)
+    parser.add_argument("image")
+    parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"), help="default: that of the local image")
+    parser.add_argument("--mgr-module", action="append", default=[], metavar="NAME",
+                        help="for mgr-modules: also require this MGR module; repeat")
+    parser.add_argument("--output-dir", type=Path, help="empty directory for the report and logs (default: below artifacts/)")
+    args = parser.parse_args()
+    return role_check.main(["--image", args.role + "=" + args.image,
+                            *(["--platform", args.platform] if args.platform else []),
+                            *(word for name in args.mgr_module for word in ("--mgr-module", name)),
+                            *(["--output-dir", str(args.output_dir)] if args.output_dir else [])])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (role_check.CheckError, OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(2)

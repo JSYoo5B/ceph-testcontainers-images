@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Check an opt-in extension image against its contract (docs/EXTENSIONS.md).
 
 The quick check (default) runs the extension's probe in the image without any
@@ -61,13 +60,14 @@ import subprocess
 import sys
 import uuid
 
-import check
-import extension_capture as capture
-import extension_clock as clock
-import extension_netem as netem
-import extension_runtime as runtime
+from check import role_check
+from check import extension_capture as capture
+from check import extension_clock as clock
+from check import extension_netem as netem
+from check import extension_runtime as runtime
 
 HERE = Path(__file__).resolve().parent
+HELPERS = HERE.parent / "extensions"
 # Each extension's quick probe, the user that runs it and the capabilities it
 # gets in a container without a network: the netem helper runs as root with
 # none; the capture helper as the unprivileged user of its image with
@@ -102,19 +102,19 @@ QUICK_CHECKS = {
     "clock": ("file:manifest", "file:interposer", "interposer:single", "executables:none", "manifest",
               "manifest:default-build", "hash", "elf", "symbol:syscall", "glibc-bound"),
 }
-EXTENSIONS = {"netem": {"contract": "1", "probe": HERE / "extensions" / "netem" / "check-netem.sh", "user": "0:0",
+EXTENSIONS = {"netem": {"contract": "1", "probe": HELPERS / "netem" / "check-netem.sh", "user": "0:0",
                         "caps": (), "published": True, "gate": "functional"},
-              "capture": {"contract": "1", "probe": HERE / "extensions" / "capture" / "check-capture.sh",
+              "capture": {"contract": "1", "probe": HELPERS / "capture" / "check-capture.sh",
                           "user": None, "caps": ("NET_RAW",), "published": True, "gate": "functional"},
-              "blockio": {"contract": "1", "probe": HERE / "extensions" / "blockio" / "check-blockio.sh",
+              "blockio": {"contract": "1", "probe": HELPERS / "blockio" / "check-blockio.sh",
                           "user": "0:0", "caps": (), "published": True, "gate": "quick"},
-              "insmoder": {"contract": "1", "probe": HERE / "extensions" / "insmoder" / "check-insmoder.sh",
+              "insmoder": {"contract": "1", "probe": HELPERS / "insmoder" / "check-insmoder.sh",
                            "user": "0:0", "caps": (), "published": True, "gate": "quick"},
               "clock": {"contract": "1", "probe": clock.CLOCK_LOAD_SCRIPT,
                         "user": "0:0", "caps": (), "published": True, "gate": "quick"},
-              "clock-probe": {"contract": "1", "probe": HERE / "extensions" / "clock-probe" / "check-clock-probe.sh",
+              "clock-probe": {"contract": "1", "probe": HELPERS / "clock-probe" / "check-clock-probe.sh",
                               "user": "0:0", "caps": (), "published": False}}
-# The helpers that image/publish.py publishes, each gated by its own check on
+# The helpers that ci/publish.py publishes, each gated by its own check on
 # both architectures.
 PUBLISHED = tuple(name for name, spec in EXTENSIONS.items() if spec["published"])
 # The checks that exist only for the netem helper.
@@ -156,11 +156,9 @@ def arguments(argv=None):
     parser.add_argument("--packet-faults", action="store_true",
                         help="Also check the optional packet-fault profile: tc's netem reorder, duplicate and corrupt "
                              "with correlations, and with --functional the kernel and each fault in each target")
-    parser.add_argument("--delay-ms", type=check.positive_number, default=200, metavar="MS")
-    parser.add_argument("--capture-experiments", action="store_true",
-                        help="With --functional for capture: also run the end-state experiments, which never gate")
+    parser.add_argument("--delay-ms", type=role_check.positive_number, default=200, metavar="MS")
     parser.add_argument("--output-dir", type=Path, help="Fresh report directory (default: artifacts/extension-check-UUID)")
-    parser.add_argument("--probe-timeout", type=check.positive_number, default=120, metavar="SECONDS")
+    parser.add_argument("--probe-timeout", type=role_check.positive_number, default=120, metavar="SECONDS")
     args = parser.parse_args(argv)
     if args.extension == "clock" and args.functional:
         parser.error("--extension clock has only the quick check; its --target images get the interposer loaded")
@@ -244,10 +242,10 @@ def probe(extension, image, args, output):
 
 # The local sources whose code determines an extension check's result, in a
 # fixed order: this command line, its shared services, each extension's
-# checks and check.py, whose image inspection admits the helper and every
+# checks and role_check.py, whose image inspection admits the helper and every
 # target. The probes of EXTENSIONS follow them in the fingerprint.
 CHECKER_SOURCES = tuple(HERE / name for name in ("extension_check.py", "extension_runtime.py", "extension_netem.py",
-                                                 "extension_capture.py", "extension_clock.py", "check.py"))
+                                                 "extension_capture.py", "extension_clock.py", "role_check.py"))
 
 
 def checker_sha256():
@@ -277,7 +275,7 @@ def main(argv=None):
         report["packet_faults"] = {"status": "pending"}
     runtime.save(output, report)
     try:
-        image = check.inspect_image(args.image, args.platform)
+        image = role_check.inspect_image(args.image, args.platform)
         metadata = json.loads(runtime.docker("image", "inspect", image["image_id"])[1])[0]
         labels = (metadata.get("Config") or {}).get("Labels") or {}
         image["labels"] = {key: value for key, value in labels.items() if key.startswith("io.ceph-testcontainers.")}
@@ -307,7 +305,7 @@ def main(argv=None):
         if args.extension == "netem":
             netem.profiles(args, image, report, output)
         report["status"] = "passed"
-    except (check.CheckError, OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+    except (role_check.CheckError, OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
         report.update(status="failed", error=str(error) or type(error).__name__,
                       failure_kind=getattr(error, "kind", "checker_failure"))
         print(report["error"], file=sys.stderr)
@@ -322,6 +320,6 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (check.CheckError, OSError, subprocess.SubprocessError) as error:
+    except (role_check.CheckError, OSError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         sys.exit(2)

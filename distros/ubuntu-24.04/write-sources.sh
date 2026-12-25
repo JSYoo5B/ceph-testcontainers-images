@@ -22,5 +22,5 @@ Corresponding source for a package is its source package:
 - Ubuntu packages: https://archive.ubuntu.com/ubuntu/ (or ports.ubuntu.com for arm64) and https://snapshot.ubuntu.com/
   (apt-get source <source-package>=<source-version>)
 
-Built with https://github.com/JSYoo5B/ceph-testcontainers-images (image/ubuntu).
+Built with https://github.com/JSYoo5B/ceph-testcontainers-images (distros/ubuntu-24.04).
 NOTICE

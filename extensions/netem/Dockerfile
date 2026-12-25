@@ -1,7 +1,7 @@
 # Network fault helper for opt-in netem fixtures (docs/EXTENSIONS.md). It runs
 # no Ceph component: a module starts it in a target container's network
 # namespace and grants NET_ADMIN to the helper alone. The base is the pinned
-# Debian base of image/debian.
+# Debian base of distros/debian-12.
 ARG BASE_IMAGE=debian:bookworm-slim@sha256:3783cc01769c7b2b1b83a5c5ad96c815348e28ed7da68e2e3687004faa906251
 ARG BASE_NAME=debian:bookworm-slim
 

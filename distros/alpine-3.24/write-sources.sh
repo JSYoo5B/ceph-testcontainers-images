@@ -32,7 +32,7 @@ notices supplied by those packages are retained.
 Ceph's upstream license notice is /usr/share/licenses/ceph/COPYING.
 When present, modifications.json records the cephfs-mirror ELF GNU_STACK
 size adjustment, with original and modified hashes. Executable code and
-stack permission flags are unchanged; image/alpine/Dockerfile contains the
+stack permission flags are unchanged; distros/alpine-3.24/Dockerfile contains the
 complete adjustment procedure.
 
 Corresponding source, patches and build instructions are identified by each
@@ -44,5 +44,5 @@ package's aports commit and origin:
 - Alpine source archives: https://distfiles.alpinelinux.org/distfiles/
 - Ceph ${CEPH_RELEASE}: https://github.com/ceph/ceph/tree/v${CEPH_RELEASE}
 
-Built with https://github.com/JSYoo5B/ceph-testcontainers-images (image/alpine).
+Built with https://github.com/JSYoo5B/ceph-testcontainers-images (distros/alpine-3.24).
 NOTICE

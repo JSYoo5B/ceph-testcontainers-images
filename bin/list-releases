@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""Show every Ceph release and the bases prepared for it.
+
+  bin/list-releases
+"""
+import argparse
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catalog import releases
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.parse_args()
+    print(releases.listing())
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(2)

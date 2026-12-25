@@ -26,5 +26,5 @@ upstream commit recorded in /opt/ceph-testcontainers/libfaketime/build.json
 Its license (GPL-2.0) is kept at /usr/share/doc/libfaketime/copyright and the
 source is https://github.com/wolfcw/libfaketime at that commit.
 
-Built with https://github.com/JSYoo5B/ceph-testcontainers-images (image/extensions/clock-probe).
+Built with https://github.com/JSYoo5B/ceph-testcontainers-images (extensions/clock-probe).
 NOTICE

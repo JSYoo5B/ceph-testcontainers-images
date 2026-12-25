@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Build a source image: one base OS version with one Ceph release installed.
+
+  bin/build-source ubuntu-24.04 20.2.6
+
+The image stays local. bin/extract-roles makes the role images from it, and
+bin/list-releases shows the bases of each release. The official Ceph image
+already is a source image and needs no build.
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from catalog import releases
+from distros import source
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("base", help=", ".join(releases.prepared()))
+    parser.add_argument("release", help="a Ceph version that the base has")
+    parser.add_argument("--platform", choices=("linux/amd64", "linux/arm64"), default="linux/" + releases.native_architecture(),
+                        help="default: this machine's, %(default)s")
+    parser.add_argument("--output-name", metavar="NAME", help="default: ceph-source:<base>-<release>")
+    args = parser.parse_args()
+    print(source.build(args.base, args.release, args.platform, args.output_name))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(2)

@@ -43,7 +43,7 @@ source-packages.txt:
 - Other vendors: the source RPM published with the binary package
 The official image above also contains the complete binary packages.
 
-Extracted with https://github.com/JSYoo5B/ceph-testcontainers-images (image/roles).
+Extracted with https://github.com/JSYoo5B/ceph-testcontainers-images (roles).
 """
 MANIFEST_DIRECTORY = Path("usr/share/ceph-testcontainers")
 METADATA_PROBE_PATHS = (

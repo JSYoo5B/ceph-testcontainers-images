@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Check whether supplied Ceph images meet the image requirements.
 
 The quick check (default) inspects each image for the required components.
@@ -15,12 +14,11 @@ import subprocess
 import sys
 import uuid
 
+from check.functional import suite
+from check.probe import runtime_script
+from roles import contract
+
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE / "functional"))
-import suite  # noqa: E402
-sys.path.insert(0, str(HERE / "roles"))
-import contract
-from probe import runtime_script
 
 ROLES = contract.ROLES + tuple(contract.OPTIONAL_ROLES) + ("all",)
 # Functional topologies: the baseline roles, the aggregate image, and the
@@ -227,7 +225,7 @@ def functional_sha256():
     for path in sorted((HERE / "functional").rglob("*.py")):
         if "tests" not in path.parts:
             digest.update(path.relative_to(HERE).as_posix().encode() + b"\0" + path.read_bytes())
-    digest.update((HERE / "roles" / "contract.py").read_bytes())
+    digest.update(Path(contract.__file__).read_bytes())
     return digest.hexdigest()
 
 

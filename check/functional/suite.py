@@ -6,11 +6,9 @@ import tempfile
 import time
 import traceback
 import uuid
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "roles"))
-import contract
+from roles import contract
 
-from cluster import RGW_PORT, Cluster, ClusterError, Docker, DockerError, wait
+from check.functional.cluster import RGW_PORT, Cluster, ClusterError, Docker, DockerError, wait
 
 ROLES = contract.ROLES
 CLIENT_CAPABILITIES = ("rbd-encryption", "rados-object-class", "rados-striper")

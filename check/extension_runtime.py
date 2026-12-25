@@ -8,7 +8,7 @@ LABEL, and every removal is verified by an inventory afterwards.
 import json
 import subprocess
 
-import check
+from check import role_check
 
 # The label of every container and network that a check owns; cleanup finds
 # them by it.
@@ -31,7 +31,7 @@ while True:
 """
 
 
-class CheckError(check.CheckError):
+class CheckError(role_check.CheckError):
     """A failed check, with the kind of failure for the report."""
 
     def __init__(self, message, kind="checker_failure"):
@@ -55,7 +55,7 @@ def run_cleanup(errors, *command):
     """One cleanup command; its failure is recorded, not raised."""
     try:
         code, text = docker(*command, check_exit=False)
-    except check.CheckError as error:
+    except role_check.CheckError as error:
         errors.append(str(error))
         return None
     if code:

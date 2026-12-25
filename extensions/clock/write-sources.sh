@@ -23,5 +23,5 @@ A build stage compiled it on the pinned $BUILD_BASE base with Debian's
 build-essential; the compiler and C library versions are recorded in the
 manifest. None of the build stage's packages is part of this image.
 
-Built with https://github.com/JSYoo5B/ceph-testcontainers-images (image/extensions/clock).
+Built with https://github.com/JSYoo5B/ceph-testcontainers-images (extensions/clock).
 NOTICE

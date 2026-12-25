@@ -1,6 +1,6 @@
 """Load check of the clock helper's interposer (docs/EXTENSIONS.md).
 
-image/extension_check.py copies the interposer out of the helper into a
+check/extension_check.py copies the interposer out of the helper into a
 created container of a Ceph image, as a module places it into a daemon
 container, and runs this script there on python3's standard input, as root,
 with no network and no capability. The script only measures; the checker

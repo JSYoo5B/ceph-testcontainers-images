@@ -1,6 +1,6 @@
 # Installed Ceph source runtime for the dependency-based role assembler.
-# Release-specific inputs come from image/releases.py.
-# Final role images are produced by image/roles/build.py.
+# Release-specific inputs come from catalog/releases.py.
+# Final role images are produced by roles/extract.py.
 ARG BASE_IMAGE=ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
 ARG BASE_NAME=ubuntu:24.04
 

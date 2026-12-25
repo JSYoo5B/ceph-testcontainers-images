@@ -18,7 +18,7 @@ def required_path(root=Path('/')):
             return candidate
     raise ValueError('Missing required Ceph COPYING or copyright file. Checked '
                      + ', '.join(CANDIDATES)
-                     + '. Use --restore-ceph-license only for a verified exact build.')
+                     + '. No verified COPYING is recorded for this build.')
 
 
 def load_record(release, version, directory):
