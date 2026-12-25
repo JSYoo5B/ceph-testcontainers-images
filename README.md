@@ -73,6 +73,9 @@ The commands in `bin/` need Python 3.9 or later and Docker Engine 28.1 (API
 | --- | --- |
 | `bin/list-releases` | Show the Ceph releases and the bases of each |
 | `bin/build-source <base> <release>` | Build a source image: a base OS with Ceph installed |
+| `bin/build-source-from-packages <base> <directory>` | The same from your own Ceph packages |
+| `bin/build-source-from-files <source-image> <directory>` | Place your own built files over a source image |
+| `bin/build-source-from-build <source-image> <build-directory>` | The same from a compiled Ceph build directory |
 | `bin/extract-roles <source-image>` | Extract the role images from a source image or the official image |
 | `bin/check-role <role> <image>` | Check that an image has everything a role needs |
 | `bin/test-roles <scenario> <image>...` | Run one functional scenario on a real cluster |
@@ -96,6 +99,7 @@ bin/check-role essential ceph-testcontainers:ubuntu24.04-20.2.6-essential
 | [Requirements](docs/IMAGE_REQUIREMENTS.md) | What must each role contain, and which feature needs it? |
 | [Checker](docs/CHECKING.md) | How do I check my own image, and what does a pass mean? |
 | [Building by distribution](docs/DISTRIBUTIONS.md) | How are source images made and roles extracted? |
+| [Building from your own Ceph](docs/OWN_CEPH.md) | How do I make role images from Ceph that I built? |
 | [Building extensions](docs/EXTENSIONS.md) | What is each extension for, and what must its image provide? |
 | [Catalogue](docs/CATALOGUE.md) | What is published, and what is known to be broken? |
 | [Maintaining](docs/MAINTAINING.md) | How do CI and publication work? |
