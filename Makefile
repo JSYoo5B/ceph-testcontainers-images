@@ -1,4 +1,4 @@
-.PHONY: check base-check checker-test functional-test roles-test extension-test netem-image netem-selectors netem-check capture-image capture-check capture-functional-check clock-probe-image clock-probe-check clock-image clock-check blockio-image blockio-check insmoder-image insmoder-check image-check official-check role-images role-images-full debian-images ubuntu-images alpine-images
+.PHONY: check checker-test roles-test extension-test publication-test netem-image netem-check capture-image capture-check capture-functional-check clock-probe-image clock-probe-check clock-image clock-check blockio-image blockio-check insmoder-image insmoder-check image-check official-check role-images role-images-full debian-images ubuntu-images alpine-images
 CEPH_RELEASE ?= 20.2.4
 OFFICIAL_IMAGE ?= $(shell python3 image/releases.py official $(CEPH_RELEASE))
 # role-images extracts the catalogue's pinned native child of the official index.
@@ -13,17 +13,17 @@ ROLE_SOURCE = $(IMAGE_REPOSITORY):$(ROLE_TAG)-source
 ROLE_CHECK ?= quick
 ROLE_OUTPUT ?= artifacts/$(ROLE_TAG)-$(subst /,-,$(PLATFORM))
 
-check: base-check extension-test
-base-check: checker-test functional-test roles-test
+check: checker-test roles-test extension-test publication-test
 checker-test:
 	python3 -m unittest discover -s image/tests -v
-	python3 image/releases.py official $(CEPH_RELEASE) >/dev/null
-functional-test:
 	python3 -m unittest discover -s image/functional/tests -v
+	python3 image/releases.py official $(CEPH_RELEASE) >/dev/null
 roles-test:
 	python3 -m unittest discover -s image/roles/tests -v
 extension-test:
 	python3 -m unittest discover -s image/extensions/tests -v
+publication-test:
+	python3 -m unittest discover -s image/publication/tests -v
 image-check:
 	python3 image/check.py $(IMAGE_CHECK_ARGS)
 official-check:
@@ -44,8 +44,7 @@ role-images:
 		if [ "$(VARIANT)" = alpine ]; then backend=apk; else \
 			build_args="$$(python3 image/releases.py build-args $(CEPH_RELEASE) $(VARIANT))" || exit 1; \
 			eval "set -- $$build_args"; fi; \
-		$(call registry_cache,-source) \
-		docker buildx build --load --platform "$(PLATFORM)" --provenance=false --target all "$$@" $$cache_args \
+		docker buildx build --load --platform "$(PLATFORM)" --provenance=false --target all "$$@" \
 			-t "$(ROLE_SOURCE)" image/$(VARIANT) || exit 1; source="$(ROLE_SOURCE)"; \
 	fi; \
 	python3 image/roles/build.py --package-backend $$backend --source-runtime-env $$license_args $$runtime_args \
@@ -58,28 +57,13 @@ role-images-full:
 debian-images ubuntu-images alpine-images: %-images:
 	$(MAKE) role-images VARIANT=$*
 
-# The optional extension uses a separate build cache and publication contract.
-BUILD_CACHE_REF ?=
-BUILD_CACHE_WRITE ?= false
-define registry_cache
-cache_args=""; \
-if [ -n "$(BUILD_CACHE_REF)" ]; then \
-	cache_ref="$(BUILD_CACHE_REF)$(1)"; \
-	cache_args="--cache-from=type=registry,ref=$$cache_ref"; \
-	if [ "$(BUILD_CACHE_WRITE)" = true ]; then \
-		cache_args="$$cache_args --cache-to=type=registry,ref=$$cache_ref,mode=max,ignore-error=true"; \
-	fi; \
-fi;
-endef
-
 # Opt-in extension helpers, built and checked apart from the role images
 # (docs/EXTENSIONS.md). The check needs NET_ADMIN for its own helper containers.
 NETEM_IMAGE ?= $(IMAGE_REPOSITORY):extension-netem
 
 HELPERS := netem capture clock-probe clock blockio insmoder
 $(addsuffix -image,$(HELPERS)): %-image:
-	$(call registry_cache) \
-	docker buildx build --load --platform "$(PLATFORM)" --provenance=false $$cache_args \
+	docker buildx build --load --platform "$(PLATFORM)" --provenance=false \
 		-t "$(IMAGE_REPOSITORY):extension-$*" image/extensions/$*
 
 # The packet-capture helper has its own image, a quick and a functional check.
@@ -126,15 +110,9 @@ INSMODER_IMAGE ?= $(IMAGE_REPOSITORY):extension-insmoder
 insmoder-check:
 	python3 image/extension_check.py --extension insmoder --image "$(INSMODER_IMAGE)"
 
-# The selector profiles of the netem contract, one per line; CI checks them all.
-NETEM_SELECTORS = python3 -c 'import sys; sys.path.insert(0, "image"); import extension_netem; print("\n".join(extension_netem.SELECTORS))'
-
-netem-selectors:
-	@$(NETEM_SELECTORS)
-
-# Every selector profile and the optional bandwidth (--rate) and packet-fault
-# (--packet-faults) profiles.
+# Every functional test of the netem contract on one release, like
+# image/extension_test.py but in one run.
 # Example: make netem-check NETEM_IMAGE=my-registry/netem-helper:dev
 netem-check:
-	python3 image/extension_check.py --extension netem --image "$(NETEM_IMAGE)" \
-		--functional --target "$(OFFICIAL_IMAGE)" $(addprefix --selector ,$(shell $(NETEM_SELECTORS))) --rate --packet-faults
+	for test in delay selectors rate packet-faults; do \
+		python3 image/extension_test.py netem $$test --release $(CEPH_RELEASE) --image "$(NETEM_IMAGE)" || exit 1; done

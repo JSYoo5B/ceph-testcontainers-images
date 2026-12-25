@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 
-class RegistryCacheTests(unittest.TestCase):
-    def run_make(self, target, reference="", write="false", platform="linux/amd64", fail_role="", release="20.2.4", role_check=None):
+class MakeBuildTests(unittest.TestCase):
+    def run_make(self, target, platform="linux/amd64", fail_role="", release="20.2.4", role_check=None):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             python = directory / "python3"
@@ -38,14 +38,13 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
             result = subprocess.run([
                 "make", "--no-print-directory", "-s", target,
                 *([] if role_check is None else ["ROLE_CHECK=" + role_check]),
-                "CEPH_RELEASE=" + release, "PLATFORM=" + platform, "IMAGE_REPOSITORY=cache-test",
-                "BUILD_CACHE_REF=" + reference, "BUILD_CACHE_WRITE=" + write,
+                "CEPH_RELEASE=" + release, "PLATFORM=" + platform, "IMAGE_REPOSITORY=build-test",
             ], cwd=ROOT, env=env, text=True, capture_output=True)
             commands = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
             self.role_builds = [json.loads(line) for line in builds.read_text().splitlines()] if builds.exists() else []
             return result, commands
 
-    def test_full_ci_owns_the_single_quick_report(self):
+    def test_ci_owns_the_single_quick_report(self):
         for level in (None, "none"):
             result, _ = self.run_make("role-images", role_check=level)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -55,44 +54,16 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
             else:
                 self.assertNotIn("--check", command)
 
-    def cache_options(self, command):
-        return [arg for arg in command if arg.startswith(("--cache-from=", "--cache-to="))]
-
-    def test_no_registry_access_without_an_opt_in_reference(self):
+    def test_a_build_loads_one_local_image_and_uses_no_registry(self):
         for target in ("debian-images", "ubuntu-images", "netem-image"):
             with self.subTest(target=target):
                 result, commands = self.run_make(target)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(len(commands), 1)
                 for command in commands:
-                    self.assertEqual(self.cache_options(command), [])
+                    self.assertFalse([arg for arg in command if arg.startswith("--cache-")])
                     self.assertIn("--load", command)
                     self.assertNotIn("--push", command)
-
-    def test_source_cache_is_separate_and_readers_cannot_export(self):
-        for distribution in ("debian", "ubuntu"):
-            for architecture in ("amd64", "arm64"):
-                for write in ("false", "true"):
-                    with self.subTest(distribution=distribution, architecture=architecture, write=write):
-                        prefix = "registry.example/cache:buildcache-%s-20.2.4-%s" % (distribution, architecture)
-                        result, commands = self.run_make(distribution + "-images", prefix, write,
-                                                         "linux/" + architecture)
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(len(commands), 1)
-                        for command in commands:
-                            role = "source"
-                            reference = prefix + "-" + role
-                            expected = ["--cache-from=type=registry,ref=" + reference]
-                            if write == "true":
-                                expected += ["--cache-to=type=registry,ref=" + reference +
-                                             ",mode=max,ignore-error=true"]
-                            self.assertEqual(self.cache_options(command), expected)
-                            self.assertEqual(command[command.index("--target") + 1], "all")
-                            self.assertEqual(command[command.index("--platform") + 1], "linux/" + architecture)
-                            self.assertEqual(command[command.index("-t") + 1],
-                                             "cache-test:%s-20.2.4-%s" % (distribution, role))
-                            self.assertIn("--load", command)
-                            self.assertNotIn("--push", command)
 
     def test_catalogued_build_arguments_reach_docker_as_whole_words(self):
         for distribution in ("debian", "ubuntu"):
@@ -149,20 +120,8 @@ if '--target' in sys.argv and sys.argv[sys.argv.index('--target') + 1] == os.env
                 if release == "18.2.0":
                     self.assertEqual(build[build.index("--restore-ceph-license") + 1], release)
 
-    def test_extension_cache_uses_its_own_reference(self):
-        for write in ("false", "true"):
-            with self.subTest(write=write):
-                reference = "registry.example/cache:buildcache-netem-amd64"
-                result, commands = self.run_make("netem-image", reference, write)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(commands), 1)
-                expected = ["--cache-from=type=registry,ref=" + reference]
-                if write == "true":
-                    expected += ["--cache-to=type=registry,ref=" + reference + ",mode=max,ignore-error=true"]
-                self.assertEqual(self.cache_options(commands[0]), expected)
-
-    def test_optional_cache_export_never_suppresses_a_build_failure(self):
-        result, commands = self.run_make("debian-images", "registry.example/cache:test", "true", fail_role="all")
+    def test_a_failed_source_build_fails_the_target(self):
+        result, commands = self.run_make("debian-images", fail_role="all")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual([command[command.index("--target") + 1] for command in commands], ["all"])
 
