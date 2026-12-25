@@ -75,7 +75,7 @@ name the OS version that they are built on, so their columns do.
 | Variant | Releases | Roles |
 | --- | --- | --- |
 | `official` | every release | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all`, `mgr-modules` |
-| `debian` | every release | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
+| `debian` | every release that has `debian` images | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
 | `ubuntu` | every release | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
 
 ## Known defects and limits

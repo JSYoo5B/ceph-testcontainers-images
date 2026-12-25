@@ -73,8 +73,15 @@ def role_table(names):
             roles = releases.published_roles(name, variant)
             if roles:
                 published.setdefault(roles, []).append(name)
-        rows += [["`" + releases.tag_name(variant) + "`", "every release" if len(published) == 1 else ", ".join(having), code(roles)]
-                 for roles, having in published.items()]
+        tag = "`" + releases.tag_name(variant) + "`"
+        for roles, having in published.items():
+            if len(having) == len(names):
+                covered = "every release"
+            elif len(published) == 1:
+                covered = "every release that has " + tag + " images"
+            else:
+                covered = ", ".join(having)
+            rows.append([tag, covered, code(roles)])
     return table(["Variant", "Releases", "Roles"], rows)
 
 
@@ -96,8 +103,9 @@ def helper_table(names):
 def unpublished_table():
     """The bases that can be built for a release but have no published image of it."""
     rows = []
+    published = releases.published()
     for base, available in releases.BASES.items():
-        names = [name for name in available if not any(
+        names = [name for name in available if name not in published or not any(
             releases.published_roles(name, variant) and releases.packaged(name, variant) == base
             for variant in (base, *releases.FORMER_VARIANTS))]
         if names:
