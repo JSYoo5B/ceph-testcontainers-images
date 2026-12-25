@@ -496,6 +496,13 @@ def build_roles(args, plan, tags, context, output, report):
     report["layer_sharing"] = check_layers(plan, report["images"])
 
 
+def size_lines(report):
+    """The size of each role image next to that of its source image."""
+    source = report["source"]["local_size_bytes"]
+    sizes = [("source", source), *((role, image["local_size_bytes"]) for role, image in report["images"].items())]
+    return ["%-12s %8.1f MB %5.1f%%" % (name, size / 1e6, 100 * size / source) for name, size in sizes]
+
+
 def verify_roles(tags, output, report):
     report["checks"]["smoke"] = "running"
     save_json(output / "build-report.json", report)
@@ -532,6 +539,7 @@ def extract(source_image, platform=None, output_name=None, output_dir=None):
             build_roles(args, plan, tags, context, output, report)
         verify_roles(tags, output, report)
         report["status"] = "passed"
+        print("\n".join(size_lines(report)), flush=True)
         print("Report: " + str(output / "build-report.json"), flush=True)
         print("\n".join(tags.values()), flush=True)
     except BaseException as error:

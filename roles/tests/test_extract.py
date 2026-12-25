@@ -193,6 +193,11 @@ class ExtractionReportTests(unittest.TestCase):
             self.assertEqual((report["status"], report["checks"]), ("passed", {"runtime_env": "not_requested", "smoke": "passed"}))
             self.assertFalse([command for command in commands if "--push" in command])
 
+    def test_the_size_of_each_role_is_shown_next_to_its_source(self):
+        report = {"source": {"local_size_bytes": 2000000000}, "images": {"client": {"local_size_bytes": 500000000}}}
+        self.assertEqual([line.split() for line in extract.size_lines(report)],
+                         [["source", "2000.0", "MB", "100.0%"], ["client", "500.0", "MB", "25.0%"]])
+
     def test_a_used_output_directory_is_refused(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.object(extract.shutil, "which", return_value="docker"):
             (Path(directory) / "file").touch()
