@@ -5,7 +5,7 @@ smaller replacements for the official Ceph image.
 This repository defines their runtime requirements, builds the images and
 provides a checker for custom Ceph builds.
 
-- **Use a published image.** [Choose a tag](#selecting-images-by-tag) for your release and role.
+- **Use a published image.** [Choose a tag](#selecting-images-by-tag) for your release and role. `ghcr.io/jsyoo5b/ceph-testcontainers-images` is [deprecated and will be deleted](#deprecated-combined-package).
 - **Check a custom image.** Build or pull it locally first, then [run the checker](#checking-an-image).
 - **Build a smaller image.** [Extract roles from the official image](#role-images-from-the-official-image) or [start from distribution packages](#images-from-distribution-packages).
 - **Maintain a publication.** [Review contract changes](#changing-a-role-or-helper-contract) before the repository owner [publishes a release](docs/RELEASES.md#building-checking-and-publishing).
@@ -114,15 +114,15 @@ bin/check-extension netem ceph-testcontainers:extension-netem
 bin/test-extension netem delay ceph-testcontainers:extension-netem   # a delay inside a container of the official image
 ```
 
-Five helpers are published for `linux/amd64` and `linux/arm64`:
+Five helpers are published for `linux/amd64` and `linux/arm64`, here with their GHCR names. `docker.io/jsyoo5b` has the same repositories and tags:
 
 | Tag | Helper | Publication gate |
 | --- | --- | --- |
-| `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-netem-v1` | Kernel packet delay, loss, rate and packet faults with `tc` | Functional check |
-| `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-capture-v1` | Packet capture with `tcpdump` | Functional check |
-| `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-blockio-v1` | Device-mapper and loop-device user-space tools | Quick check |
-| `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-clock-v1` | The libfaketime `default` interposer and its build manifest, copied into Ceph daemon containers for wall-clock offsets | Quick check, with the interposer loaded in the official and essential images of [clock-compatible releases](docs/EXTENSIONS.md#clock-helper-contract-1) |
-| `ghcr.io/jsyoo5b/ceph-testcontainers-images:extension-insmoder-v1` | Insertion and residency observation of operator-supplied kernel modules; no module payload | Quick check |
+| `ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1` | Kernel packet delay, loss, rate and packet faults with `tc` | Functional check |
+| `ghcr.io/jsyoo5b/ceph-testcontainers-capture:v1` | Packet capture with `tcpdump` | Functional check |
+| `ghcr.io/jsyoo5b/ceph-testcontainers-blockio:v1` | Device-mapper and loop-device user-space tools | Quick check |
+| `ghcr.io/jsyoo5b/ceph-testcontainers-clock:v1` | The libfaketime `default` interposer and its build manifest, copied into Ceph daemon containers for wall-clock offsets | Quick check, with the interposer loaded in the official and essential images of [clock-compatible releases](docs/EXTENSIONS.md#clock-helper-contract-1) |
+| `ghcr.io/jsyoo5b/ceph-testcontainers-insmoder:v1` | Insertion and residency observation of operator-supplied kernel modules; no module payload | Quick check |
 
 Each helper has its own publication chain. Netem and clock depend on published essential tags as well as official images. Capture uses official targets. Blockio and insmoder need no target. Helpers are published only from the default branch, by the repository owner ([CI and publication access](docs/CI_ACCESS.md)). The insmoder helper loads modules that the operator builds and supplies, and only a restart of the engine's VM removes them on a kernel without module unloading; see [the insmoder helper](docs/EXTENSIONS.md#insmoder-helper-contract-1). The clock helper is a file source with no executable: a module copies its interposer out and preloads it into a daemon; see [the clock helper](docs/EXTENSIONS.md#clock-helper-contract-1).
 
@@ -130,8 +130,9 @@ Each helper has its own publication chain. Netem and clock depend on published e
 
 ### Selecting images by tag
 
-`bin/list-releases` marks the published releases. A tag names the variant, the
-release and the role: `official-20.2.4-essential` is the reduced `essential`
+`bin/list-releases` marks the published releases. Each role has its own
+repository, and a tag names the variant and the release:
+`ceph-testcontainers-essential:official-20.2.4` is the reduced `essential`
 role extracted from the official image.
 
 | Variant | Source |
@@ -147,25 +148,34 @@ published, and [Releases](docs/RELEASES.md) for unavailable cohorts and known
 defects.
 A release outside the published set can still have a tag in the registry.
 To check one tag, inspect its manifest with
-`docker buildx imagetools inspect ghcr.io/jsyoo5b/ceph-testcontainers-images:official-20.2.4-essential`.
+`docker buildx imagetools inspect ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-20.2.4`.
 
-Published tags use
-`ghcr.io/jsyoo5b/ceph-testcontainers-images:<variant>-<release>-<role>`
-for `linux/amd64` and `linux/arm64`, except the cohorts
-that are [unavailable](docs/RELEASES.md#unavailable-cohorts).
+Published images are
+`ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` and
+`docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`, with the
+same index digest on both registries. They list `linux/amd64` and
+`linux/arm64`, except the cohorts that are [unavailable](docs/RELEASES.md#unavailable-cohorts).
 Roles are `essential`, `client`, `cephfs`, `rbd-aux`, `rgw` and the aggregate
 `all`; the `official` variant also publishes `mgr-modules`, and
 `alpine3.23` has no `rbd-aux` and no `all`. Select only the
 roles required by the feature, as documented in
 [Dependency roles](docs/ROLES.md).
 
-Each promoted role index is also distributed, unchanged, to a repository of
-its own role on GHCR and Docker Hub:
-`ghcr.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>` and
-`docker.io/jsyoo5b/ceph-testcontainers-<role>:<variant>-<release>`. Each
-helper likewise appears as `ceph-testcontainers-<helper>:v<contract>` on both
-registries. The canonical repository remains the publication source; see
-[Distribution](docs/RELEASES.md#distribution).
+### Deprecated combined package
+
+`ghcr.io/jsyoo5b/ceph-testcontainers-images` is deprecated and will be deleted.
+It is frozen: it receives no new release, and its existing tags receive no
+update or correction. Use the replacement, which exists under `ghcr.io/jsyoo5b`
+and `docker.io/jsyoo5b`:
+
+| Tag of the combined package | Replacement |
+| --- | --- |
+| `<variant>-<release>-<role>` | `ceph-testcontainers-<role>:<variant>-<release>` |
+| `extension-<helper>-v<contract>` | `ceph-testcontainers-<helper>:v<contract>` |
+| Either of these with `-linux-<architecture>` | The same replacement with `--platform linux/<architecture>` |
+| `<variant>-<release>-control`, `<variant>-<release>-osd` | `ceph-testcontainers-essential:<variant>-<release>` |
+| `<variant>-<release>-mds` | `ceph-testcontainers-cephfs:<variant>-<release>` |
+| `ci-*` and `buildcache-*` | None. They were never meant for use. |
 
 ### Tag updates
 
@@ -193,8 +203,7 @@ What a republication under an existing tag may change:
 [The catalogue](catalog/releases.json) pins the official source images and
 their native children, and the Dockerfiles pin the distribution base images. They are not a way for
 consumers to select an image. Digests that one publishing run computes (the
-candidate it checks at promotion, the index it checks against the tested
-platforms and the platform images it pulls to check them again) are evidence of that run
+platform images it checked and the indexes it published) are evidence of that run
 and stay in its artifacts; no later run reads them.
 
 ## Publication workflows
@@ -225,16 +234,14 @@ the default branch:
   ([Published helpers](docs/EXTENSIONS.md#published-helpers)).
 
 A published version later found broken is rebuilt and replaced. Publication and
-registry health remain separate from downstream consumer validation. The
-[redistribute workflow](.github/workflows/redistribute.yml) distributes one
-base of a release again from an earlier passed promotion, without rebuilding
-([Redistribution](docs/RELEASES.md#redistribution)).
+registry health remain separate from downstream consumer validation. An upload
+that failed on one registry is repeated from the same images, without
+rebuilding ([Repeating a failed upload](docs/RELEASES.md#repeating-a-failed-upload)).
 
 The extension checks select the published role images by tag, and the weekly
 [published image health workflow](.github/workflows/published-health.yml)
-checks that every published role tag and every helper tag still resolves and
-lists its expected platforms, and that every distributed tag is public and
-names the same index as its canonical tag. A compatible republication under the same tag
+checks that every published role tag and every helper tag is public on GHCR and
+Docker Hub, lists its expected platforms and names the same index on both. A compatible republication under the same tag
 needs no change in this repository for either to cover it.
 
 ## Development
