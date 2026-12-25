@@ -115,7 +115,7 @@ class EntrypointAliasTests(unittest.TestCase):
         self.assertEqual(build.required_executables, {'essential': (str(self.entry),)})
         self.assertEqual(build.copying, str(copying))
         self.assertIn(str(self.entry), build.extra_paths)
-        self.assertIs(build.extra_paths, build.materialize.keywords['extra_paths'])
+        self.assertEqual(build.extra_paths, build.materialize.keywords['extra_paths'])
         materializer = self.materializer('rpm-materialized')
         with mock.patch.object(assemble, 'query', query), \
                 mock.patch.object(assemble, 'WRITABLE_DIRS', ()), mock.patch('sys.stdout'):

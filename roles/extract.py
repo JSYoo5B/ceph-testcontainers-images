@@ -44,6 +44,7 @@ echo "ceph $(ceph --version)"
 for path in %s; do
     if [ -f "$path" ]; then echo "license $path"; fi
 done
+if [ -f /usr/share/ceph-testcontainers/supplied.json ]; then echo "own yes"; fi
 """ % " ".join(ceph_license.CANDIDATES)
 
 
@@ -126,7 +127,7 @@ def describe_source(image, platform):
     # The official image is the only rpm source.
     base = "official" if backend == "rpm" else name + ".".join(number.split(".")[:2])
     return {"backend": backend, "base": base, "ceph_version": facts["ceph"], "release": version[1],
-            "has_license": "license" in facts}
+            "has_license": "license" in facts, "own": "own" in facts}
 
 
 def archive_path(value, prefix):
@@ -397,7 +398,9 @@ def prepare_plan(args, context, output, report):
     plan = json.loads((context / "plan.json").read_text())
     if plan["source_image"] != immutable or plan["oci_architecture"] != source["architecture"]:
         raise BuildError("Assembly source/architecture differs from the inspected source image")
-    name = args.output_name or "ceph-testcontainers:" + source["base"] + "-" + source["release"]
+    # Roles of a user's own Ceph never take the name of the released ones.
+    name = args.output_name or "ceph-testcontainers:" + source["base"] + "-" + re.sub(
+        r"[^\w.-]", "-", source["release"]) + ("-own" if source["own"] else "")
     repository, _, tag = name.rpartition(":")
     if not repository or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}", tag):
         raise BuildError("The output name must be REPOSITORY:TAG, not " + repr(name))
