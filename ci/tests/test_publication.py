@@ -189,9 +189,10 @@ class PublicationTests(unittest.TestCase):
         record = saved["destinations"][refused]
         self.assertEqual((record["upload"], record["readback"]), ("failed", "not_run"))
         self.assertIn("denied", record["error"])
-        # An upload that reads back is not yet public.
-        record = saved["destinations"][GHCR + "/ceph-testcontainers-all:official-" + RELEASE]
-        self.assertEqual((record["upload"], record["readback"], record["public"]), ("passed", "passed", "failed"))
+        # Nothing is uploaded where an anonymous client is refused.
+        private = GHCR + "/ceph-testcontainers-all:official-" + RELEASE
+        self.assertIn("HTTP 401", saved["destinations"][private]["error"])
+        self.assertNotIn(private, self.registries.tags)
 
     def test_a_retry_of_an_older_run_never_replaces_a_newer_publication(self):
         self.registries.failing.add("docker.io")
@@ -214,6 +215,44 @@ class PublicationTests(unittest.TestCase):
         error, saved = self.publish("netem")
         self.assertIsNone(error)
         self.assertEqual(saved["destinations"][GHCR + "/ceph-testcontainers-netem:v1"]["previous"], old)
+
+    def test_only_a_missing_tag_is_absent_and_an_unreadable_one_is_never_replaced(self):
+        tags = [namespace + "/ceph-testcontainers-netem:v1" for namespace in (GHCR, HUB)]
+        self.publish("netem", "123-1")
+        self.assertIsNone(self.publish("netem", "124-1")[0])
+        published, anonymous = dict(self.registries.tags), self.registries.anonymous
+        for answer in ((503, None, b""), (403, None, b""), (200, None, b""), (200, "sha256:bad", b"")):
+            for run_id in ("123-2", "125-1"):
+                with self.subTest(answer=answer, run_id=run_id):
+                    self.registries.uploads.clear()
+                    # Only the first read of each tag fails; its readback would pass.
+                    broken = set(tags)
+
+                    def read(reference, method="HEAD"):
+                        if reference in broken:
+                            broken.remove(reference)
+                            return answer
+                        return anonymous(reference, method)
+                    with mock.patch.object(self.registries, "anonymous", read):
+                        error, saved = self.publish("netem", run_id, run_id.split("-")[0] + "-1")
+                    self.assertIsNotNone(error)
+                    self.assertEqual({record["status"] for record in saved["destinations"].values()}, {"failed"})
+                    self.assertEqual((self.registries.uploads, self.registries.tags), ([], published))
+
+    def test_a_retry_writes_nothing_while_one_registry_can_hide_a_newer_run(self):
+        self.registries.failing.add("docker.io")
+        self.publish("netem", "123-1")
+        self.publish("netem", "124-1")
+        self.registries.failing.clear()
+        self.registries.uploads.clear()
+        self.registries.throttled.add("ghcr.io")
+        error, _ = self.publish("netem", "123-2", "123-1")
+        self.assertIn("Cannot rule out a newer publication", error)
+        self.assertEqual(self.registries.uploads, [])
+        # The newer run completes once both registries answer.
+        self.registries.throttled.clear()
+        self.assertIsNone(self.publish("netem", "124-2", "124-1")[0])
+        self.assertEqual(len(set(self.registries.tags.values())), 1)
 
     def test_a_subject_is_exactly_one_base_of_a_release_or_one_helper(self):
         self.assertEqual(publish.admit("ubuntu-24.04-" + RELEASE), ("ubuntu-24.04", RELEASE))

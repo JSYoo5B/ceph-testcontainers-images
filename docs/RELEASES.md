@@ -304,6 +304,11 @@ artifact) records:
   and every platform image from the destination repository. An upload that the
   readback confirms but that an anonymous client cannot read fails here.
 
+Before any upload, the job reads what every destination names now. Only HTTP
+404 is a missing tag. A destination that gives any other answer without an
+index digest, such as a server error or a refused anonymous read, fails and
+receives nothing.
+
 A failed destination does not stop the others. The job then fails and the
 result is `incomplete`.
 
@@ -317,7 +322,10 @@ staged images are available for 30 days; after that, start a new publication.
 Each index records the workflow run that published it in the
 `io.ceph-testcontainers.publication-run` annotation. When a later run has
 published any of the subject's tags, a re-run of an older one is refused before
-it writes anything. Publications of one subject run one at a time. A second
+it writes anything. A re-run is also refused when any of these tags cannot be
+read, because that tag may be the only one the later run reached; re-run the
+job again once both registries answer. A first attempt does not wait for an
+unreadable registry and publishes to the other one. Publications of one subject run one at a time. A second
 waiting one replaces the first, which is cancelled. Other releases, bases and
 helpers run at the same time.
 

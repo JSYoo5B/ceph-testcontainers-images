@@ -548,9 +548,13 @@ def published_by_newer_run(tag, run_id):
 
 
 def look_up(destination, digest, run_id, call):
-    """The record of a destination before its upload: the index it names now."""
+    """The record of a destination before its upload: the index it names now.
+    Only HTTP 404 is a missing tag; any other answer without a digest leaves
+    the destination unknown, and fails it."""
     record = {"digest": digest, "upload": "not_run", "readback": "not_run", "public": "not_run", "status": "pending"}
     status, previous, _ = call(registry.anonymous, destination)
+    require(status == 404 or status == 200 and DIGEST.fullmatch(previous or ""),
+            "Cannot tell what " + destination + " names now (HTTP %d, digest %s)" % (status, previous))
     record["previous"] = previous if status == 200 else None
     record["superseded"] = bool(record["previous"] not in (None, digest)
                                 and call(registry.registry_command, published_by_newer_run, destination, run_id))
@@ -620,7 +624,7 @@ def publish(args):
 
 
 def publish_indexes(args, tags, digests, result):
-    run_id, _ = run_identity(args.run_id)
+    run_id, run_attempt = run_identity(args.run_id)
     pacer = registry.Pacer()
     records = result["destinations"]
     sources = {}
@@ -636,6 +640,11 @@ def publish_indexes(args, tags, digests, result):
     # A repeated upload of an older run never replaces a newer publication.
     superseded = [destination for destination, record in records.items() if record.get("superseded")]
     require(not superseded, "A newer run has published " + ", ".join(superseded) + "; start a new publication instead")
+    # A tag that cannot be read may be the only one that a newer run reached.
+    # A first attempt still publishes to the other registry.
+    unknown = [destination for destination, record in records.items() if "superseded" not in record]
+    require(run_attempt == 1 or not unknown, "Cannot rule out a newer publication, re-run this job later: "
+            + "; ".join(destination + ": " + records[destination]["error"] for destination in unknown))
     for destination, record in records.items():
         if record["status"] != "pending":
             continue
