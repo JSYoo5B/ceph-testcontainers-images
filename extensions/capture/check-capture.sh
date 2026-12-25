@@ -81,7 +81,7 @@ sys.exit(not (magic & 1 and permitted >> 13 & 1))
 # The module compiles a filter before it starts a capture; tcpdump compiles
 # one for a link type without opening a device or any capability.
 compiles() {
-    tcpdump -y EN10MB -d "$1" >/dev/null 2>&1
+    tcpdump -y EN10MB -d "$1" >/dev/null
 }
 refuses_filter() {
     if output=$(tcpdump -y EN10MB -d "$1" 2>&1); then

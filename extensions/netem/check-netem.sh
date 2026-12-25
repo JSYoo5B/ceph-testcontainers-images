@@ -65,7 +65,7 @@ check version:ip version ip
 
 # The module reads state only as JSON.
 json() {
-    output=$("$@" 2>/dev/null) || return 1
+    output=$("$@") || return 1
     printf '%s' "$output" | python3 -c 'import json, sys; json.load(sys.stdin)'
 }
 check json:tc-qdisc json tc -j -s qdisc show
