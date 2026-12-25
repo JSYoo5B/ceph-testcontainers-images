@@ -119,7 +119,7 @@ the pull request:
 
 | Command | Runs |
 | --- | --- |
-| `/ci run unit [checker\|roles\|extension\|publication]` | The host unit tests, or those of one area |
+| `/ci run unit [catalog\|check\|ci\|distros\|roles]` | The host unit tests, or those of one area |
 | `/ci run <helper>` | The helper's build, its requirement check and every functional test |
 | `/ci run <helper> check` | Only the build and the requirement check |
 | `/ci run netem [delay\|selectors\|rate\|packet-faults]`, `/ci run capture traffic`, `/ci run clock load` | The build, the requirement check and that one functional test |
