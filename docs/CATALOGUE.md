@@ -17,30 +17,30 @@ name the OS version that they are built on, so their columns do.
 
 ### Reef
 
-| Release | `official` | `debian` | `ubuntu` |
-| --- | --- | --- | --- |
-| 18.2.0 | amd64, arm64 | none | ubuntu-22.04: amd64, arm64 |
-| 18.2.1 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 18.2.2 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 18.2.4 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 18.2.5 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 18.2.6 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 18.2.7 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 18.2.8 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| Release | `official` | `debian12` | `ubuntu22.04` | `alpine3.24` | `debian` | `ubuntu` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 18.2.0 | amd64, arm64 | none | none | none | none | ubuntu-22.04: amd64, arm64 |
+| 18.2.1 | amd64, arm64 | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 18.2.2 | amd64, arm64 | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 18.2.4 | amd64, arm64 | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 18.2.5 | amd64, arm64 | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 18.2.6 | amd64, arm64 | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 18.2.7 | amd64, arm64 | amd64 | amd64, arm64 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 18.2.8 | amd64, arm64 | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
 
 ### Squid
 
-| Release | `official` | `debian` | `ubuntu` |
-| --- | --- | --- | --- |
-| 19.2.0 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 19.2.1 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 19.2.2 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 19.2.3 | amd64, arm64 | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
-| 19.2.4 | amd64, arm64 | debian-12: amd64, arm64 | ubuntu-22.04: amd64, arm64 |
-| 19.2.5 | amd64, arm64 | debian-12: amd64, arm64 | ubuntu-22.04: amd64, arm64 |
-| 19.2.6 | amd64, arm64 | debian-12: amd64, arm64 | ubuntu-22.04: amd64 |
-| 19.2.7 | amd64, arm64 | debian-12: amd64, arm64 | ubuntu-22.04: amd64, arm64 |
-| 19.2.8 | amd64, arm64 | debian-12: amd64, arm64 | ubuntu-22.04: amd64, arm64 |
+| Release | `official` | `debian12` | `ubuntu22.04` | `alpine3.23` | `alpine3.24` | `debian` | `ubuntu` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 19.2.0 | amd64, arm64 | none | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 19.2.1 | amd64, arm64 | none | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 19.2.2 | amd64, arm64 | none | none | none | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 19.2.3 | amd64, arm64 | amd64 | amd64, arm64 | amd64, arm64 | none | debian-12: amd64 | ubuntu-22.04: amd64, arm64 |
+| 19.2.4 | amd64, arm64 | amd64, arm64 | amd64, arm64 | none | amd64, arm64 | debian-12: amd64, arm64 | ubuntu-22.04: amd64, arm64 |
+| 19.2.5 | amd64, arm64 | none | none | none | none | debian-12: amd64, arm64 | ubuntu-22.04: amd64, arm64 |
+| 19.2.6 | amd64, arm64 | none | none | none | none | debian-12: amd64, arm64 | ubuntu-22.04: amd64 |
+| 19.2.7 | amd64, arm64 | none | none | none | none | debian-12: amd64, arm64 | ubuntu-22.04: amd64, arm64 |
+| 19.2.8 | amd64, arm64 | none | none | none | none | debian-12: amd64, arm64 | ubuntu-22.04: amd64, arm64 |
 
 ### Tentacle
 
@@ -75,6 +75,10 @@ name the OS version that they are built on, so their columns do.
 | Variant | Releases | Roles |
 | --- | --- | --- |
 | `official` | every release | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all`, `mgr-modules` |
+| `debian12` | every release that has `debian12` images | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
+| `ubuntu22.04` | every release that has `ubuntu22.04` images | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
+| `alpine3.23` | every release that has `alpine3.23` images | `essential`, `client`, `cephfs`, `rgw` |
+| `alpine3.24` | every release that has `alpine3.24` images | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
 | `debian` | every release that has `debian` images | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
 | `ubuntu` | every release | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
 
@@ -102,7 +106,4 @@ helpers do not depend on the Ceph release.
 
 These can be built with `bin/build-source`, but no image of them is published.
 
-| Base | Releases | Roles |
-| --- | --- | --- |
-| alpine-3.23 | 19.2.3 | `essential`, `client`, `cephfs`, `rgw` |
-| alpine-3.24 | 18.2.7, 19.2.4 | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
+None.
