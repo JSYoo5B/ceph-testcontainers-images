@@ -104,6 +104,8 @@ helpers do not depend on the Ceph release.
 
 ## Not published
 
-These can be built with `bin/build-source`, but no image of them is published.
+Use `bin/extract-roles` on the official image or on a source built with `bin/build-source` for a distribution base.
 
-None.
+| Base | Releases | Roles |
+| --- | --- | --- |
+| official | 17.2.0, 17.2.1, 17.2.2, 17.2.3, 17.2.4, 17.2.5, 17.2.6, 17.2.7, 17.2.8 | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all`, `mgr-modules` |

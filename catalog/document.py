@@ -104,6 +104,9 @@ def unpublished_table():
     """The bases that can be built for a release but have no published image of it."""
     rows = []
     published = releases.published()
+    official = [name for name in releases.RELEASES if name not in published]
+    if official:
+        rows.append(["official", ", ".join(official), code(releases.roles("official"))])
     for base, available in releases.BASES.items():
         names = [name for name in available if name not in published or not any(
             releases.published_roles(name, variant) and releases.packaged(name, variant) == base
@@ -138,7 +141,7 @@ def render():
         for level, having in levels.items()]) + "\n"]
     parts += ["## Helpers\n", "The releases on which the functional tests of a helper passed. The `blockio` and `insmoder`",
               "helpers do not depend on the Ceph release.\n", helper_table(names) + "\n"]
-    parts += ["## Not published\n", "These can be built with `bin/build-source`, but no image of them is published.\n",
+    parts += ["## Not published\n", "Use `bin/extract-roles` on the official image or on a source built with `bin/build-source` for a distribution base.\n",
               unpublished_table() + "\n"]
     return "\n".join(parts)
 

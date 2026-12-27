@@ -125,8 +125,9 @@ class LicenseRestorationTests(unittest.TestCase):
     def test_vendored_records_bind_each_patch_to_its_immutable_asset(self):
         directory = Path(__file__).resolve().parents[1]
         records = json.loads((directory / 'ceph-licenses.json').read_text())['releases']
+        quincy = {f'17.2.{p}' for p in range(9)}
         reef = {f'18.2.{p}' for p in (0, 1, 2, 4, 5, 6, 7)}
-        self.assertEqual(set(records), {"17.2.8"} | reef | {f'19.2.{p}' for p in range(8)}
+        self.assertEqual(set(records), quincy | reef | {f'19.2.{p}' for p in range(8)}
                          | {f'20.2.{p}' for p in range(6)})
         for release, record in records.items():
             version = 'ceph version ' + release + ' (' + record['commit'] + ') release (stable)'

@@ -15,9 +15,10 @@ import tempfile
 ALWAYS_ON = dict.fromkeys(('19', '20', '21'), (
     'balancer', 'crash', 'devicehealth', 'orchestrator', 'pg_autoscaler', 'progress',
     'rbd_support', 'status', 'telemetry', 'volumes'))
-# MgrMonitor.cc defines the same CEPH_RELEASE_REEF list at each stable tag.
+# MgrMonitor.cc defines the same always-on list at these Quincy and Reef tags.
 # The early 18.2.3 build was retagged as 18.2.4.
 ALWAYS_ON.update(dict.fromkeys((
+    '17.2.0', '17.2.1', '17.2.2', '17.2.3', '17.2.4', '17.2.5', '17.2.6', '17.2.7', '17.2.8',
     '18.2.0', '18.2.1', '18.2.2', '18.2.4', '18.2.5', '18.2.6', '18.2.7', '18.2.8'), (
     'crash', 'status', 'progress', 'balancer', 'devicehealth', 'orchestrator',
     'rbd_support', 'volumes', 'pg_autoscaler', 'telemetry')))
@@ -264,7 +265,9 @@ class VersionProof:
                         module = self.module_name(path, node.level, node.module)
                         if (module, alias.name) in (('pkg_resources', 'parse_version'),
                                 ('packaging.version', 'parse'), ('packaging.version', 'Version')):
-                            symbols[name] = ('parser', None)
+                            symbols[name] = ('parser', 'version')
+                        elif (module, alias.name) == ('distutils.version', 'StrictVersion'):
+                            symbols[name] = ('parser', 'strict')
                         else:
                             symbols[name] = ('member', (module, alias.name))
             # Module-level rebinding invalidates exports. Lexical locals are
@@ -543,7 +546,7 @@ class VersionProof:
             if not isinstance(node, ast.Call):
                 continue
             target = self.resolve(path, node.func)
-            if target == ('parser', None):
+            if target and target[0] == 'parser':
                 continue
             expressions = [node.func] + list(node.args) + [kw.value for kw in node.keywords]
             if target and target[0] == 'function' and target[1] not in self.escaped:
@@ -606,11 +609,12 @@ class VersionProof:
                     if isinstance(stmt, ast.Assign) and stmt.lineno < node.lineno and len(stmt.targets) == 1 \
                             and isinstance(stmt.targets[0], ast.Name) and stmt.targets[0].id == node.id:
                         return self.value(path, scope, stmt.value, seen)
-        if isinstance(node, ast.Call) and self.resolve(path, node.func) == ('parser', None) \
-                and len(node.args) == 1 and not node.keywords:
-            argument = self.value(path, scope, node.args[0], seen)
-            if argument and argument[0] == 'text':
-                return ('version', argument[1])
+        if isinstance(node, ast.Call) and len(node.args) == 1 and not node.keywords:
+            parser = self.resolve(path, node.func)
+            if parser and parser[0] == 'parser':
+                argument = self.value(path, scope, node.args[0], seen)
+                if argument and argument[0] == 'text':
+                    return (parser[1], argument[1])
         if isinstance(node, ast.Attribute) and node.attr == '__version__':
             owner = self.resolve(path, node.value)
             if owner and owner[0] == 'module':
@@ -624,9 +628,20 @@ class VersionProof:
             return None
         scope = self.scope(node)
         values = [self.value(path, scope, expression) for expression in [test.left] + test.comparators]
-        if any(value is None or value[0] != 'version' for value in values):
+        if any(value is None for value in values):
             return None
+        # Quincy's dashboard passes CherryPy's version string directly.
+        # StrictVersion converts the other operand from text, even in a
+        # reflected comparison. Two strings alone compare lexicographically.
+        for left, right in zip(values, values[1:]):
+            kinds = {left[0], right[0]}
+            if kinds == {'version'}:
+                continue
+            if ('strict' not in kinds or not kinds <= {'strict', 'text'}
+                    or any(len(value[1]) not in (2, 3) for value in (left, right))):
+                return None
         versions = [value[1] for value in values]
+
         def compare(left, op, right):
             width = max(len(left), len(right))
             return COMPARE[type(op)](left + (0,) * (width-len(left)), right + (0,) * (width-len(right)))

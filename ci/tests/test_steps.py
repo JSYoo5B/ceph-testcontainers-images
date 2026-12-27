@@ -108,6 +108,8 @@ class RequestTests(unittest.TestCase):
 
     def test_role_and_unit_requests(self):
         for command, expected in (
+                ("/ci run roles official on quincy", [(f"17.2.{p}", "official", a)
+                                                     for p in range(9) for a in ("amd64", "arm64")]),
                 ("/ci run roles official on 20.2.6", [("20.2.6", "official", a) for a in ("amd64", "arm64")]),
                 ("/ci run roles debian-12 on 18.2.8", [("18.2.8", "debian-12", "amd64")]),
                 ("/ci run scenario rbd-snapshot-mirror on 18.2.8 arm64", [("18.2.8", "official", "arm64", "rbd-snapshot-mirror")]),

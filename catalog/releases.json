@@ -36,6 +36,96 @@
     }
   ],
   "releases": {
+    "17.2.0": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.0@sha256:12a0a4f43413fd97a14a3d47a3451b2d2df50020835bb93db666209f3f77617a",
+        "children": {
+          "amd64": "sha256:cb4d698cb769b6aba05bf6ef04f41a7fe694160140347576e13bd9348514b667",
+          "arm64": "sha256:7faac67b4764149045f9efb540258e9d846c27d70d735134cbd92f4930a340d6"
+        }
+      }
+    },
+    "17.2.1": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.1@sha256:d3f3e1b59a304a280a3a81641ca730982da141dad41e942631e4c5d88711a66b",
+        "children": {
+          "amd64": "sha256:b4e95ad6b1a4fb02b3d5c3fc8cbdb91431d03fdf5c6d904f8a5cf1efb4053f27",
+          "arm64": "sha256:60d5a49da1ab6b8ab5c1fdfd5194a7bc30d0e5e6f89d8afa9ff6cf4ce8af0bf5"
+        }
+      }
+    },
+    "17.2.2": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.2@sha256:1ed3a9d5b1ba45232047ed4b8ce7e265f2413f98eb27ab72c8acab428921d7cd",
+        "children": {
+          "amd64": "sha256:4bcab7b0bd9c44f275ff0e1a2eff2649bcc5d6471665513e2d225b16dcde0773",
+          "arm64": "sha256:137866c4237e16cfb694d6f38f25fc529cac2362f490ebc715adbd70498b2e33"
+        }
+      }
+    },
+    "17.2.3": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.3@sha256:43f6e905f3e34abe4adbc9042b9d6f6b625dee8fa8d93c2bae53fa9b61c3df1a",
+        "children": {
+          "amd64": "sha256:e4abc23698c84996b04a5bf7706ed7e8cc88b9b716dc98cd83681b178aa7631f",
+          "arm64": "sha256:156e706e529a3adaee2a3091619b686162bfecb6e337540a11ff29435170f57e"
+        }
+      }
+    },
+    "17.2.4": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.4@sha256:ffc55676b680c2428f7feb2daa331050d8606e2cb43a86139dbb9a2e3b02488e",
+        "children": {
+          "amd64": "sha256:c72ed190de21109abb993021092b50e5cc689b45a1b748d08fd16c3a5806c140",
+          "arm64": "sha256:e6c975eea5cbfd25aa823e28189c4d6aa97e880faeca59e1f90905b9166f0904"
+        }
+      }
+    },
+    "17.2.5": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.5@sha256:34c763383e3323c6bb35f3f2229af9f466518d9db926111277f5e27ed543c427",
+        "children": {
+          "amd64": "sha256:b1e7a9f51e0f907ca2747c9557d191a3bffcf20e5244571ae5daa797180e9162",
+          "arm64": "sha256:335d681e3942ec92e9d7100d87d8f04f564c7c083c7af9aed3b63a8e7bc3f593"
+        }
+      }
+    },
+    "17.2.6": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.6@sha256:e40c19cd70e047d14d70f5ec3cf501da081395a670cd59ca881ff56119660c8f",
+        "children": {
+          "amd64": "sha256:31e5a98cb67d14b59473026d74a0c41462a5f5d5683d1988ac365e2d657edbc3",
+          "arm64": "sha256:8f9a24d153eddd9e20875a964ea8d3e46b61d759e2d4a276bf403fce20ff8e9e"
+        }
+      }
+    },
+    "17.2.7": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.7@sha256:d26c11e20773704382946e34f0d3d2c0b8bb0b7b37d9017faa9dc11a0196c7d9",
+        "children": {
+          "amd64": "sha256:ebd1a83b613676af039ad02e1ada7ebc1ad4e4dd0d84e0ce4fd910a07b8d765b",
+          "arm64": "sha256:a70ccb2d8a0e814aa1c009e7541289b99bf039521727b6f44611499e9ca3fada"
+        }
+      }
+    },
+    "17.2.8": {
+      "codename": "quincy",
+      "official": {
+        "source": "quay.io/ceph/ceph:v17.2.8@sha256:a0f373aaaf5a5ca5c4379c09da24c771b8266a09dc9e2181f90eacf423d7326f",
+        "children": {
+          "amd64": "sha256:fd29cc80fe32cad4bec6ba48806440623f72b83e8559962f348c3eb3ba73856b",
+          "arm64": "sha256:7a7a94e7b02b1ba169be604207ea9e87b8bc1c06f09b73366717af56ad16182c"
+        }
+      }
+    },
     "18.2.0": {
       "codename": "reef",
       "official": {

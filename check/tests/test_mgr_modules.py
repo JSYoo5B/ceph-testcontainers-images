@@ -132,12 +132,13 @@ class MGRModuleProbeTests(unittest.TestCase):
             for release in ("19.2.5", "21.2.0"):
                 self.assertEqual(self.run_probe(root, release)[0].returncode, 0)
 
-    def test_reef_baseline_matches_each_stable_patch(self):
+    def test_quincy_and_reef_baseline_matches_each_stable_patch(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             module_tree(root)
-            for patch in (0, 1, 2, 4, 5, 6, 7, 8):
-                release = f"18.2.{patch}"
+            quincy = [f"17.2.{p}" for p in range(9)]
+            reef = [f"18.2.{p}" for p in (0, 1, 2, 4, 5, 6, 7, 8)]
+            for release in quincy + reef:
                 with self.subTest(release=release):
                     self.assertCountEqual(mgr_modules.ALWAYS_ON[release], ALWAYS_ON)
                     result, checks, _ = self.run_probe(root, release)
@@ -152,6 +153,28 @@ class MGRModuleProbeTests(unittest.TestCase):
             version_package(root)
             package(root, "tc_version", body)
             return self.run_probe(root, requested=["tc_version"])
+
+    def test_quincy_dashboard_strict_version_guards(self):
+        # Analyze the source without requiring distutils on the test host.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "backports.py"
+            for version, expected in (("18.4.0", False), ("3.6", True), ("3.7.0", False),
+                                      ("3.5.0", True), ("3.6.1.2", None), ("3.6rc1", None)):
+                with self.subTest(version=version), mock.patch.object(mgr_modules, "root", root, create=True):
+                    write(path, f"""
+                        from distutils.version import StrictVersion
+                        def patch(v):
+                            if StrictVersion("3.5.0") <= v < StrictVersion("3.7.0"):
+                                import missing_legacy_server
+                            if v < "9.0.0":
+                                import plain_text_dependency
+                        patch("{version}")
+                        """)
+                    proof = mgr_modules.VersionProof()
+                    guard, plain = proof.trees[path].body[1].body
+                    self.assertIs(proof.gate(path, guard), expected)
+                    self.assertIsNone(proof.gate(path, plain))
 
     def test_package_version_compatibility_imports_follow_proven_inputs(self):
         result, checks, _ = self.version_probe("""
@@ -737,7 +760,7 @@ class MGRModuleProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             module_tree(root)
-            for release in ("18.2.3", "18.2.9", "22.2.0"):
+            for release in ("17.2.9", "18.2.3", "18.2.9", "22.2.0"):
                 result, checks, kinds = self.run_probe(root, release)
                 self.assertEqual((result.returncode, checks["mgr-baseline-list"]), (1, "failed"))
                 self.assertIn(release, result.stdout)

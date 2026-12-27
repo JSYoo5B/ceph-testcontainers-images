@@ -26,6 +26,9 @@ class CatalogueDocumentTests(unittest.TestCase):
             page = document.render()
         self.assertFalse([line for line in page.splitlines() if line.startswith("| 19.2.0 |")])
         unpublished = page.split("## Not published")[1]
+        official = next(line for line in unpublished.splitlines() if line.startswith("| official |"))
+        self.assertIn("19.2.0", official)
+        self.assertIn("`mgr-modules`", official)
         for base in ("debian-12", "ubuntu-22.04"):
             with self.subTest(base=base):
                 self.assertIn("| " + base + " | 19.2.0 |", unpublished)
