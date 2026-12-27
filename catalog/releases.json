@@ -44,6 +44,9 @@
           "amd64": "sha256:cb4d698cb769b6aba05bf6ef04f41a7fe694160140347576e13bd9348514b667",
           "arm64": "sha256:7faac67b4764149045f9efb540258e9d846c27d70d735134cbd92f4930a340d6"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "17.2.1": {
@@ -54,6 +57,9 @@
           "amd64": "sha256:b4e95ad6b1a4fb02b3d5c3fc8cbdb91431d03fdf5c6d904f8a5cf1efb4053f27",
           "arm64": "sha256:60d5a49da1ab6b8ab5c1fdfd5194a7bc30d0e5e6f89d8afa9ff6cf4ce8af0bf5"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "17.2.2": {
@@ -64,6 +70,9 @@
           "amd64": "sha256:4bcab7b0bd9c44f275ff0e1a2eff2649bcc5d6471665513e2d225b16dcde0773",
           "arm64": "sha256:137866c4237e16cfb694d6f38f25fc529cac2362f490ebc715adbd70498b2e33"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "17.2.3": {
@@ -74,6 +83,9 @@
           "amd64": "sha256:e4abc23698c84996b04a5bf7706ed7e8cc88b9b716dc98cd83681b178aa7631f",
           "arm64": "sha256:156e706e529a3adaee2a3091619b686162bfecb6e337540a11ff29435170f57e"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "17.2.4": {
@@ -84,6 +96,9 @@
           "amd64": "sha256:c72ed190de21109abb993021092b50e5cc689b45a1b748d08fd16c3a5806c140",
           "arm64": "sha256:e6c975eea5cbfd25aa823e28189c4d6aa97e880faeca59e1f90905b9166f0904"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "17.2.5": {
@@ -94,6 +109,9 @@
           "amd64": "sha256:b1e7a9f51e0f907ca2747c9557d191a3bffcf20e5244571ae5daa797180e9162",
           "arm64": "sha256:335d681e3942ec92e9d7100d87d8f04f564c7c083c7af9aed3b63a8e7bc3f593"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "17.2.6": {
@@ -104,6 +122,9 @@
           "amd64": "sha256:31e5a98cb67d14b59473026d74a0c41462a5f5d5683d1988ac365e2d657edbc3",
           "arm64": "sha256:8f9a24d153eddd9e20875a964ea8d3e46b61d759e2d4a276bf403fce20ff8e9e"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "17.2.7": {
@@ -114,6 +135,9 @@
           "amd64": "sha256:ebd1a83b613676af039ad02e1ada7ebc1ad4e4dd0d84e0ce4fd910a07b8d765b",
           "arm64": "sha256:a70ccb2d8a0e814aa1c009e7541289b99bf039521727b6f44611499e9ca3fada"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "17.2.8": {
@@ -124,6 +148,9 @@
           "amd64": "sha256:fd29cc80fe32cad4bec6ba48806440623f72b83e8559962f348c3eb3ba73856b",
           "arm64": "sha256:7a7a94e7b02b1ba169be604207ea9e87b8bc1c06f09b73366717af56ad16182c"
         }
+      },
+      "published": {
+        "official": ["essential", "client", "cephfs", "rbd-aux", "rgw", "all", "mgr-modules"]
       }
     },
     "18.2.0": {

@@ -1,7 +1,7 @@
 <!-- Generated from catalog/releases.json and catalog/bases.json by "python3 -m catalog.document". Do not edit. -->
 # Catalogue
 
-Role images of 27 Ceph releases are published, from 18.2.0 to 21.2.2. The tables
+Role images of 36 Ceph releases are published, from 17.2.0 to 21.2.2. The tables
 below show the variants and architectures of each release; the sections after
 them list the roles, the helpers and the known defects. 20.2.4 is the default
 release of the commands in this repository.
@@ -14,6 +14,20 @@ for example `ghcr.io/jsyoo5b/ceph-testcontainers-essential:official-20.2.4`.
 
 `official` is extracted from the official image. The `debian` and `ubuntu` tags do not
 name the OS version that they are built on, so their columns do.
+
+### Quincy
+
+| Release | `official` |
+| --- | --- |
+| 17.2.0 | amd64, arm64 |
+| 17.2.1 | amd64, arm64 |
+| 17.2.2 | amd64, arm64 |
+| 17.2.3 | amd64, arm64 |
+| 17.2.4 | amd64, arm64 |
+| 17.2.5 | amd64, arm64 |
+| 17.2.6 | amd64, arm64 |
+| 17.2.7 | amd64, arm64 |
+| 17.2.8 | amd64, arm64 |
 
 ### Reef
 
@@ -80,7 +94,7 @@ name the OS version that they are built on, so their columns do.
 | `alpine3.23` | every release that has `alpine3.23` images | `essential`, `client`, `cephfs`, `rgw` |
 | `alpine3.24` | every release that has `alpine3.24` images | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
 | `debian` | every release that has `debian` images | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
-| `ubuntu` | every release | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
+| `ubuntu` | every release that has `ubuntu` images | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all` |
 
 ## Known defects and limits
 
@@ -98,14 +112,12 @@ helpers do not depend on the Ceph release.
 
 | Helper | Tested | Not tested | Cannot work |
 | --- | --- | --- | --- |
-| netem | 18.2.0, 18.2.1, 18.2.2, 18.2.4, 18.2.5, 18.2.6, 18.2.7, 18.2.8, 19.2.5, 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.0, 21.2.1, 21.2.2 | 19.2.0, 19.2.1, 19.2.2, 19.2.3, 19.2.4, 19.2.6, 20.2.0, 20.2.1, 20.2.2, 20.2.3 | none |
-| capture | 18.2.0, 18.2.1, 18.2.2, 18.2.4, 18.2.5, 18.2.6, 18.2.7, 18.2.8, 19.2.5, 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.0, 21.2.1, 21.2.2 | 19.2.0, 19.2.1, 19.2.2, 19.2.3, 19.2.4, 19.2.6, 20.2.0, 20.2.1, 20.2.2, 20.2.3 | none |
-| clock | 18.2.4, 18.2.5, 18.2.6, 18.2.7, 18.2.8, 19.2.5, 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.0, 21.2.1, 21.2.2 | 19.2.0, 19.2.1, 19.2.2, 19.2.3, 19.2.4, 19.2.6, 20.2.0, 20.2.1, 20.2.2, 20.2.3 | 18.2.0, 18.2.1, 18.2.2: The official and essential images lack GLIBC_2.34, which the interposer requires. |
+| netem | 18.2.0, 18.2.1, 18.2.2, 18.2.4, 18.2.5, 18.2.6, 18.2.7, 18.2.8, 19.2.5, 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.0, 21.2.1, 21.2.2 | 17.2.0, 17.2.1, 17.2.2, 17.2.3, 17.2.4, 17.2.5, 17.2.6, 17.2.7, 17.2.8, 19.2.0, 19.2.1, 19.2.2, 19.2.3, 19.2.4, 19.2.6, 20.2.0, 20.2.1, 20.2.2, 20.2.3 | none |
+| capture | 18.2.0, 18.2.1, 18.2.2, 18.2.4, 18.2.5, 18.2.6, 18.2.7, 18.2.8, 19.2.5, 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.0, 21.2.1, 21.2.2 | 17.2.0, 17.2.1, 17.2.2, 17.2.3, 17.2.4, 17.2.5, 17.2.6, 17.2.7, 17.2.8, 19.2.0, 19.2.1, 19.2.2, 19.2.3, 19.2.4, 19.2.6, 20.2.0, 20.2.1, 20.2.2, 20.2.3 | none |
+| clock | 18.2.4, 18.2.5, 18.2.6, 18.2.7, 18.2.8, 19.2.5, 19.2.7, 19.2.8, 20.2.4, 20.2.5, 20.2.6, 21.2.0, 21.2.1, 21.2.2 | 17.2.0, 17.2.1, 17.2.2, 17.2.3, 17.2.4, 17.2.5, 17.2.6, 17.2.7, 17.2.8, 19.2.0, 19.2.1, 19.2.2, 19.2.3, 19.2.4, 19.2.6, 20.2.0, 20.2.1, 20.2.2, 20.2.3 | 18.2.0, 18.2.1, 18.2.2: The official and essential images lack GLIBC_2.34, which the interposer requires. |
 
 ## Not published
 
 Use `bin/extract-roles` on the official image or on a source built with `bin/build-source` for a distribution base.
 
-| Base | Releases | Roles |
-| --- | --- | --- |
-| official | 17.2.0, 17.2.1, 17.2.2, 17.2.3, 17.2.4, 17.2.5, 17.2.6, 17.2.7, 17.2.8 | `essential`, `client`, `cephfs`, `rbd-aux`, `rgw`, `all`, `mgr-modules` |
+None.
