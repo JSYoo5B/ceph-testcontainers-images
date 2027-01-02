@@ -195,7 +195,17 @@ A new role or helper needs two public repositories before its first publication:
 
 - GHCR: the package `ceph-testcontainers-<name>` is public, and its Manage Actions
   access gives this repository the Write role. Its description and its link to this
-  repository come from the annotations of the published index.
+  repository come from the annotations of the published index. The package has to
+  exist first, and only a push creates it. The publication does not make that push:
+  GHCR answers an anonymous read of a missing package with 403, as for a private one.
+  Copy any published helper to another tag with a token that has `write:packages`,
+  then set the visibility and the access:
+
+  ```sh
+  docker buildx imagetools create --tag ghcr.io/jsyoo5b/ceph-testcontainers-<name>:bootstrap \
+    ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1
+  ```
+
 - Docker Hub: the repository `jsyoo5b/ceph-testcontainers-<name>` is public. Its
   short description is the text of `DESCRIPTIONS` in
   [ci/publish.py](../ci/publish.py), and its overview links to this repository.
