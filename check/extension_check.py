@@ -15,6 +15,9 @@ target on a private bridge.
 blockio and insmoder: the probe runs as root without capabilities or network.
 It opens no device, queries no kernel feature and inserts no module.
 
+fs: the probe runs as root without capabilities or network. It formats sparse
+files of its own container in every mode of fs-format.
+
 clock: a file source that never runs. Its filesystem is read through the engine
 without starting a container. The load test loads the interposer into python3 in
 a container of each target.
@@ -37,13 +40,13 @@ HELPERS = HERE.parent / "extensions"
 # Each extension's quick probe, the user that runs it and the capabilities it
 # gets in a container without a network: the netem helper runs as root with
 # none; the capture helper as the unprivileged user of its image with
-# NET_RAW, which its tcpdump needs to start at all; the blockio and insmoder helpers
-# run as root with none. The clock helper runs nothing: its probe is the load script that runs
+# NET_RAW, which its tcpdump needs to start at all; the blockio, insmoder and fs
+# helpers run as root with none. The clock helper runs nothing: its probe is the load script that runs
 # in each target.
 # A helper names the check level that gates its publication: the
 # functional check for netem and capture, the quick check for blockio and
 # insmoder, whose contracts are the presence of the executables and options
-# their consumers run, and for clock, whose contract is the files its consumer
+# their consumers run, for fs, whose probe exercises its modes, and for clock, whose contract is the files its consumer
 # copies. The functional tests of a helper are listed in its tests.
 # Each extension also names every check its quick probe must report: a probe
 # that reports COMPLETE without one of them is incomplete, and publication
@@ -61,6 +64,14 @@ QUICK_CHECKS = {
     "insmoder": ("path:sh", "path:python3", "path:insmod", "path:modinfo", "path:insmoder", "version:kmod",
                  "cli:modinfo", "cli:insmoder", "contract:refuses-missing-input", "user:root", "python-runtime",
                  "payload:none", "builder:none"),
+    "fs": ("path:sh", "path:sleep", "path:dd", "path:blkid", "path:mkfs.ext4", "path:dumpe2fs", "path:e2fsck",
+           "path:resize2fs", "path:mkfs.xfs", "path:xfs_info", "path:xfs_repair", "path:xfs_growfs",
+           "path:mkfs.btrfs", "path:btrfs", "path:fs-format", "version:e2fsprogs", "version:xfsprogs",
+           "version:btrfs-progs", "version:dd", "mode:normal-ext4", "mode:normal-xfs", "mode:normal-btrfs",
+           "mode:fail-before-ext4", "mode:fail-before-xfs", "mode:fail-before-btrfs", "mode:fail-after-ext4",
+           "mode:fail-after-xfs", "mode:fail-after-btrfs", "mode:stall-ext4", "mode:stall-xfs", "mode:stall-btrfs",
+           "mode:default", "mode:refuses-unknown", "mode:fail-after-keeps-a-real-failure",
+           "xfs:refuses-a-used-target", "tools:grow-ext4", "tools:inspect-xfs", "tools:inspect-btrfs"),
     "clock": ("file:manifest", "file:interposer", "interposer:single", "executables:none", "manifest",
               "manifest:default-build", "hash", "elf", "symbol:syscall", "glibc-bound"),
 }
@@ -73,6 +84,8 @@ EXTENSIONS = {"netem": {"contract": "1", "probe": HELPERS / "netem" / "check-net
                           "user": "0:0", "caps": (), "gate": "quick", "tests": ()},
               "insmoder": {"contract": "1", "probe": HELPERS / "insmoder" / "check-insmoder.sh",
                            "user": "0:0", "caps": (), "gate": "quick", "tests": ()},
+              "fs": {"contract": "1", "probe": HELPERS / "fs" / "check-fs.sh",
+                     "user": "0:0", "caps": (), "gate": "quick", "tests": ()},
               "clock": {"contract": "1", "probe": clock.CLOCK_LOAD_SCRIPT,
                         "user": "0:0", "caps": (), "gate": "quick", "tests": ("load",)}}
 

@@ -48,6 +48,7 @@ DESCRIPTIONS = {
     "capture": "Helper for Ceph integration tests: packet capture with tcpdump",
     "blockio": "Helper for Ceph integration tests: device-mapper and loop-device tools",
     "insmoder": "Helper for Ceph integration tests: insertion of kernel modules that you supply",
+    "fs": "Helper for Ceph integration tests: ext4, XFS and Btrfs formatting and its failures",
     "clock": "Helper for Ceph integration tests: wall-clock offsets with libfaketime",
 }
 # The workflow run that published an index.
@@ -240,8 +241,8 @@ def extension_tag(extension):
 
 def extension_targets(extension):
     """The targets every published helper must pass: the images of its
-    functional test in every release that lists it as supported. The blockio
-    and insmoder helpers have no target: the quick check is the whole gate."""
+    functional test in every release that lists it as supported. The blockio,
+    insmoder and fs helpers have no target: the quick check is the whole gate."""
     if extension not in releases.TARGETED_HELPERS:
         return set()
     return {reference for release in releases.helper_releases(extension)
@@ -321,6 +322,7 @@ def validate_extension_reports(reports, extension, architecture):
     require_scenarios(targets, "Every target scenario must pass and clean up")
     {"netem": validate_netem_report, "capture": validate_capture_report,
      "blockio": validate_blockio_report, "insmoder": validate_insmoder_report,
+     "fs": validate_fs_report,
      "clock": validate_clock_report}[extension](report, architecture)
     return report
 
@@ -400,6 +402,16 @@ def validate_insmoder_report(report, architecture):
     scenario. Kernel insertion is the consumer's native qualification."""
     require(not report.get("targets"), "The insmoder helper has no target scenario")
     require((report["image"].get("versions") or {}).get("kmod"), "The insmoder report must record the kmod version")
+
+
+def validate_fs_report(report, architecture):
+    """The fs helper publishes what its quick check showed on this platform:
+    its tools and every mode of fs-format on each filesystem, checked by
+    require_quick_checks, and no target scenario."""
+    require(not report.get("targets"), "The fs helper has no target scenario")
+    versions = report["image"].get("versions") or {}
+    require(all(versions.get(name) for name in ("e2fsprogs", "xfsprogs", "btrfs-progs")),
+            "The fs report must record the versions of its filesystem tools")
 
 
 def validate_clock_report(report, architecture):
