@@ -198,13 +198,24 @@ A new role or helper needs two public repositories before its first publication:
   repository come from the annotations of the published index. The package has to
   exist first, and only a push creates it. The publication does not make that push:
   GHCR answers an anonymous read of a missing package with 403, as for a private one.
-  Copy any published helper to another tag with a token that has `write:packages`,
-  then set the visibility and the access:
+  Copy a published helper into the new package with a token that has
+  `write:packages`:
 
   ```sh
   docker buildx imagetools create --tag ghcr.io/jsyoo5b/ceph-testcontainers-<name>:bootstrap \
-    ghcr.io/jsyoo5b/ceph-testcontainers-netem:v1
+    ghcr.io/jsyoo5b/ceph-testcontainers-clock:v1
   ```
+
+  The command can end with `403 Forbidden` after it created the package. What counts
+  is that the package exists, also when it has no `bootstrap` tag:
+
+  ```sh
+  gh api user/packages/container/ceph-testcontainers-<name> --jq .visibility
+  ```
+
+  Then set the visibility and the access. The copied image is public from then on
+  under the name of the new one. Delete its versions, tagged `bootstrap` or
+  untagged, after the first publication.
 
 - Docker Hub: the repository `jsyoo5b/ceph-testcontainers-<name>` is public. Its
   short description is the text of `DESCRIPTIONS` in
