@@ -107,8 +107,8 @@ name the OS version that they are built on, so their columns do.
 
 ## Helpers
 
-The releases on which the functional tests of a helper passed. The `blockio` and `insmoder`
-helpers do not depend on the Ceph release.
+The releases on which the functional tests of a helper passed. The `blockio`, `insmoder`
+and `fs` helpers do not depend on the Ceph release.
 
 | Helper | Tested | Not tested | Cannot work |
 | --- | --- | --- | --- |

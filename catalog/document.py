@@ -139,8 +139,8 @@ def render():
         [item["releases"] if item["releases"] == "all" else ", ".join(item["releases"]), item["defect"]] for item in defects] + [
         [", ".join(having), "The official amd64 image, and the `official` roles extracted from it, need an " + level + " CPU."]
         for level, having in levels.items()]) + "\n"]
-    parts += ["## Helpers\n", "The releases on which the functional tests of a helper passed. The `blockio` and `insmoder`",
-              "helpers do not depend on the Ceph release.\n", helper_table(names) + "\n"]
+    parts += ["## Helpers\n", "The releases on which the functional tests of a helper passed. The `blockio`, `insmoder`",
+              "and `fs` helpers do not depend on the Ceph release.\n", helper_table(names) + "\n"]
     parts += ["## Not published\n", "Use `bin/extract-roles` on the official image or on a source built with `bin/build-source` for a distribution base.\n",
               unpublished_table() + "\n"]
     return "\n".join(parts)
