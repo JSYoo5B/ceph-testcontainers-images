@@ -295,6 +295,9 @@ name `/dev/target`.
   to the target with `dd conv=sparse`. The copy skips zeros, so the target must
   read as zeros; `fs-format` reads all of it first. `fail-before` and `stall` act
   after the sparse file is complete and before the copy.
+- **XFS sector size:** the filesystem gets at least the logical sector size of the
+  target device, because the kernel cannot mount it otherwise. A larger
+  `-s size=<bytes>` of the caller is kept. A smaller one fails before the copy.
 - **Cancellation:** `SIGTERM`, `SIGINT` or `SIGHUP` to `fs-format` stops the running
   command and removes the sparse file. Ending a `docker exec` client sends no
   signal. Signal the process, or remove the container.

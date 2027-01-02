@@ -85,8 +85,10 @@ fi
 if test "$type" = xfs; then
     if test -b "$target"; then
         size=$(blockdev --getsize64 "$target") || exit
+        sector=$(blockdev --getss "$target") || exit
     else
         size=$(stat -L -c %s "$target") || exit
+        sector=512
     fi
     # dd skips the zeros of the sparse file, so old data would stay there.
     run cmp -s -n "$size" "$target" /dev/zero
@@ -96,7 +98,15 @@ if test "$type" = xfs; then
         *) printf 'fs-format: cannot read %s\n' "$target" >&2; exit 1 ;;
     esac
     stage=$(mktemp -d) || exit
-    run mkfs.xfs "$@" -d "file=1,name=$stage/volume,size=$((size / 4096 * 4096))" || exit
+    data="file=1,name=$stage/volume,size=$((size / 4096 * 4096))"
+    run mkfs.xfs "$@" -d "$data" || exit
+    # The kernel mounts no XFS whose sectors are smaller than those of its
+    # device, which mkfs.xfs cannot see here. It refuses a second -s size, so a
+    # size of the caller that is too small ends here as a failure.
+    staged=$(xfs_db -r -f -c 'sb 0' -c 'print sectsize' "$stage/volume") || exit
+    if test "${staged##* }" -lt "$sector"; then
+        rm "$stage/volume" && run mkfs.xfs "$@" -s "size=$sector" -d "$data" || exit
+    fi
 fi
 
 case "$mode" in
