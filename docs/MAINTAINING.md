@@ -214,8 +214,9 @@ A new role or helper needs two public repositories before its first publication:
   ```
 
   Then set the visibility and the access. The copied image is public from then on
-  under the name of the new one. Delete its versions, tagged `bootstrap` or
-  untagged, after the first publication.
+  under the name of the new one. After the first publication, delete the versions
+  that are older than it. Keep the untagged versions of the publication itself: they
+  are the platform images of `v1`.
 
 - Docker Hub: the repository `jsyoo5b/ceph-testcontainers-<name>` is public. Its
   short description is the text of `DESCRIPTIONS` in
