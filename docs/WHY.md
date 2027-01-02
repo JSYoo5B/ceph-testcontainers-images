@@ -63,6 +63,7 @@ published here, or an image of yours with the same contract:
 | `capture` | `tcpdump`, and a user that may capture without being root |
 | `clock` | The libfaketime library that shifts a daemon's clock |
 | `insmoder` | The `insmoder` program, which inserts kernel modules in order and records what stays loaded |
+| `fs` | The `fs-format` program, which injects formatter failures, and a guarantee that the ext4, XFS and Btrfs tools are present |
 | `blockio` | Nothing at present: it also has `dmsetup`, `losetup` and `blockdev`. The helper is much smaller, and does not depend on what a Ceph release happens to install. |
 
 An extension is a separate small image, not an addition to the role images:
