@@ -11,7 +11,7 @@ on:
         description: The one helper to publish
         required: true
         type: choice
-        options: [netem, capture, blockio, insmoder, clock]
+        options: [netem, capture, blockio, insmoder, fs, clock]
 
 permissions:
   contents: read

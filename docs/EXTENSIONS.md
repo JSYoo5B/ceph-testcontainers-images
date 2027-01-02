@@ -17,6 +17,7 @@ bin/test-extension netem delay ceph-testcontainers:extension-netem --release 20.
 | `netem` | Delay, loss, rate limits and packet faults on the network of a container | In the target's network namespace with `NET_ADMIN` |
 | `capture` | Recording the packets of a container with `tcpdump` | In the target's network namespace, as a non-root user with `NET_RAW` |
 | `blockio` | Block device faults with device-mapper and loop devices | Privileged, on storage that the caller owns |
+| `fs` | Formatting an ext4, XFS or Btrfs volume, or failing at a chosen point of it | Unprivileged, with access to the one target |
 | `clock` | Shifting the wall clock of one Ceph daemon | Never. The caller copies a library out of it. |
 | `insmoder` | Inserting kernel modules that you built | Privileged, on the engine's kernel |
 
@@ -27,8 +28,8 @@ meets the contract; its packages, file layout and labels do not matter, unless
 the contract names them. The version of a contract is the tag of the published
 helper, for example `ceph-testcontainers-netem:v1`.
 
-`netem`, `capture`, `blockio` and `insmoder` are built on a pinned Debian 12 base
-with Debian's packages, and `clock` holds only its files.
+`netem`, `capture`, `blockio`, `insmoder` and `fs` are built on a pinned Debian 12
+base with Debian's packages, and `clock` holds only its files.
 `/usr/share/ceph-testcontainers/SOURCES.txt` in each image names the sources.
 Published helpers also have the labels `io.ceph-testcontainers.extension` and
 `io.ceph-testcontainers.extension.contract`.
@@ -52,6 +53,9 @@ lists the releases on which the tests passed.
 `blockio` and `insmoder` have no functional test here. What they do depends on
 the engine's kernel, and their checks neither use a device nor insert a module.
 Test them on your own engine.
+
+`fs` needs no functional test. `bin/check-extension` itself formats files inside
+the helper in every mode and reads the result back.
 
 The tests ran on Docker Engine on Linux. Before you rely on a helper on another
 engine, such as Docker Desktop, rootless Docker or Podman, run its functional
@@ -230,6 +234,78 @@ The engine must allow a privileged root container with access to its `/dev`, and
 its kernel must already have the device-mapper targets `linear`, `error` and
 `delay`. The helper loads no module. The caller refuses a missing target and a
 device that is not its own.
+
+## fs helper (contract 1)
+
+The helper formats one target with ext4, XFS or Btrfs, or fails at a chosen point
+of the format. The caller owns the target, decides that it may be overwritten and
+removes it. The helper needs no Ceph credentials, network or capability.
+
+### fs image contract
+
+| Requirement | Detail |
+| --- | --- |
+| Platform and user | Linux `amd64` or `arm64`; the image's user is root. |
+| Entry | No entrypoint. The default command `sleep infinity` keeps the helper idle for `docker exec`. |
+| Executables on `PATH` | `sh`, `sleep`, GNU `dd`, `blkid`, `fs-format`; `mkfs.ext4`, `dumpe2fs`, `e2fsck`, `resize2fs`; `mkfs.xfs`, `xfs_info`, `xfs_repair`, `xfs_growfs`; `mkfs.btrfs`, `btrfs`. |
+| Ordinary tools | All of them except `fs-format` are the unchanged tools of the distribution. No mode affects them. |
+| Modes | `fs-format` behaves as described below for each of the three filesystems. |
+
+### Formatting and injecting a failure
+
+```text
+fs-format [--mode MODE] TYPE TARGET [MKFS-OPTION...]
+```
+
+`TYPE` is `ext4`, `xfs` or `btrfs`. `TARGET` is the absolute path of an existing
+block device or regular file. The remaining arguments go to `mkfs.<type>`.
+`--mode` applies to this invocation only:
+
+| Mode | Result |
+| --- | --- |
+| `normal` (default) | Formats the target and exits with the status of the format. |
+| `fail-before` | Exits 70 before the first write to the target. |
+| `fail-after` | Formats the target, then exits 70. If the format fails, exits with the status of that failure. |
+| `stall` | Prints the line `fs-format: stalled before write` on standard output and waits. The target stays untouched. |
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | The target is formatted. |
+| 64 | The request is refused before any write: an unknown mode or type, a target that is missing or of another kind, or an XFS target that is not blank. |
+| 70 | The injected failure. |
+| 128 + N | Signal N ended the invocation. |
+| Other | The status of the command that failed. |
+
+This formats a disposable file in a volume, and shows that `fail-after` leaves a
+filesystem:
+
+```sh
+docker volume create fs-demo
+docker run --rm --network none --cap-drop ALL -v fs-demo:/work \
+  ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1 \
+  sh -c 'truncate -s 512M /work/disk; fs-format --mode fail-after xfs /work/disk -q; echo "exit $?"; blkid -p /work/disk'
+docker volume rm fs-demo
+```
+
+For a block device, replace the volume with `--device <device>:/dev/target` and
+name `/dev/target`.
+
+- **XFS:** `mkfs.xfs` needs a privilege to format a block device directly.
+  `fs-format` formats a sparse file below `TMPDIR` (default `/tmp`) and copies it
+  to the target with `dd conv=sparse`. The copy skips zeros, so the target must
+  read as zeros; `fs-format` reads all of it first. `fail-before` and `stall` act
+  after the sparse file is complete and before the copy.
+- **XFS sector size:** the filesystem gets at least the logical sector size of the
+  target device, because the kernel cannot mount it otherwise. A larger
+  `-s size=<bytes>` of the caller is kept. A smaller one fails before the copy.
+- **Cancellation:** `SIGTERM`, `SIGINT` or `SIGHUP` to `fs-format` stops the running
+  command and removes the sparse file. Ending a `docker exec` client sends no
+  signal. Signal the process, or remove the container.
+- **Waiting for the stall:** the line goes to the output of that invocation, so
+  redirect it to a file of your own when several run in one container.
+- A cancelled or failed write leaves the target in an undefined state.
+- The kernel that mounts the filesystem must support the features that the
+  helper's mkfs enables by default. Pass mkfs options to turn them off.
 
 ## clock helper (contract 1)
 

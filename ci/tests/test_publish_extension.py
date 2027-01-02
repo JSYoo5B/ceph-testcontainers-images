@@ -419,7 +419,7 @@ class ExtensionPublicationTests(unittest.TestCase):
         with mock.patch.object(publish, "check_tags") as checked:
             publish.extension_health(SimpleNamespace())
         checked.assert_called_once_with({"ghcr.io/jsyoo5b/ceph-testcontainers-" + extension + ":v1": ("amd64", "arm64")
-                                         for extension in ("netem", "capture", "blockio", "clock", "insmoder")})
+                                         for extension in ("netem", "capture", "blockio", "clock", "insmoder", "fs")})
 
     def test_extension_publication_takes_one_extension_and_rejects_another_ones_candidates(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -612,6 +612,31 @@ class InsmoderPublicationTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(publish.PublishError):
                 publish.validate_extension_reports([value], "insmoder", "arm64")
         self.assertEqual(publish.extension_tag("insmoder"), "ghcr.io/jsyoo5b/ceph-testcontainers-insmoder:v1")
+
+
+
+class FsPublicationTests(unittest.TestCase):
+
+    def test_a_passing_quick_report_with_the_tool_versions_is_the_fs_gate(self):
+        good = copy.deepcopy(blockio_report("arm64"))
+        good["extension"] = "fs"
+        good["image"].update(checks=quick_checks("fs"), versions={
+            "e2fsprogs": "mke2fs 1.47.0", "xfsprogs": "mkfs.xfs version 6.1.0", "btrfs-progs": "btrfs-progs v6.2"})
+        good["image"]["labels"]["io.ceph-testcontainers.extension"] = "fs"
+        publish.validate_extension_reports([good], "fs", "arm64")
+        self.assertEqual(publish.extension_targets("fs"), set())
+        bad = []
+        value = copy.deepcopy(good); del value["image"]["versions"]["xfsprogs"]; bad.append(value)
+        value = copy.deepcopy(good)
+        value["image"]["checks"] = [c for c in value["image"]["checks"] if c["name"] != "mode:fail-after-xfs"]
+        bad.append(value)
+        value = copy.deepcopy(good)
+        value["targets"] = {"quay.io/ceph/ceph:v20.2.4": {"status": "passed", "cleanup": {"status": "passed"}}}
+        bad.append(value)
+        for value in bad:
+            with self.subTest(value=value), self.assertRaises(publish.PublishError):
+                publish.validate_extension_reports([value], "fs", "arm64")
+        self.assertEqual(publish.extension_tag("fs"), "ghcr.io/jsyoo5b/ceph-testcontainers-fs:v1")
 
 
 if __name__ == "__main__":

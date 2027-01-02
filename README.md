@@ -27,8 +27,8 @@ Pull only the roles that a test uses:
 | `mgr-modules` | MGR with every module of the official image, such as the dashboard |
 
 The extensions are `netem` (network faults), `capture` (packet capture),
-`blockio` (block device faults), `clock` (clock offsets) and `insmoder`
-(insertion of your own kernel modules).
+`blockio` (block device faults), `fs` (filesystem formatting and its failures),
+`clock` (clock offsets) and `insmoder` (insertion of your own kernel modules).
 
 ## Published images
 

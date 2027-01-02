@@ -178,7 +178,7 @@ client are never the default of an ordinary client from the same image.
 | --- | --- | --- | --- | --- |
 | Ceph daemons, bootstrap, userspace clients and command containers | Role images | root | Engine defaults; no device access | Writable root filesystem |
 | Go kernel helper for RBD mapping, filesystem mounting and recovery | client or all | root | Privileged, host PID namespace, engine `/dev` and owner state bound into the helper | Writable root filesystem |
-| Formatting a fresh ext4 volume (`mkfs.ext4`) | Caller-selected formatter | Formatter image’s default user | Read/write access to the owned device, no network or privileged mode | Writes the filesystem to the device |
+| Formatting a fresh ext4, XFS or Btrfs volume | fs helper, or another formatter that the caller selects | Formatter image’s default user | Read/write access to the owned device, no network or privileged mode | Writes the filesystem to the device |
 | Application under test that consumes a prepared device or mount | The caller's image | The caller's | Only the handed-off device or mount; no Ceph tools, credentials or mount privilege | The caller's |
 | netem | netem helper | root | `NET_ADMIN` alone in the target's network namespace | Writable |
 | capture | capture helper | `tcpdump` | `NET_RAW` alone, no `no-new-privileges` | `/tmp` writable |
